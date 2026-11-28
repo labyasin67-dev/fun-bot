@@ -917,7 +917,8 @@ class Reports(commands.Cog):
                 except discord.HTTPException:
                     pass
             return
-        await dest.send(view=(card).to_layout(), ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
+        # Prefix ack: channel sends cannot be ephemeral.
+        await dest.send(view=(card).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @report.command(name="toggle", description="Turn reports on or off for this server.")
     @commands.guild_only()

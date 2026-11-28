@@ -261,7 +261,7 @@ class AuditLogs(commands.Cog):
         card.set_footer(text=f"Audit log · {EVENT_LABELS[event]}")
         card.timestamp = datetime.now(timezone.utc)
         try:
-            await channel.send(view=card.to_layout(), allowed_mentions=NO_PINGS)
+            await channel.send(view=(card).to_layout(), allowed_mentions=NO_PINGS)
             return True
         except discord.HTTPException:
             return False

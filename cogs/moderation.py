@@ -70,7 +70,7 @@ def hierarchy_error(actor: discord.Member, target: discord.Member, bot_member: d
 
 async def try_dm(user: discord.abc.User, card: V2Card) -> bool:
     try:
-        await user.send(view=card.to_layout())
+        await user.send(view=(card).to_layout())
         return True
     except discord.HTTPException:
         return False

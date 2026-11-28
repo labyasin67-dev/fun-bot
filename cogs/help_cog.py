@@ -200,7 +200,7 @@ def add_help_field(card: V2Card, name: str, value: str, *, inline: bool = False)
             overflow.append((label, chunk))
             overflow.extend((f"{name} (cont.)"[:EMBED_NAME_LIMIT], c) for c in chunks[i + 1 :])
             break
-        # If this field would blow the 6000-character cap, leave it for the next card.
+        # If this field would blow the 6000-character cap, leave it for the next embed.
         projected = _embed_text_len(card) + len(label) + len(chunk)
         if card.fields and projected > EMBED_TOTAL_LIMIT:
             overflow.append((label, chunk))

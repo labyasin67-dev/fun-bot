@@ -11,15 +11,14 @@ start crashed. These tests exercise every send_dest branch with fakes.
 Runs under tests/run_stub_tests.py (discord is stubbed there).
 """
 
-import asyncio
 import sys
 import types
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 import discord  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from utils import V2Card  # noqa: E402
 
@@ -121,8 +120,6 @@ class SendDestTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Pick a game", view_text(dest.followup.sent[0]["view"]))
 
     async def test_ephemeral_dropped_for_plain_dest(self):
-        # Channel sends cannot be ephemeral; send_dest must not forward it
-        # (discord.py raises TypeError) and must still deliver the card.
         dest = FakeDest()
         card = V2Card(title="Games", description="Pick a game")
         await sessions.send_dest(dest, embed=card, ephemeral=True)

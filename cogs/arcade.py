@@ -151,11 +151,12 @@ def command_for_title(title: str) -> str:
 
 
 def build_menu_embed(games: list) -> V2Card:
-    """Compact menu: one line per game, stacked alphabetically across multiple fields.
+    """Compact menu: one line per game, stacked alphabetically.
 
     Custom emoji references (``<:name:id>``) are used so they render as images.
-    Games are split across fields so each field stays under Discord's 1024-char
-    limit for field values.
+    Lines are kept in a single field so there is no blank line between games;
+    fields only split if the block would exceed a V2 TextDisplay (~4000 chars),
+    not the old V1 embed 1024-char field limit.
     """
     ordered = sorted(games, key=lambda g: g[2])
     embed = game_embed("Choose a game to drop", emoji="<:gamepad_drop:1576266559029125270>", phase="play")
@@ -174,7 +175,7 @@ def build_menu_embed(games: list) -> V2Card:
     field_value = ""
     for line in lines:
         candidate = (field_value + "\n" + line) if field_value else line
-        if len(candidate) > 1024:
+        if len(candidate) > 3500:
             embed.add_field(
                 name="",
                 value=field_value,

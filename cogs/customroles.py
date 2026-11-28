@@ -253,19 +253,20 @@ async def edit_role_colours(
 
 
 async def reply(dest, card: V2Card, *, ephemeral: bool = False, view: discord.ui.View | None = None, file: discord.File | None = None) -> None:
-    kwargs = {"embed": card, "allowed_mentions": NO_MENTIONS, "ephemeral": ephemeral}
-    if view is not None:
-        kwargs["view"] = view
-    if file is not None:
-        kwargs["file"] = file
+    # The card is the view: merge it with any button view, then send it
+    # directly (the old code wrapped everything in text_layout(**kwargs),
+    # which takes a single text string and crashed).
+    from cogs.components_v2 import merge_card_and_view
+
+    layout = merge_card_and_view(card, view)
     if isinstance(dest, discord.Interaction):
         if dest.response.is_done():
-            kwargs.pop("ephemeral", None)
-            await dest.followup.send(view=text_layout(**kwargs), ephemeral=ephemeral)
+            await dest.followup.send(view=layout, ephemeral=ephemeral, file=file)
         else:
-            await dest.response.send_message(view=text_layout(**kwargs))
+            await dest.response.send_message(view=layout, ephemeral=ephemeral, file=file)
         return
-    await dest.send(view=text_layout(**kwargs))
+    # Channel sends cannot be ephemeral.
+    await dest.send(view=layout, file=file)
 
 
 async def member_level(db, guild_id: int, user_id: int) -> int:
@@ -447,7 +448,7 @@ async def _alt_log(bot: SocializeBot, guild: discord.Guild, card: V2Card) -> Non
     channel = guild.get_channel(log_id) if log_id else None
     if isinstance(channel, discord.TextChannel):
         try:
-            await channel.send(view=card.to_layout(), allowed_mentions=NO_MENTIONS)
+            await channel.send(view=(card).to_layout(), allowed_mentions=NO_MENTIONS)
         except discord.HTTPException:
             log.warning("Could not post custom-role alt log in guild %s", guild.id)
     try:
