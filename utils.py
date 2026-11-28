@@ -67,13 +67,8 @@ class V2Card:
         return self
 
     def set_image_file(self, file):
-        """Local image: pass the discord.File itself (canonical pattern).
-
-        to_layout() hands this File to MediaGalleryItem, which derives
-        attachment://<filename> from it, and the caller sends the same
-        File in files=[...]. No hand-built attachment:// string, so the
-        name can never mismatch the uploaded file.
-        """
+        """Local image: keep the discord.File; to_layout() references it by
+        attachment://<filename> and the caller sends the same File in files=[...]."""
         self.image_file = file
         return self
 
@@ -165,9 +160,17 @@ class V2Card:
         else:
             if text:
                 container_children.append(TextDisplay(text))
+        # MediaGalleryItem is exported top-level as discord.MediaGalleryItem
+        # (from discord.components), NOT as discord.ui.MediaGalleryItem.
+        # Resolving from discord.ui returns None in real discord.py and the
+        # gallery was silently skipped (tests masked it: the stub defines it
+        # under discord.ui). Prefer top-level, fall back to discord.ui.
+        if MediaGalleryItem is None:
+            MediaGalleryItem = getattr(discord, "MediaGalleryItem", None)
         if self.image_file is not None and MediaGallery is not None and MediaGalleryItem is not None:
             try:
-                container_children.append(MediaGallery(MediaGalleryItem(self.image_file)))
+                name = getattr(self.image_file, "filename", None) or "game.png"
+                container_children.append(MediaGallery(MediaGalleryItem(f"attachment://{name}")))
             except Exception:
                 pass
         elif self.image.url and MediaGallery is not None and MediaGalleryItem is not None:

@@ -350,8 +350,8 @@ class ChatGuessGame(ChannelGame):
         self.end_ts, _ = countdown_field(self.timeout)
         file = getattr(self, "image_file", None)
         if file is not None:
-            # Canonical pattern: the same File object goes into the
-            # MediaGalleryItem (via set_image_file) AND into files=[...].
+            # Canonical pattern: the gallery references attachment://<filename>
+            # and the same File goes out in files=[...].
             self.message = await send_dest(dest, embed=self._embed(phase="play"), files=[file])
         else:
             self.message = await send_dest(dest, embed=self._embed(phase="play"))
