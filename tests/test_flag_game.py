@@ -205,7 +205,7 @@ class FakeWinner:
 
 
 class FlagEmbedTests(unittest.TestCase):
-    def test_play_embed_has_image(self):
+    def test_play_embed_has_no_image_three_part(self):
         import cogs.arcade
 
         game = cogs.arcade.ChatGuessGame.__new__(cogs.arcade.ChatGuessGame)
@@ -228,9 +228,11 @@ class FlagEmbedTests(unittest.TestCase):
         game.host_avatar = None
 
         e = game._embed(phase="play")
-        self.assertEqual(getattr(e.image, "url", e.image), "attachment://de.png")
+        # Three-part layout: the image lives in its own top/bottom messages,
+        # so the card itself carries no image.
+        self.assertIsNone(getattr(e.image, "url", e.image))
 
-    def test_hint_embed_has_image(self):
+    def test_hint_embed_has_no_image_three_part(self):
         import cogs.arcade
 
         game = cogs.arcade.ChatGuessGame.__new__(cogs.arcade.ChatGuessGame)
@@ -253,7 +255,9 @@ class FlagEmbedTests(unittest.TestCase):
         game.host_avatar = None
 
         e = game._embed(phase="hint")
-        self.assertEqual(getattr(e.image, "url", e.image), "attachment://de.png")
+        # Three-part layout: the image lives in its own top/bottom messages,
+        # so the card itself carries no image.
+        self.assertIsNone(getattr(e.image, "url", e.image))
 
     def test_win_embed_drops_image(self):
         import cogs.arcade

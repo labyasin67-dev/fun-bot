@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import io
 import logging
 import random
 from pathlib import Path
@@ -34,6 +35,7 @@ from cogs.sessions import (
     normalize_answer,
     send_dest,
     send_file_message,
+    send_text_message,
 )
 from utils import DANGER, WARNING, embed as make_embed, V2Card, text_layout
 from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
@@ -240,6 +242,8 @@ class ChatGuessGame(ChannelGame):
         hint: str | None = None,
         image_url: str | None = None,
         image_file: discord.File | None = None,
+        image_path: Path | None = None,
+        image_bytes: bytes | None = None,
         timeout: int = 120,
         hint_at: int | None = 15,
         xp: int = DEFAULT_WIN_XP,
@@ -253,6 +257,8 @@ class ChatGuessGame(ChannelGame):
         self.hint = hint
         self.image_url = image_url
         self.image_file = image_file
+        self.image_path = image_path
+        self.image_bytes = image_bytes
         self.timeout = timeout
         self.hint_at = hint_at
         self.xp = xp
@@ -306,8 +312,6 @@ class ChatGuessGame(ChannelGame):
                 host_avatar=self.host_avatar,
                 fields=fields,
             )
-        if self.image_url and phase in ("play", "hint"):
-            e.set_image(url=self.image_url)
         return e
 
     def is_correct(self, text: str) -> bool:
@@ -329,15 +333,93 @@ class ChatGuessGame(ChannelGame):
         except discord.HTTPException:
             pass
 
+    def _image_filename(self) -> str:
+        if self.image_path is not None:
+            return self.image_path.name
+        if self.image_url:
+            tail = self.image_url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+            if tail and "." in tail:
+                return tail
+        return f"{self.title.replace(' ', '_').lower()}.jpg"
+
+    def _fresh_file(self) -> discord.File | None:
+        """A fresh upload handle for one send, so top + bottom never share a consumed file."""
+        if self.image_bytes:
+            return discord.File(io.BytesIO(self.image_bytes), filename=self._image_filename())
+        if self.image_path is not None and self.image_path.exists():
+            return discord.File(self.image_path, filename=self.image_path.name)
+        if self.image_file is not None:
+            fp = getattr(self.image_file, "fp", None)
+            if fp is not None:
+                try:
+                    fp.seek(0)
+                except Exception:
+                    pass
+                name = getattr(fp, "name", None)
+                if isinstance(name, str) and Path(name).exists():
+                    return discord.File(name, filename=getattr(self.image_file, "filename", Path(name).name))
+            return self.image_file
+        return None
+
+    async def _download_image(self, url: str) -> bytes | None:
+        """Download a remote game image (celebrity / landmark) so it can go out as a real attachment."""
+        try:
+            timeout = aiohttp.ClientTimeout(total=10)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(url) as resp:
+                    if resp.status != 200:
+                        return None
+                    data = await resp.read()
+                    if not data or len(data) > 10_000_000:
+                        return None
+                    return data
+        except Exception:
+            return None
+
     async def begin(self, dest: commands.Context | discord.Interaction) -> None:
         self.host_name, self.host_avatar = host_details(dest, self.host_id)
         self.end_ts, _ = countdown_field(self.timeout)
-        if self.image_file is not None:
+        # Three-part layout for every image game: image on top, card in the
+        # middle, the same image again at the end.
+        top_file = bottom_file = None
+        url_fallback = False
+        if self.image_path is not None or self.image_file is not None:
+            top_file = self._fresh_file()
+            bottom_file = self._fresh_file()
+        elif self.image_url:
             try:
-                await send_file_message(dest, self.image_file)
+                data = await self._download_image(self.image_url)
+            except Exception:
+                data = None
+            if data:
+                self.image_bytes = data
+                top_file = self._fresh_file()
+                bottom_file = self._fresh_file()
+            else:
+                # Download failed: still keep the 3-part shape, with the raw
+                # URL as its own message top + bottom (Discord unfurls it).
+                url_fallback = True
+        if top_file is not None:
+            try:
+                await send_file_message(dest, top_file)
+            except Exception:
+                log.warning("Could not send game image for %s", self.title, exc_info=True)
+        elif url_fallback:
+            try:
+                await send_text_message(dest, self.image_url)
             except Exception:
                 log.warning("Could not send game image for %s", self.title, exc_info=True)
         self.message = await send_dest(dest, embed=self._embed(phase="play"))
+        if bottom_file is not None:
+            try:
+                await send_file_message(dest, bottom_file)
+            except Exception:
+                log.warning("Could not send game image for %s", self.title, exc_info=True)
+        elif url_fallback:
+            try:
+                await send_text_message(dest, self.image_url)
+            except Exception:
+                log.warning("Could not send game image for %s", self.title, exc_info=True)
         self.task = asyncio.create_task(self._timer())
 
     async def _timer(self) -> None:
@@ -1926,7 +2008,6 @@ class Arcade(commands.Cog):
 
         def factory(bot, channel, host_id):
             if flag_path.exists():
-                file = discord.File(flag_path, filename=f"{code}.png")
                 reveal = item["name"] + (f" {emoji}" if emoji else "")
                 return ChatGuessGame(
                     bot, channel, host_id,
@@ -1935,7 +2016,7 @@ class Arcade(commands.Cog):
                     answers=answers,
                     reveal=reveal,
                     hint=f"The name starts with **{item['name'][0].upper()}**.",
-                    image_file=file,
+                    image_path=flag_path,
                 )
             log.warning("Flag image missing for %s (%s); falling back to text-only prompt", item["name"], code)
             reveal = item["name"] + (f" {emoji}" if emoji else "")

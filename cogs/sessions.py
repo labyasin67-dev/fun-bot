@@ -245,6 +245,17 @@ async def send_file_message(dest, file):
     return await dest.send(file=file)
 
 
+async def send_text_message(dest, content):
+    """Send a plain-text-only message (used for the top/bottom image-URL fallback)."""
+    if isinstance(dest, discord.Interaction):
+        if dest.response.is_done():
+            m = await dest.followup.send(content=content)
+            return m
+        await dest.response.send_message(content=content)
+        return await dest.original_response()
+    return await dest.send(content=content)
+
+
 async def launch_channel_game(dest: discord.Interaction | Any, bot: Any, factory) -> ChannelGame | None:
     """Create and register a channel game, or refuse if one is already running."""
     if await refuse_if_busy(dest, bot):
