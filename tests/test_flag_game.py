@@ -21,6 +21,7 @@ class FakeCard:
         self.author = None
         self.thumbnail = None
         self.image = None
+        self.image_file = None
         self.bottom_text = None
         self.fields = []
 
@@ -38,6 +39,10 @@ class FakeCard:
 
     def set_image(self, *, url=None):
         self.image = url
+        return self
+
+    def set_image_file(self, file):
+        self.image_file = file
         return self
 
     def set_bottom_text(self, *, text=None):
@@ -290,6 +295,7 @@ class FlagEmbedTests(unittest.TestCase):
         e = game._embed(phase="win", winner=FakeWinner())
         self.assertIsNone(getattr(e.image, "url", e.image))
         self.assertIsNone(e.bottom_text)
+        self.assertIsNone(e.image_file)
 
     def test_timeout_embed_drops_image(self):
         import cogs.arcade
@@ -316,6 +322,7 @@ class FlagEmbedTests(unittest.TestCase):
         e = game._embed(phase="timeout")
         self.assertIsNone(getattr(e.image, "url", e.image))
         self.assertIsNone(e.bottom_text)
+        self.assertIsNone(e.image_file)
 
     def test_no_cdn_or_attachment_in_visible_text(self):
         import cogs.arcade
@@ -353,6 +360,36 @@ class FlagEmbedTests(unittest.TestCase):
             )
             self.assertNotIn("cdn.discordapp.com", text, phase)
             self.assertNotIn("attachment://", text, phase)
+
+    def test_file_game_uses_file_object_not_url_string(self):
+        import cogs.arcade
+
+        game = cogs.arcade.ChatGuessGame.__new__(cogs.arcade.ChatGuessGame)
+        game.title = "Flag"
+        game.prompt = "Which country is this flag from? Type the country name."
+        game.answers = ["Germany"]
+        game.reveal = "Germany"
+        game.hint = None
+        game.image_url = None
+        game.image_file = FakeFile("data/flags/de.png", "de.png")
+        game.timeout = 120
+        game.hint_at = None
+        game.xp = 25
+        game.match = "fuzzy"
+        game.message = None
+        game.hinted = False
+        game._hint_shown = False
+        game.seconds_left = None
+        game.end_ts = 1234567890
+        game.host_name = "Host"
+        game.host_avatar = None
+
+        e = game._embed(phase="play")
+        self.assertIs(e.image_file, game.image_file)
+        self.assertEqual(e.image_file.filename, "de.png")
+        self.assertIsNone(getattr(e.image, "url", e.image))
+        self.assertIn("Ends", e.bottom_text)
+        self.assertIn("Started by Host", e.bottom_text)
 
     def test_game_embed_guard_drops_image_on_win_and_timeout(self):
         embed = game_embed("Flag", "Prompt", phase="play", image="attachment://de.png")

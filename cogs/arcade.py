@@ -264,21 +264,6 @@ class ChatGuessGame(ChannelGame):
         self.host_name: str | None = None
         self.host_avatar: str | None = None
 
-    def _image_ref(self) -> str | None:
-        """The MediaGallery reference for this game's image, or None for text-only games.
-
-        Remote photos (celebrity / landmark) use their URL directly.
-        Local files (flags) use the attachment:// name of the file sent with the message.
-        """
-        url = getattr(self, "image_url", None)
-        if url:
-            return url
-        f = getattr(self, "image_file", None)
-        if f is not None:
-            name = getattr(f, "filename", None) or "game.png"
-            return f"attachment://{name}"
-        return None
-
     def _embed(self, *, phase: str, winner: discord.abc.User | None = None) -> V2Card:
         emoji = MENU_EMOJI.get(self.title, "🎮")
         if phase == "win" and winner is not None:
@@ -307,26 +292,31 @@ class ChatGuessGame(ChannelGame):
             )
         else:
             # Image games: TextDisplay (title/prompt/hint) -> MediaGallery (photo, once)
-            # -> TextDisplay (timer + who started). The timer and starter leave the
-            # main text so they sit below the photo instead of above it.
-            # Text-only games keep the old single-TextDisplay layout.
-            ref = self._image_ref()
+            # -> TextDisplay (timer + who started). Timer + starter leave the main
+            # text so they sit below the photo. Text-only games keep the old
+            # single-TextDisplay layout.
+            image_file = getattr(self, "image_file", None)
+            image_url = getattr(self, "image_url", None)
+            has_image = image_file is not None or bool(image_url)
             fields = []
             if self.hinted and self.hint:
                 fields.append(("💡 Hint", self.hint, False))
-            if ref is None and self.end_ts is not None:
+            if not has_image and self.end_ts is not None:
                 fields.append(("Time left", f"⏳ Ends <t:{self.end_ts}:R>", False))
             e = game_embed(
                 self.title,
                 self.prompt,
                 emoji=emoji,
                 phase="hint" if self.hinted else "play",
-                host=None if ref is not None else self.host_name,
-                host_avatar=None if ref is not None else self.host_avatar,
+                host=None if has_image else self.host_name,
+                host_avatar=None if has_image else self.host_avatar,
                 fields=fields,
             )
-            if ref is not None:
-                e.set_image(url=ref)
+            if image_file is not None:
+                e.set_image_file(image_file)
+            elif image_url:
+                e.set_image(url=image_url)
+            if has_image:
                 parts = []
                 if self.end_ts is not None:
                     parts.append(f"⏳ Ends <t:{self.end_ts}:R>")
@@ -360,7 +350,9 @@ class ChatGuessGame(ChannelGame):
         self.end_ts, _ = countdown_field(self.timeout)
         file = getattr(self, "image_file", None)
         if file is not None:
-            self.message = await send_dest(dest, embed=self._embed(phase="play"), file=file)
+            # Canonical pattern: the same File object goes into the
+            # MediaGalleryItem (via set_image_file) AND into files=[...].
+            self.message = await send_dest(dest, embed=self._embed(phase="play"), files=[file])
         else:
             self.message = await send_dest(dest, embed=self._embed(phase="play"))
         self.task = asyncio.create_task(self._timer())

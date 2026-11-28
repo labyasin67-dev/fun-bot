@@ -48,6 +48,7 @@ class V2Card:
         self.footer = _Footer(text=footer) if footer else _Footer()
         self.thumbnail = _Media()
         self.image = _Media()
+        self.image_file = None
         self.bottom_text = None
         self.author_name = None
         self.author_icon_url = None
@@ -63,6 +64,17 @@ class V2Card:
 
     def set_image(self, *, url=None):
         self.image = _Media(url=url)
+        return self
+
+    def set_image_file(self, file):
+        """Local image: pass the discord.File itself (canonical pattern).
+
+        to_layout() hands this File to MediaGalleryItem, which derives
+        attachment://<filename> from it, and the caller sends the same
+        File in files=[...]. No hand-built attachment:// string, so the
+        name can never mismatch the uploaded file.
+        """
+        self.image_file = file
         return self
 
     def set_bottom_text(self, *, text=None):
@@ -96,6 +108,7 @@ class V2Card:
         c.footer = _Footer(text=self.footer.text, icon_url=self.footer.icon_url)
         c.thumbnail = _Media(url=self.thumbnail.url)
         c.image = _Media(url=self.image.url)
+        c.image_file = self.image_file
         c.bottom_text = self.bottom_text
         c.author_name = self.author_name
         c.author_icon_url = self.author_icon_url
@@ -152,7 +165,12 @@ class V2Card:
         else:
             if text:
                 container_children.append(TextDisplay(text))
-        if self.image.url and MediaGallery is not None and MediaGalleryItem is not None:
+        if self.image_file is not None and MediaGallery is not None and MediaGalleryItem is not None:
+            try:
+                container_children.append(MediaGallery(MediaGalleryItem(self.image_file)))
+            except Exception:
+                pass
+        elif self.image.url and MediaGallery is not None and MediaGalleryItem is not None:
             try:
                 container_children.append(MediaGallery(MediaGalleryItem(self.image.url)))
             except Exception:
