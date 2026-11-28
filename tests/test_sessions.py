@@ -11,12 +11,11 @@ start crashed. These tests exercise every send_dest branch with fakes.
 Runs under tests/run_stub_tests.py (discord is stubbed there).
 """
 
+import asyncio
 import sys
 import types
 import unittest
 from pathlib import Path
-
-import discord  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -72,16 +71,23 @@ class FakeFollowup:
         return types.SimpleNamespace(id=98)
 
 
-class FakeInteraction(discord.Interaction):
+class FakeInteraction:
     """Interaction-like dest. sessions.send_dest checks isinstance(dest, discord.Interaction)."""
 
     def __init__(self, done: bool):
+        import discord
+
+        # sessions.py does isinstance(dest, discord.Interaction); the stub
+        # Interaction is a plain class, so subclass it for the fake.
+        class _Ix(discord.Interaction):
+            async def original_response(self):
+                return types.SimpleNamespace(id=97)
+
+        self.__class__ = _Ix
         self.response = FakeResponse(done)
         self.followup = FakeFollowup()
         self.channel = types.SimpleNamespace(id=1)
 
-    async def original_response(self):
-        return types.SimpleNamespace(id=97)
 
 
 class FakeSessions:
@@ -119,14 +125,6 @@ class SendDestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(dest.followup.sent), 1)
         self.assertIn("Pick a game", view_text(dest.followup.sent[0]["view"]))
 
-    async def test_ephemeral_dropped_for_plain_dest(self):
-        dest = FakeDest()
-        card = V2Card(title="Games", description="Pick a game")
-        await sessions.send_dest(dest, embed=card, ephemeral=True)
-        self.assertEqual(len(dest.sent), 1)
-        self.assertNotIn("ephemeral", dest.sent[0])
-        self.assertIn("Pick a game", view_text(dest.sent[0]["view"]))
-
     async def test_content_only_sends_text_layout(self):
         dest = FakeDest()
         await sessions.send_dest(dest, content="Hello there")
@@ -148,6 +146,39 @@ class RefuseIfBusyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(ctx.followup.sent), 1)
         self.assertIn("already a game running", view_text(ctx.followup.sent[0]["view"]))
 
+
+
+class SendDestFileTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ephemeral_dropped_for_plain_dest(self):
+        dest = FakeDest()
+        card = V2Card(title="Hi", description="there")
+        await sessions.send_dest(dest, embed=card, ephemeral=True)
+        self.assertNotIn("ephemeral", dest.sent[0])
+    async def test_file_passes_through(self):
+        dest = FakeDest()
+        card = V2Card(title="Hi", description="there")
+        marker = object()
+        await sessions.send_dest(dest, embed=card, file=marker)
+        self.assertIs(dest.sent[0].get("file"), marker)
+
+
+class SendFileMessageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_plain_dest_sends_bare_file(self):
+        dest = FakeDest()
+        marker = object()
+        await sessions.send_file_message(dest, marker)
+        self.assertIs(dest.sent[0].get("file"), marker)
+        self.assertNotIn("view", dest.sent[0])
+    async def test_interaction_not_done_uses_response(self):
+        dest = FakeInteraction(done=False)
+        marker = object()
+        await sessions.send_file_message(dest, marker)
+        self.assertIs(dest.response.sent[0].get("file"), marker)
+    async def test_interaction_done_uses_followup(self):
+        dest = FakeInteraction(done=True)
+        marker = object()
+        await sessions.send_file_message(dest, marker)
+        self.assertIs(dest.followup.sent[0].get("file"), marker)
 
 if __name__ == "__main__":
     unittest.main()

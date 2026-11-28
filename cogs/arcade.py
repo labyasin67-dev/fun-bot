@@ -33,6 +33,7 @@ from cogs.sessions import (
     launch_channel_game,
     normalize_answer,
     send_dest,
+    send_file_message,
 )
 from utils import DANGER, WARNING, embed as make_embed, V2Card, text_layout
 from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
@@ -151,12 +152,11 @@ def command_for_title(title: str) -> str:
 
 
 def build_menu_embed(games: list) -> V2Card:
-    """Compact menu: one line per game, stacked alphabetically.
+    """Compact menu: one line per game, stacked alphabetically across multiple fields.
 
     Custom emoji references (``<:name:id>``) are used so they render as images.
-    Lines are kept in a single field so there is no blank line between games;
-    fields only split if the block would exceed a V2 TextDisplay (~4000 chars),
-    not the old V1 embed 1024-char field limit.
+    Games are split across fields so each field stays under Discord's 1024-char
+    limit for field values.
     """
     ordered = sorted(games, key=lambda g: g[2])
     embed = game_embed("Choose a game to drop", emoji="<:gamepad_drop:1576266559029125270>", phase="play")
@@ -171,7 +171,7 @@ def build_menu_embed(games: list) -> V2Card:
         for key, emoji, game_title, _blurb in ordered
     ]
 
-    # Split lines across fields so each value stays under 1024 characters.
+    # Split lines across fields so each value stays under the V2 TextDisplay limit.
     field_value = ""
     for line in lines:
         candidate = (field_value + "\n" + line) if field_value else line
@@ -239,7 +239,7 @@ class ChatGuessGame(ChannelGame):
         reveal: str,
         hint: str | None = None,
         image_url: str | None = None,
-        file: discord.File | None = None,
+        image_file: discord.File | None = None,
         timeout: int = 120,
         hint_at: int | None = 15,
         xp: int = DEFAULT_WIN_XP,
@@ -252,7 +252,7 @@ class ChatGuessGame(ChannelGame):
         self.reveal = reveal
         self.hint = hint
         self.image_url = image_url
-        self.file = file
+        self.image_file = image_file
         self.timeout = timeout
         self.hint_at = hint_at
         self.xp = xp
@@ -332,7 +332,12 @@ class ChatGuessGame(ChannelGame):
     async def begin(self, dest: commands.Context | discord.Interaction) -> None:
         self.host_name, self.host_avatar = host_details(dest, self.host_id)
         self.end_ts, _ = countdown_field(self.timeout)
-        self.message = await send_dest(dest, embed=self._embed(phase="play"), file=self.file)
+        if self.image_file is not None:
+            try:
+                await send_file_message(dest, self.image_file)
+            except Exception:
+                log.warning("Could not send game image for %s", self.title, exc_info=True)
+        self.message = await send_dest(dest, embed=self._embed(phase="play"))
         self.task = asyncio.create_task(self._timer())
 
     async def _timer(self) -> None:
@@ -1670,6 +1675,13 @@ class RedLightGame(ChannelGame):
         await self.finish(result=result)
 
 
+def _resolve_flag_path(code: str) -> Path:
+    primary = Path(banks.ROOT) / "data" / "flags" / f"{code}.png"
+    if primary.exists():
+        return primary
+    return Path("data") / "flags" / f"{code}.png"
+
+
 class Arcade(commands.Cog):
     """Drop-in competitive games plus the .games menu."""
 
@@ -1905,13 +1917,7 @@ class Arcade(commands.Cog):
         item = random.choice(banks.flags())
         answers = [item["name"], *item.get("aliases", [])]
         code = item["code"]
-        flag_path = Path(banks.ROOT) / "data" / "flags" / f"{code}.png"
-        if not flag_path.exists():
-            # Fall back to the CWD-relative layout so the flag image still
-            # loads when the working directory differs from the repo root.
-            fallback = Path("data" / "flags" / f"{code}.png")
-            if fallback.exists():
-                flag_path = fallback
+        flag_path = _resolve_flag_path(code)
         emoji = None
         try:
             emoji = flag_emoji(code)
@@ -1929,8 +1935,7 @@ class Arcade(commands.Cog):
                     answers=answers,
                     reveal=reveal,
                     hint=f"The name starts with **{item['name'][0].upper()}**.",
-                    image_url=f"attachment://{code}.png",
-                    file=file,
+                    image_file=file,
                 )
             log.warning("Flag image missing for %s (%s); falling back to text-only prompt", item["name"], code)
             reveal = item["name"] + (f" {emoji}" if emoji else "")

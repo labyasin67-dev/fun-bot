@@ -357,22 +357,7 @@ async def download_bytes(session: aiohttp.ClientSession, url: str) -> bytes | No
 
 
 def _is_gif(data: bytes) -> bool:
-    """True if the bytes are really a GIF (GIF87a/GIF89a magic).
-
-    Guards against attaching an HTML error page or a Git LFS pointer file
-    as ``fun.gif`` — both come back with a 200 status but render broken.
-    """
-    return data[:6] in (b"GIF87a", b"GIF89a")
-
-
-def _ephemeral_kwargs(ctx: commands.Context) -> dict:
-    """``ephemeral`` only works for slash (interaction) invocations.
-
-    Prefix commands send through the channel, and discord.py raises
-    TypeError for ``ephemeral`` on a channel send — so the error paths
-    must not pass it there.
-    """
-    return {"ephemeral": True} if ctx.interaction is not None else {}
+    return len(data) >= 6 and data[:6] in (b"GIF87a", b"GIF89a")
 
 
 class FunCommands(commands.Cog):
@@ -393,6 +378,22 @@ class FunCommands(commands.Cog):
             )
         return self._session
 
+    def _ephemeral_kwargs(self, ctx):
+        return {"ephemeral": True} if getattr(ctx, "interaction", None) is not None else {}
+
+    async def _pick_gif_url(self, action: str) -> str:
+        options = list(ACTION_GIFS[action])
+        random.shuffle(options)
+        for url in options[:5]:
+            try:
+                data = await download_bytes(self.session, url)
+            except Exception:
+                data = None
+            if data and _is_gif(data):
+                self._last_gif[action] = url
+                return url
+        return self._random_gif(action)
+
     def _random_gif(self, action: str) -> str:
         options = ACTION_GIFS[action]
         if len(options) > 1:
@@ -403,25 +404,6 @@ class FunCommands(commands.Cog):
             gif = options[0]
         self._last_gif[action] = gif
         return gif
-
-    async def _fetch_action_gif(self, action: str) -> tuple[bytes | None, str]:
-        """Fetch a GIF for an action, trying several candidates.
-
-        Returns ``(gif_bytes, gif_url)``. ``gif_bytes`` is ``None`` when
-        every download failed — the caller then falls back to the remote
-        URL so Discord fetches the GIF itself.
-        """
-        options = list(ACTION_GIFS[action])
-        random.shuffle(options)
-        tried: list[str] = []
-        for url in options[:5]:
-            tried.append(url)
-            data = await download_bytes(self.session, url)
-            if data and _is_gif(data):
-                self._last_gif[action] = url
-                return data, url
-        fallback = tried[-1] if tried else self._random_gif(action)
-        return None, fallback
 
     async def _do_action(
         self,
@@ -436,14 +418,14 @@ class FunCommands(commands.Cog):
                     "Missing target",
                     f"Mention someone to {action}! Example: `.{action} @user`",
                     color=COLOR,
-                )).to_layout(), **_ephemeral_kwargs(ctx))
+                )).to_layout(), **self._ephemeral_kwargs(ctx))
             return
         if target.id == author.id:
             await ctx.send(view=(make_embed(
                     "Nice try",
                     f"You can't {action} yourself!",
                     color=COLOR,
-                )).to_layout(), **_ephemeral_kwargs(ctx))
+                )).to_layout(), **self._ephemeral_kwargs(ctx))
             return
 
         # Track action counts in the database for ALL actions
@@ -464,23 +446,12 @@ class FunCommands(commands.Cog):
         verb_past = ACTION_VERB_PAST_FOOTER.get(action, action)
         footer_text = f"{target.display_name} got {verb_past} {ordinal(count)} time."
 
-        # Fetch the GIF: try several candidates (one 404/timeout must not kill
-        # the command), and only accept bytes that are really a GIF.
-        gif_bytes, gif_url = await self._fetch_action_gif(action)
-
+        gif_url = await self._pick_gif_url(action)
         description = f"# <@{author.id}> {verb} <@{target.id}>\n\n{subtext}"
         e = make_embed(description=description, color=SUCCESS)
         e.set_footer(text=footer_text)
-        if gif_bytes is not None:
-            # Attach the downloaded GIF so Discord renders it large in the embed.
-            e.set_image(url="attachment://fun.gif")
-            file = discord.File(io.BytesIO(gif_bytes), filename="fun.gif")
-            await ctx.send(view=(e).to_layout(), file=file)
-        else:
-            # Downloads all failed: fall back to the remote GIF URL so Discord
-            # fetches and renders the GIF itself instead of an error message.
-            e.set_image(url=gif_url)
-            await ctx.send(view=(e).to_layout())
+        e.set_image(url=gif_url)
+        await ctx.send(view=(e).to_layout())
 
     # --- prefix commands ---
     # Only a few popular ones are hybrid (slash + prefix) to stay under

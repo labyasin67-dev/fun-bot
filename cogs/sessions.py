@@ -223,9 +223,6 @@ def clean_send_kwargs(kwargs: dict) -> dict:
 
 
 async def send_dest(dest: discord.Interaction | Any, **kwargs) -> discord.Message | None:
-    # clean_send_kwargs already converted embed/embeds/content into kwargs["view"];
-    # send that view directly instead of wrapping it in text_layout() again
-    # (text_layout takes a single text string, so the old call raised TypeError).
     kwargs = clean_send_kwargs(kwargs)
     view = kwargs.pop("view", None)
     if isinstance(dest, discord.Interaction):
@@ -234,8 +231,18 @@ async def send_dest(dest: discord.Interaction | Any, **kwargs) -> discord.Messag
             return msg  # type: ignore[return-value]
         await dest.response.send_message(view=view, **kwargs)
         return await dest.original_response()
-    kwargs.pop("ephemeral", None)  # channel sends cannot be ephemeral
+    kwargs.pop("ephemeral", None)
     return await dest.send(view=view, **kwargs)
+
+
+async def send_file_message(dest, file):
+    if isinstance(dest, discord.Interaction):
+        if dest.response.is_done():
+            m = await dest.followup.send(file=file)
+            return m
+        await dest.response.send_message(file=file)
+        return await dest.original_response()
+    return await dest.send(file=file)
 
 
 async def launch_channel_game(dest: discord.Interaction | Any, bot: Any, factory) -> ChannelGame | None:

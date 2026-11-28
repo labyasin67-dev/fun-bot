@@ -864,12 +864,12 @@ class Reports(commands.Cog):
         elif transcript is not None and isinstance(tickets, discord.TextChannel):
             dest = tickets
         if isinstance(dest, discord.TextChannel):
-            kwargs = {"embed": summary, "allowed_mentions": NO_MENTIONS}
+            kwargs = {"view": summary.to_layout(), "allowed_mentions": NO_MENTIONS}
             if transcript is not None:
                 transcript.seek(0)
                 kwargs["file"] = discord.File(transcript, filename=f"report-{ticket_id}.txt")
             try:
-                await dest.send(view=text_layout(**kwargs))
+                await dest.send(**kwargs)
             except discord.HTTPException:
                 log.warning("Could not post report archive for %s in guild %s", ticket_id, guild.id)
         if move:
@@ -917,7 +917,6 @@ class Reports(commands.Cog):
                 except discord.HTTPException:
                     pass
             return
-        # Prefix ack: channel sends cannot be ephemeral.
         await dest.send(view=(card).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @report.command(name="toggle", description="Turn reports on or off for this server.")

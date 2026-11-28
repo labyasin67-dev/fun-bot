@@ -168,7 +168,7 @@ def gradient_preview_png(primary: discord.Colour | int, secondary: discord.Colou
 
 def attach_colour_preview(card: V2Card, primary: discord.Colour | int, secondary: discord.Colour | int | None = None) -> discord.File:
     value = _colour_value(primary)
-    if card.colour is None or card.colour.value == 0:
+    if card.colour is None or embed.colour.value == 0:
         card.colour = discord.Colour(value)
     card.set_image(url="attachment://gradient.png")
     return discord.File(gradient_preview_png(primary, secondary), filename="gradient.png")
@@ -252,12 +252,8 @@ async def edit_role_colours(
     return False
 
 
-async def reply(dest, card: V2Card, *, ephemeral: bool = False, view: discord.ui.View | None = None, file: discord.File | None = None) -> None:
-    # The card is the view: merge it with any button view, then send it
-    # directly (the old code wrapped everything in text_layout(**kwargs),
-    # which takes a single text string and crashed).
+async def reply(dest, card, *, ephemeral=False, view=None, file=None):
     from cogs.components_v2 import merge_card_and_view
-
     layout = merge_card_and_view(card, view)
     if isinstance(dest, discord.Interaction):
         if dest.response.is_done():
@@ -265,7 +261,6 @@ async def reply(dest, card: V2Card, *, ephemeral: bool = False, view: discord.ui
         else:
             await dest.response.send_message(view=layout, ephemeral=ephemeral, file=file)
         return
-    # Channel sends cannot be ephemeral.
     await dest.send(view=layout, file=file)
 
 

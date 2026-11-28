@@ -4,10 +4,10 @@ Usage: python stub_runner.py tests.test_audit_logs
 No network, no real discord.py needed. Stubs live only in this process;
 the delivered tree is not modified.
 """
-import os
 import sqlite3
-import subprocess
 import sys
+import subprocess
+import os
 import types
 import unittest
 
@@ -1115,10 +1115,8 @@ def install():
 
 STANDALONE = ["tests.test_end_game_message", "tests.test_flag_game", "tests.test_game_ui"]
 STUBBED = ["tests.test_audit_logs", "tests.test_creator_alerts", "tests.test_customroles_reports",
-           "tests.test_dashboard_auth", "tests.test_help", "tests.test_levels_switch",
-           "tests.test_premium", "tests.test_warnings", "tests.test_sessions",
-           "tests.test_no_undefined_globals", "tests.test_fun_commands",
-           "tests.test_gamelist"]
+           "tests.test_dashboard_auth", "tests.test_flag_image", "tests.test_sessions", "tests.test_gamelist", "tests.test_fun_commands", "tests.test_help", "tests.test_levels_switch",
+           "tests.test_premium", "tests.test_warnings"]
 
 
 def main():

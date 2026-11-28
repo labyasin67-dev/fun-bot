@@ -107,8 +107,6 @@ class V2Card:
             if f.name:
                 parts.append(f"**{f.name}**\n{f.value}")
             else:
-                # Empty-name fields (e.g. the .games menu) render as just the
-                # value — no stray "**" line above them.
                 parts.append(f.value)
         if self.footer.text:
             parts.append(f"-# {self.footer.text}")
