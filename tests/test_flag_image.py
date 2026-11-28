@@ -1,4 +1,9 @@
-"""Image game delivery, three-part: image alone on top, card in the middle, same image again at the end."""
+"""Image games render as ONE V2 message: TextDisplay, then the photo once, then a second TextDisplay (timer + who started).
+
+Flag files go out as the message attachment (MediaGallery references attachment://...);
+celebrity / landmark photos use their remote URL directly in the MediaGallery.
+Text-only games keep a single TextDisplay (timer + starter stay in the main text).
+"""
 import asyncio, sys, types, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -10,6 +15,24 @@ def view_strings(view):
         if isinstance(txt,str): out.append(txt)
         for child in getattr(item,"children",[]) or []: walk(child)
     walk(view); return out
+def gallery_urls(view):
+    urls=[]
+    def walk(item):
+        url=getattr(item,"url",None)
+        if not isinstance(url,str):
+            media=getattr(item,"media",None)
+            if isinstance(media,str): url=media
+            elif media is not None: url=getattr(media,"url",None)
+        if isinstance(url,str): urls.append(url)
+        for child in getattr(item,"children",[]) or []: walk(child)
+    walk(view); return urls
+def container_children(view):
+    for child in getattr(view,"children",[]) or []:
+        if type(child).__name__=="Container":
+            return getattr(child,"children",[]) or []
+    return []
+def text_displays(view):
+    return [getattr(c,"content","") for c in container_children(view) if type(c).__name__=="TextDisplay"]
 class FakeDest:
     def __init__(self):
         self.author=types.SimpleNamespace(display_name="Host",name="Host",display_avatar=None)
@@ -17,52 +40,46 @@ class FakeDest:
     async def send(self,*a,**k):
         self.sent.append(k); return types.SimpleNamespace(id=99)
 class FlagImageTests(unittest.IsolatedAsyncioTestCase):
-    async def test_begin_sends_image_card_image(self):
+    async def test_flag_one_message_text_then_photo_once_then_timer_starter(self):
         dest=FakeDest(); marker=object()
         game=arcade.ChatGuessGame(types.SimpleNamespace(),types.SimpleNamespace(id=1),10,title="Flag",prompt="Which country is this flag from? Type the country name.",answers=["Bangladesh"],reveal="Bangladesh",image_file=marker,timeout=120)
         try: await game.begin(dest)
         finally:
             if game.task is not None:
                 game.task.cancel(); await asyncio.gather(game.task,return_exceptions=True)
-        self.assertEqual(len(dest.sent),3); first,second,third=dest.sent
-        self.assertIs(first.get("file"),marker); self.assertNotIn("view",first)
-        self.assertIn("view",second); self.assertNotIn("file",second); self.assertNotIn("content",second)
-        self.assertIs(third.get("file"),marker); self.assertNotIn("view",third)
-        s=view_strings(second["view"]); self.assertTrue(any("Flag" in x for x in s))
-        self.assertFalse(any("attachment://" in x for x in s))
-
-    async def test_url_download_sends_file_card_file(self):
+        self.assertEqual(len(dest.sent),1); only=dest.sent[0]
+        self.assertIs(only.get("file"),marker); self.assertIn("view",only)
+        self.assertFalse(any("attachment://" in x for x in view_strings(only["view"])))
+        self.assertEqual(gallery_urls(only["view"]),["attachment://game.png"])
+        kids=container_children(only["view"])
+        self.assertEqual([type(c).__name__ for c in kids],["TextDisplay","MediaGallery","TextDisplay"])
+        texts=text_displays(only["view"]); self.assertIn("Flag",texts[0])
+        self.assertIn("Ends",texts[1]); self.assertIn("Started by Host",texts[1])
+        self.assertNotIn("Started by",texts[0])
+    async def test_url_game_one_message_photo_once_then_timer_starter(self):
         dest=FakeDest()
         game=arcade.ChatGuessGame(types.SimpleNamespace(),types.SimpleNamespace(id=1),10,title="Guess the Celebrity",prompt="Who is this?",answers=["Ada"],reveal="Ada",image_url="https://example.com/ada.jpg",timeout=120)
-        async def fake_dl(url):
-            self.assertEqual(url,"https://example.com/ada.jpg")
-            return b"\x89PNG_FAKE_BYTES"
-        game._download_image=fake_dl
         try: await game.begin(dest)
         finally:
             if game.task is not None:
                 game.task.cancel(); await asyncio.gather(game.task,return_exceptions=True)
-        self.assertEqual(len(dest.sent),3); first,second,third=dest.sent
-        self.assertIsNotNone(first.get("file")); self.assertNotIn("view",first)
-        self.assertIn("view",second); self.assertNotIn("file",second)
-        self.assertIsNotNone(third.get("file")); self.assertNotIn("view",third)
-        self.assertIsNot(first.get("file"),third.get("file"))
-        s=view_strings(second["view"]); self.assertFalse(any("attachment://" in x for x in s))
-        self.assertFalse(any("example.com" in x for x in s))
-
-    async def test_url_download_fail_falls_back_to_url_messages(self):
+        self.assertEqual(len(dest.sent),1); only=dest.sent[0]
+        self.assertNotIn("file",only); self.assertIn("view",only)
+        self.assertEqual(gallery_urls(only["view"]),["https://example.com/ada.jpg"])
+        self.assertFalse(any("example.com" in x for x in view_strings(only["view"])))
+        self.assertEqual([type(c).__name__ for c in container_children(only["view"])],["TextDisplay","MediaGallery","TextDisplay"])
+        texts=text_displays(only["view"]); self.assertIn("Ends",texts[1]); self.assertIn("Started by Host",texts[1])
+    async def test_text_only_game_single_text_display(self):
         dest=FakeDest()
-        game=arcade.ChatGuessGame(types.SimpleNamespace(),types.SimpleNamespace(id=1),10,title="Guess the Landmark",prompt="What landmark?",answers=["X"],reveal="X",image_url="https://example.com/x.jpg",timeout=120)
-        async def fake_dl(url): return None
-        game._download_image=fake_dl
+        game=arcade.ChatGuessGame(types.SimpleNamespace(),types.SimpleNamespace(id=1),10,title="Pattern Puzzle",prompt="What comes next?",answers=["X"],reveal="X",timeout=120)
         try: await game.begin(dest)
         finally:
             if game.task is not None:
                 game.task.cancel(); await asyncio.gather(game.task,return_exceptions=True)
-        self.assertEqual(len(dest.sent),3); first,second,third=dest.sent
-        self.assertEqual(first.get("content"),"https://example.com/x.jpg"); self.assertNotIn("view",first); self.assertNotIn("file",first)
-        self.assertIn("view",second); self.assertNotIn("file",second)
-        self.assertEqual(third.get("content"),"https://example.com/x.jpg"); self.assertNotIn("view",third)
+        self.assertEqual(len(dest.sent),1); only=dest.sent[0]
+        self.assertNotIn("file",only); self.assertEqual(gallery_urls(only["view"]),[])
+        self.assertEqual([type(c).__name__ for c in container_children(only["view"])],["TextDisplay"])
+        s=" ".join(view_strings(only["view"])); self.assertIn("Ends",s); self.assertIn("Started by Host",s)
     def test_resolve_existing(self):
         self.assertTrue(arcade._resolve_flag_path("bd").exists())
     def test_resolve_missing_no_crash(self):

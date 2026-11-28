@@ -21,6 +21,7 @@ class FakeCard:
         self.author = None
         self.thumbnail = None
         self.image = None
+        self.bottom_text = None
         self.fields = []
 
     def set_footer(self, *, text=None):
@@ -37,6 +38,10 @@ class FakeCard:
 
     def set_image(self, *, url=None):
         self.image = url
+        return self
+
+    def set_bottom_text(self, *, text=None):
+        self.bottom_text = text
         return self
 
     def add_field(self, *, name, value, inline=True):
@@ -205,7 +210,7 @@ class FakeWinner:
 
 
 class FlagEmbedTests(unittest.TestCase):
-    def test_play_embed_has_no_image_three_part(self):
+    def test_play_embed_has_image(self):
         import cogs.arcade
 
         game = cogs.arcade.ChatGuessGame.__new__(cogs.arcade.ChatGuessGame)
@@ -223,16 +228,17 @@ class FlagEmbedTests(unittest.TestCase):
         game.hinted = False
         game._hint_shown = False
         game.seconds_left = None
-        game.end_ts = None
-        game.host_name = None
+        game.end_ts = 1234567890
+        game.host_name = "Host"
         game.host_avatar = None
 
         e = game._embed(phase="play")
-        # Three-part layout: the image lives in its own top/bottom messages,
-        # so the card itself carries no image.
-        self.assertIsNone(getattr(e.image, "url", e.image))
+        self.assertEqual(getattr(e.image, "url", e.image), "attachment://de.png")
+        self.assertIn("Ends", e.bottom_text)
+        self.assertIn("Started by Host", e.bottom_text)
+        self.assertNotIn("Started by", " ".join(str(x) for x in (e.title, e.description, e.footer or "")))
 
-    def test_hint_embed_has_no_image_three_part(self):
+    def test_hint_embed_has_image(self):
         import cogs.arcade
 
         game = cogs.arcade.ChatGuessGame.__new__(cogs.arcade.ChatGuessGame)
@@ -250,14 +256,14 @@ class FlagEmbedTests(unittest.TestCase):
         game.hinted = False
         game._hint_shown = False
         game.seconds_left = None
-        game.end_ts = None
-        game.host_name = None
+        game.end_ts = 1234567890
+        game.host_name = "Host"
         game.host_avatar = None
 
         e = game._embed(phase="hint")
-        # Three-part layout: the image lives in its own top/bottom messages,
-        # so the card itself carries no image.
-        self.assertIsNone(getattr(e.image, "url", e.image))
+        self.assertEqual(getattr(e.image, "url", e.image), "attachment://de.png")
+        self.assertIn("Ends", e.bottom_text)
+        self.assertIn("Started by Host", e.bottom_text)
 
     def test_win_embed_drops_image(self):
         import cogs.arcade
@@ -283,6 +289,7 @@ class FlagEmbedTests(unittest.TestCase):
 
         e = game._embed(phase="win", winner=FakeWinner())
         self.assertIsNone(getattr(e.image, "url", e.image))
+        self.assertIsNone(e.bottom_text)
 
     def test_timeout_embed_drops_image(self):
         import cogs.arcade
@@ -308,6 +315,7 @@ class FlagEmbedTests(unittest.TestCase):
 
         e = game._embed(phase="timeout")
         self.assertIsNone(getattr(e.image, "url", e.image))
+        self.assertIsNone(e.bottom_text)
 
     def test_no_cdn_or_attachment_in_visible_text(self):
         import cogs.arcade

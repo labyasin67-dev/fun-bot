@@ -48,6 +48,7 @@ class V2Card:
         self.footer = _Footer(text=footer) if footer else _Footer()
         self.thumbnail = _Media()
         self.image = _Media()
+        self.bottom_text = None
         self.author_name = None
         self.author_icon_url = None
         self.author_url = None
@@ -62,6 +63,11 @@ class V2Card:
 
     def set_image(self, *, url=None):
         self.image = _Media(url=url)
+        return self
+
+    def set_bottom_text(self, *, text=None):
+        """Second TextDisplay rendered AFTER the image (image games: timer + who started)."""
+        self.bottom_text = text
         return self
 
     def set_author(self, *, name=None, icon_url=None, url=None):
@@ -90,6 +96,7 @@ class V2Card:
         c.footer = _Footer(text=self.footer.text, icon_url=self.footer.icon_url)
         c.thumbnail = _Media(url=self.thumbnail.url)
         c.image = _Media(url=self.image.url)
+        c.bottom_text = self.bottom_text
         c.author_name = self.author_name
         c.author_icon_url = self.author_icon_url
         c.author_url = self.author_url
@@ -148,6 +155,11 @@ class V2Card:
         if self.image.url and MediaGallery is not None and MediaGalleryItem is not None:
             try:
                 container_children.append(MediaGallery(MediaGalleryItem(self.image.url)))
+            except Exception:
+                pass
+        if self.bottom_text:
+            try:
+                container_children.append(TextDisplay(self.bottom_text))
             except Exception:
                 pass
         # Accent colour: Container(accent_colour=...)

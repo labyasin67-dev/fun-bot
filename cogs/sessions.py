@@ -246,7 +246,7 @@ async def send_file_message(dest, file):
 
 
 async def send_text_message(dest, content):
-    """Send a plain-text-only message (used for the top/bottom image-URL fallback)."""
+    """Send a plain-text-only message."""
     if isinstance(dest, discord.Interaction):
         if dest.response.is_done():
             m = await dest.followup.send(content=content)
