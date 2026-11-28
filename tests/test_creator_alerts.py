@@ -30,6 +30,21 @@ def feed_xml(name: str, ids: list[str]) -> str:
     xmlns="http://www.w3.org/2005/Atom"><title>{name}</title>{entries}</feed>"""
 
 
+def view_text(view) -> str:
+    """Extract TextDisplay content from a LayoutView (V2 posts carry text in the view)."""
+    parts: list[str] = []
+
+    def walk(item):
+        txt = getattr(item, "content", None)
+        if isinstance(txt, str):
+            parts.append(txt)
+        for child in getattr(item, "children", []) or []:
+            walk(child)
+
+    walk(view)
+    return "\n".join(parts)
+
+
 class FakeChannel(discord.TextChannel):
     def __init__(self, cid: int, name: str = "alerts") -> None:  # bypass discord.py state
         self.id = cid
@@ -37,6 +52,8 @@ class FakeChannel(discord.TextChannel):
         self.sent: list[tuple[str, discord.AllowedMentions]] = []
 
     async def send(self, content=None, *, allowed_mentions=None, **kw):  # type: ignore[override]
+        if content is None and kw.get("view") is not None:
+            content = view_text(kw["view"])
         self.sent.append((content, allowed_mentions))
 
 

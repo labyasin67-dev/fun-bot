@@ -15,7 +15,8 @@ from discord import app_commands
 from discord.ext import commands
 
 from cogs.roles import can_manage_role
-from utils import DANGER, SUCCESS, WARNING, embed as make_embed, level_from_xp, NO_MENTIONS
+from utils import DANGER, SUCCESS, WARNING, embed as make_embed, level_from_xp, NO_MENTIONS, V2Card, text_layout
+from cogs.components_v2 import modal_value, set_modal_default
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -165,11 +166,11 @@ def gradient_preview_png(primary: discord.Colour | int, secondary: discord.Colou
     return buf
 
 
-def attach_colour_preview(embed: discord.Embed, primary: discord.Colour | int, secondary: discord.Colour | int | None = None) -> discord.File:
+def attach_colour_preview(card: V2Card, primary: discord.Colour | int, secondary: discord.Colour | int | None = None) -> discord.File:
     value = _colour_value(primary)
-    if embed.colour is None or embed.colour.value == 0:
-        embed.colour = discord.Colour(value)
-    embed.set_image(url="attachment://gradient.png")
+    if card.colour is None or card.colour.value == 0:
+        card.colour = discord.Colour(value)
+    card.set_image(url="attachment://gradient.png")
     return discord.File(gradient_preview_png(primary, secondary), filename="gradient.png")
 
 
@@ -251,8 +252,8 @@ async def edit_role_colours(
     return False
 
 
-async def reply(dest, embed: discord.Embed, *, ephemeral: bool = False, view: discord.ui.View | None = None, file: discord.File | None = None) -> None:
-    kwargs = {"embed": embed, "allowed_mentions": NO_MENTIONS, "ephemeral": ephemeral}
+async def reply(dest, card: V2Card, *, ephemeral: bool = False, view: discord.ui.View | None = None, file: discord.File | None = None) -> None:
+    kwargs = {"embed": card, "allowed_mentions": NO_MENTIONS, "ephemeral": ephemeral}
     if view is not None:
         kwargs["view"] = view
     if file is not None:
@@ -260,11 +261,11 @@ async def reply(dest, embed: discord.Embed, *, ephemeral: bool = False, view: di
     if isinstance(dest, discord.Interaction):
         if dest.response.is_done():
             kwargs.pop("ephemeral", None)
-            await dest.followup.send(**kwargs, ephemeral=ephemeral)
+            await dest.followup.send(view=text_layout(**kwargs), ephemeral=ephemeral)
         else:
-            await dest.response.send_message(**kwargs)
+            await dest.response.send_message(view=text_layout(**kwargs))
         return
-    await dest.send(**kwargs)
+    await dest.send(view=text_layout(**kwargs))
 
 
 async def member_level(db, guild_id: int, user_id: int) -> int:
@@ -441,16 +442,16 @@ async def find_linked_user_ids(bot: SocializeBot, guild: discord.Guild, user: di
     return linked
 
 
-async def _alt_log(bot: SocializeBot, guild: discord.Guild, embed: discord.Embed) -> None:
+async def _alt_log(bot: SocializeBot, guild: discord.Guild, card: V2Card) -> None:
     log_id = await bot.db.get_feature_channel(guild.id, "alts")
     channel = guild.get_channel(log_id) if log_id else None
     if isinstance(channel, discord.TextChannel):
         try:
-            await channel.send(embed=embed, allowed_mentions=NO_MENTIONS)
+            await channel.send(view=card.to_layout(), allowed_mentions=NO_MENTIONS)
         except discord.HTTPException:
             log.warning("Could not post custom-role alt log in guild %s", guild.id)
     try:
-        await bot.db.add_mod_log(guild.id, "customrole_alt", embed.description or "Custom role alt restriction")
+        await bot.db.add_mod_log(guild.id, "customrole_alt", card.description or "Custom role alt restriction")
     except Exception:
         pass
 
@@ -574,7 +575,7 @@ COLOR_PRESETS = [
 ]
 
 
-class RoleColorPickerView(discord.ui.View):
+class RoleColorPickerView(discord.ui.LayoutView):
     """Pick preset colours for both role colours, then open the name modal."""
 
     def __init__(
@@ -612,7 +613,7 @@ class RoleColorPickerView(discord.ui.View):
                 if option.value == default_colour1:
                     option.default = True
         self.colour1_select.callback = self._on_colour1_select
-        self.add_item(self.colour1_select)
+        self.add_item(discord.ui.ActionRow(self.colour1_select))
 
         self.colour2_select = discord.ui.Select(
             placeholder="Pick colour 2 (optional)",
@@ -640,11 +641,11 @@ class RoleColorPickerView(discord.ui.View):
                 if option.value == default_colour2:
                     option.default = True
         self.colour2_select.callback = self._on_colour2_select
-        self.add_item(self.colour2_select)
+        self.add_item(discord.ui.ActionRow(self.colour2_select))
 
         self.create_button = discord.ui.Button(label="Create Role", style=discord.ButtonStyle.primary)
         self.create_button.callback = self._on_create
-        self.add_item(self.create_button)
+        self.add_item(discord.ui.ActionRow(self.create_button))
 
     async def _on_colour1_select(self, interaction: discord.Interaction) -> None:
         val = self.colour1_select.values[0]
@@ -732,9 +733,9 @@ class CreateCustomRoleModal(discord.ui.Modal, title="Customize Role"):
                 return
         await self.cog.complete_create(
             interaction,
-            name=str(self.name_input.value),
-            colour=str(self.colour1_input.value),
-            colour2=str(self.colour2_input.value or "").strip() or None,
+            name=str(modal_value(self.name_input)),
+            colour=str(modal_value(self.colour1_input)),
+            colour2=str(modal_value(self.colour2_input) or "").strip() or None,
             icon=icon,
         )
 
@@ -754,7 +755,7 @@ def visible_profile_roles(
     return ([custom] + rest) if custom is not None else rest
 
 
-class HideRolesView(discord.ui.View):
+class HideRolesView(discord.ui.LayoutView):
     def __init__(self, cog: "CustomRoles", member: discord.Member, roles: list[discord.Role], hidden: set[int]) -> None:
         super().__init__(timeout=180)
         self.cog = cog
@@ -776,14 +777,14 @@ class HideRolesView(discord.ui.View):
             options=options,
         )
         select.callback = self.on_select
-        self.add_item(select)
+        self.add_item(discord.ui.ActionRow(select))
 
     async def on_select(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.member.id:
-            await interaction.response.send_message("Only you can change your hidden roles.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Only you can change your hidden roles."), ephemeral=True)
             return
         if interaction.guild is None:
-            await interaction.response.send_message("This only works in a server.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This only works in a server."), ephemeral=True)
             return
         values = [int(v) for v in (interaction.data or {}).get("values", [])]
         await self.cog.bot.db.set_profile_hidden_roles(interaction.guild.id, self.member.id, values)
@@ -792,13 +793,10 @@ class HideRolesView(discord.ui.View):
         body = "Those roles will stay hidden from `.profile` in this server. Discord itself still shows them."
         if hidden_mentions:
             body += "\n**Hidden:** " + " ".join(hidden_mentions[:20])
-        await interaction.response.edit_message(
-            embed=make_embed("Profile roles updated", body, color=SUCCESS),
-            view=None,
-        )
+        await interaction.response.edit_message(view=(make_embed("Profile roles updated", body, color=SUCCESS)).to_layout())
 
 
-class RemoveGivenRolesView(discord.ui.View):
+class RemoveGivenRolesView(discord.ui.LayoutView):
     def __init__(self, cog: "CustomRoles", member: discord.Member, items: list[tuple]) -> None:
         super().__init__(timeout=180)
         self.cog = cog
@@ -821,15 +819,15 @@ class RemoveGivenRolesView(discord.ui.View):
             options=options,
         )
         select.callback = self.on_select
-        self.add_item(select)
+        self.add_item(discord.ui.ActionRow(select))
 
     async def on_select(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.member.id:
-            await interaction.response.send_message("Only you can remove roles from yourself.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Only you can remove roles from yourself."), ephemeral=True)
             return
         guild = interaction.guild
         if guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("This only works in a server.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This only works in a server."), ephemeral=True)
             return
         member = guild.get_member(self.member.id) or interaction.user
         values = [int(v) for v in (interaction.data or {}).get("values", [])]
@@ -859,10 +857,7 @@ class RemoveGivenRolesView(discord.ui.View):
             parts.append("\n".join(errors))
         title = "Custom roles removed" if removed else "Couldn't remove those roles"
         color = SUCCESS if removed and not errors else (WARNING if removed else DANGER)
-        await interaction.response.edit_message(
-            embed=make_embed(title, "\n".join(parts) or "Nothing was removed.", color=color),
-            view=None,
-        )
+        await interaction.response.edit_message(view=(make_embed(title, "\n".join(parts) or "Nothing was removed.", color=color)).to_layout())
 
 
 async def drop_given_custom_role(bot: "SocializeBot", guild: discord.Guild, member: discord.Member, row) -> str | None:
@@ -921,8 +916,7 @@ class CustomRoles(commands.Cog):
     @commands.hybrid_group(name="role", description="Custom roles, or add and remove a role.", invoke_without_command=True)
     @commands.guild_only()
     async def role(self, ctx: commands.Context) -> None:
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Role commands",
                 "• `.role create <name> [#hex1] [#hex2]` — make your custom role; two colours make a gradient\n"
                 "• `.role create` — open a form for the name and colours\n"
@@ -937,9 +931,7 @@ class CustomRoles(commands.Cog):
                 "• `.role remove @user` — (manage roles) take away their custom role\n"
                 "• `.role manage` — hide roles from your `.profile`\n"
                 "• `.role list` — show custom roles and restrictions",
-            ),
-            allowed_mentions=NO_MENTIONS,
-        )
+            )).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="create", description="Create your one custom role.")
     @commands.guild_only()
@@ -1174,10 +1166,10 @@ class CustomRoles(commands.Cog):
         assert ctx.guild and isinstance(ctx.author, discord.Member)
         row = await self.bot.db.get_custom_role(ctx.guild.id, ctx.author.id)
         if row is None:
-            await ctx.send(embed=make_embed("No custom role", "You don't have a custom role to delete.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("No custom role", "You don't have a custom role to delete.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         await remove_stored_custom_role(self.bot, ctx.guild, ctx.author.id, reason=f"Deleted by owner {ctx.author}")
-        await ctx.send(embed=make_embed("Custom role deleted", "Your custom role has been removed. You can create a new one later if you're still allowed to.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Custom role deleted", "Your custom role has been removed. You can create a new one later if you're still allowed to.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="info", description="Show your custom role, or someone else's.")
     @commands.guild_only()
@@ -1188,7 +1180,7 @@ class CustomRoles(commands.Cog):
         row = await member_owns_or_holds(self.bot.db, ctx.guild.id, target.id)
         if row is None:
             whose = "You don't" if target == ctx.author else f"{target.mention} doesn't"
-            await ctx.send(embed=make_embed("No custom role", f"{whose} have a custom role in this server.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("No custom role", f"{whose} have a custom role in this server.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         role = ctx.guild.get_role(int(row["role_id"]))
         created = int(float(row["created_at"]))
@@ -1218,7 +1210,7 @@ class CustomRoles(commands.Cog):
                 f"**Created:** <t:{created}:F>"
                 f"{held_line}"
             )
-        await ctx.send(embed=make_embed("Custom role", body), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Custom role", body)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="give", description="Hand your custom role to another member.")
     @commands.guild_only()
@@ -1227,52 +1219,52 @@ class CustomRoles(commands.Cog):
     async def role_give(self, ctx: commands.Context, member: discord.Member) -> None:
         assert ctx.guild and isinstance(ctx.author, discord.Member) and ctx.guild.me
         if member.bot:
-            await ctx.send(embed=make_embed("Can't do that", "Bots can't hold a custom role.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Can't do that", "Bots can't hold a custom role.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if member.id == ctx.author.id:
-            await ctx.send(embed=make_embed("Can't do that", "You already have your own custom role.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Can't do that", "You already have your own custom role.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         row = await self.bot.db.get_custom_role(ctx.guild.id, ctx.author.id)
         if row is None:
-            await ctx.send(embed=make_embed("No custom role", "You do not have a custom role to give.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("No custom role", "You do not have a custom role to give.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         role_id = int(row["role_id"])
         role = ctx.guild.get_role(role_id)
         if role is None:
-            await ctx.send(embed=make_embed("Role missing", "Your custom role no longer exists.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Role missing", "Your custom role no longer exists.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if holder_id_of(row) == member.id:
-            await ctx.send(embed=make_embed("Already given", f"{role.mention} was already given to {member.mention}.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Already given", f"{role.mention} was already given to {member.mention}.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         settings = await self.bot.db.get_customrole_settings(ctx.guild.id)
         staff = ctx.author.guild_permissions.manage_roles
         if not staff and not int(settings["give_enabled"] if "give_enabled" in settings.keys() else 1):
-            await ctx.send(embed=make_embed("Giving is off", "Staff have turned off `.role give` in this server.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Giving is off", "Staff have turned off `.role give` in this server.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if await self.bot.db.is_custom_role_restricted(ctx.guild.id, ctx.author.id):
-            await ctx.send(embed=make_embed("Restricted", "You can't give a custom role while you're restricted.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Restricted", "You can't give a custom role while you're restricted.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if await self.bot.db.is_custom_role_restricted(ctx.guild.id, member.id):
-            await ctx.send(embed=make_embed("Restricted", f"{member.mention} is restricted from custom roles, so they can't receive one.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Restricted", f"{member.mention} is restricted from custom roles, so they can't receive one.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if not staff and await self.bot.db.is_custom_role_give_blocked(ctx.guild.id, ctx.author.id):
-            await ctx.send(embed=make_embed("Blocked", "You're blocked from using `.role give`.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Blocked", "You're blocked from using `.role give`.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         linked = await find_linked_user_ids(self.bot, ctx.guild, member)
         for uid in linked:
             if await self.bot.db.get_custom_role(ctx.guild.id, uid) is not None:
-                await ctx.send(embed=make_embed("Can't give that", f"{member.mention} is linked to an account that already has a custom role.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+                await ctx.send(view=(make_embed("Can't give that", f"{member.mention} is linked to an account that already has a custom role.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
                 return
         if ctx.guild.me.top_role <= role:
-            await ctx.send(embed=make_embed("Can't do that", "My highest role is too low to move that custom role.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Can't do that", "My highest role is too low to move that custom role.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         # Role sharing: owner keeps their role, just add it to the new member.
         try:
             await member.add_roles(role, reason=f"Given by {ctx.author}")
         except discord.HTTPException:
-            await ctx.send(embed=make_embed("Couldn't give the role", "Check my permissions and try again.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Couldn't give the role", "Check my permissions and try again.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
-        await ctx.send(embed=make_embed("Custom role given", f"{role.mention} has been given to {member.mention}.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Custom role given", f"{role.mention} has been given to {member.mention}.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="take", description="Take a custom role back from a member.")
     @commands.guild_only()
@@ -1282,27 +1274,27 @@ class CustomRoles(commands.Cog):
         assert ctx.guild and isinstance(ctx.author, discord.Member)
         row = await self.bot.db.get_custom_role_held(ctx.guild.id, member.id)
         if row is None:
-            await ctx.send(embed=make_embed("Not holding one", f"{member.mention} isn't holding a custom role.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Not holding one", f"{member.mention} isn't holding a custom role.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         owner_id = int(row["user_id"])
         staff = ctx.author.guild_permissions.manage_roles
         if not staff and ctx.author.id != owner_id:
-            await ctx.send(embed=make_embed("Not yours", "You can only take back your own custom role.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Not yours", "You can only take back your own custom role.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if holder_id_of(row) == owner_id:
-            await ctx.send(embed=make_embed("Already with the owner", "That custom role is already with its owner.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Already with the owner", "That custom role is already with its owner.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         owner = ctx.guild.get_member(owner_id)
         if owner is None:
-            await ctx.send(embed=make_embed("Owner left", "The owner of that custom role is no longer in the server. Staff can remove it with `.role remove`.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Owner left", "The owner of that custom role is no longer in the server. Staff can remove it with `.role remove`.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         err = await transfer_custom_role(self.bot, ctx.guild, row, owner, reason=f"Taken back by {ctx.author}")
         if err:
-            await ctx.send(embed=make_embed("Couldn't take the role back", err, color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Couldn't take the role back", err, color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         role = ctx.guild.get_role(int(row["role_id"]))
         mention = role.mention if role else "The custom role"
-        await ctx.send(embed=make_embed("Custom role returned", f"{mention} is back with {owner.mention}.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Custom role returned", f"{mention} is back with {owner.mention}.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="add", description="Give a member a role.")
     @commands.guild_only()
@@ -1313,13 +1305,13 @@ class CustomRoles(commands.Cog):
         assert ctx.guild and isinstance(ctx.author, discord.Member) and ctx.guild.me
         err = can_manage_role(ctx.author, ctx.guild.me, role)
         if err:
-            await ctx.send(embed=make_embed("Can't add that role", err, color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Can't add that role", err, color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if role in member.roles:
-            await ctx.send(embed=make_embed("Already has it", f"{member.mention} already has {role.mention}."), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Already has it", f"{member.mention} already has {role.mention}.")).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         await member.add_roles(role, reason=f"Added by {ctx.author}")
-        await ctx.send(embed=make_embed("Role added", f"Gave {role.mention} to {member.mention}.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Role added", f"Gave {role.mention} to {member.mention}.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="purge", description="Delete your custom role, or (staff) purge a member's custom role entirely.")
     @commands.guild_only()
@@ -1332,7 +1324,7 @@ class CustomRoles(commands.Cog):
         if member is None and role is None:
             existing = await self.bot.db.get_custom_role(ctx.guild.id, ctx.author.id)
             if existing is None:
-                await ctx.send(embed=make_embed("No custom role", "You don't have a custom role to purge. Staff can use `.role purge @member`.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+                await ctx.send(view=(make_embed("No custom role", "You don't have a custom role to purge. Staff can use `.role purge @member`.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
                 return
             discord_role = ctx.guild.get_role(int(existing["role_id"]))
             name, primary, secondary = role_colour_snapshot(discord_role, existing)
@@ -1346,15 +1338,15 @@ class CustomRoles(commands.Cog):
             return
 
         if not staff:
-            await ctx.send(embed=make_embed("Staff only", "To delete your own custom role, use `.role purge` with no one mentioned. Removing someone else's role needs Manage Roles.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Staff only", "To delete your own custom role, use `.role purge` with no one mentioned. Removing someone else's role needs Manage Roles.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if member is None:
-            await ctx.send(embed=make_embed("Who?", "Mention a member, or use `.role purge` with no arguments to delete your own custom role.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Who?", "Mention a member, or use `.role purge` with no arguments to delete your own custom role.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if role is None:
             existing = await self.bot.db.get_custom_role(ctx.guild.id, member.id)
             if existing is None:
-                await ctx.send(embed=make_embed("No custom role", f"{member.mention} doesn't have a custom role.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+                await ctx.send(view=(make_embed("No custom role", f"{member.mention} doesn't have a custom role.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
                 return
             discord_role = ctx.guild.get_role(int(existing["role_id"]))
             name, primary, secondary = role_colour_snapshot(discord_role, existing)
@@ -1366,29 +1358,26 @@ class CustomRoles(commands.Cog):
             file = attach_colour_preview(embed, primary, secondary) if primary is not None else None
             await reply(ctx, embed, file=file)
             try:
-                await member.send(
-                    embed=make_embed(
+                await member.send(view=(make_embed(
                         "Custom role purged",
                         f"Your custom role **{name}** was purged in **{ctx.guild.name}**.",
                         color=WARNING,
-                    ),
-                    allowed_mentions=NO_MENTIONS,
-                )
+                    )).to_layout(), allowed_mentions=NO_MENTIONS)
             except discord.HTTPException:
                 pass
             return
         err = can_manage_role(ctx.author, ctx.guild.me, role)
         if err:
-            await ctx.send(embed=make_embed("Can't remove that role", err, color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Can't remove that role", err, color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if role not in member.roles:
-            await ctx.send(embed=make_embed("Doesn't have it", f"{member.mention} doesn't have {role.mention}."), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Doesn't have it", f"{member.mention} doesn't have {role.mention}.")).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         await member.remove_roles(role, reason=f"Purged by {ctx.author}")
         stored = await self.bot.db.get_custom_role(ctx.guild.id, member.id)
         if stored is not None and int(stored["role_id"]) == role.id:
             await self.bot.db.delete_custom_role(ctx.guild.id, member.id)
-        await ctx.send(embed=make_embed("Role purged", f"Purged {role.mention} from {member.mention}.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Role purged", f"Purged {role.mention} from {member.mention}.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="remove", description="Remove your custom role from another member who holds it.")
     @commands.guild_only()
@@ -1397,27 +1386,27 @@ class CustomRoles(commands.Cog):
     async def role_remove(self, ctx: commands.Context, member: discord.Member) -> None:
         assert ctx.guild and isinstance(ctx.author, discord.Member) and ctx.guild.me
         if member.id == ctx.author.id:
-            await ctx.send(embed=make_embed("Can't do that", "You can't remove your own custom role with this command. Use `.role delete` instead.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Can't do that", "You can't remove your own custom role with this command. Use `.role delete` instead.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         row = await self.bot.db.get_custom_role(ctx.guild.id, ctx.author.id)
         if row is None:
-            await ctx.send(embed=make_embed("No custom role", "You do not have a custom role to remove from someone.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("No custom role", "You do not have a custom role to remove from someone.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         role_id = int(row["role_id"])
         role = ctx.guild.get_role(role_id)
         if role is None:
-            await ctx.send(embed=make_embed("Role missing", "Your custom role no longer exists.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Role missing", "Your custom role no longer exists.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         if role not in member.roles:
-            await ctx.send(embed=make_embed("Already removed", f"{member.mention} already does not have {role.mention}.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Already removed", f"{member.mention} already does not have {role.mention}.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         try:
             await member.remove_roles(role, reason=f"Removed by {ctx.author}")
         except discord.HTTPException:
-            await ctx.send(embed=make_embed("Couldn't remove the role", "Check my permissions and try again.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Couldn't remove the role", "Check my permissions and try again.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         await self.bot.db.set_custom_role_holder(ctx.guild.id, ctx.author.id, ctx.author.id)
-        await ctx.send(embed=make_embed("Role removed", f"Removed {role.mention} from {member.mention}.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Role removed", f"Removed {role.mention} from {member.mention}.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="toggle", description="Turn custom roles on or off for this server.")
     @commands.guild_only()
@@ -1427,14 +1416,14 @@ class CustomRoles(commands.Cog):
         assert ctx.guild
         choice = state.strip().lower()
         if choice not in {"on", "off", "enable", "disable", "true", "false", "1", "0"}:
-            await ctx.send(embed=make_embed("Use on or off", "Try `.role toggle on` or `.role toggle off`.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Use on or off", "Try `.role toggle on` or `.role toggle off`.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         enabled = 1 if choice in {"on", "enable", "true", "1"} else 0
         await self.bot.db.set_customrole_settings(ctx.guild.id, enabled=enabled)
         if enabled:
-            await ctx.send(embed=make_embed("Custom roles enabled", "Members who meet the level requirement can use `.role create`.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Custom roles enabled", "Members who meet the level requirement can use `.role create`.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
         else:
-            await ctx.send(embed=make_embed("Custom roles disabled", "Existing custom roles stay, but nobody can create a new one until you turn this back on.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Custom roles disabled", "Existing custom roles stay, but nobody can create a new one until you turn this back on.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="minlevel", description="Set the minimum level needed to create a custom role.")
     @commands.guild_only()
@@ -1443,10 +1432,10 @@ class CustomRoles(commands.Cog):
     async def role_minlevel(self, ctx: commands.Context, level: int) -> None:
         assert ctx.guild
         if level < 0 or level > 1000:
-            await ctx.send(embed=make_embed("Invalid level", "Use a level between 0 and 1000.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Invalid level", "Use a level between 0 and 1000.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
         await self.bot.db.set_customrole_settings(ctx.guild.id, min_level=level)
-        await ctx.send(embed=make_embed("Minimum level updated", f"Members need to be at least level **{level}** to create a custom role.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Minimum level updated", f"Members need to be at least level **{level}** to create a custom role.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="restrict", description="Remove a member's custom role and block them from creating another.")
     @commands.guild_only()
@@ -1457,7 +1446,7 @@ class CustomRoles(commands.Cog):
         assert ctx.guild and isinstance(ctx.author, discord.Member)
         await restrict_user(self.bot, ctx.guild, member.id, reason=reason, by=ctx.author.id, delete_role=True)
         detail = f" Reason: {reason}" if reason else ""
-        await ctx.send(embed=make_embed("Member restricted", f"{member.mention} can no longer create a custom role, and any custom role they had has been deleted.{detail}", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Member restricted", f"{member.mention} can no longer create a custom role, and any custom role they had has been deleted.{detail}", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="unrestrict", description="Allow a restricted member to create a custom role again.")
     @commands.guild_only()
@@ -1467,9 +1456,9 @@ class CustomRoles(commands.Cog):
         assert ctx.guild
         ok = await self.bot.db.unrestrict_custom_role_user(ctx.guild.id, member.id)
         if not ok:
-            await ctx.send(embed=make_embed("Not restricted", f"{member.mention} isn't restricted from custom roles.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Not restricted", f"{member.mention} isn't restricted from custom roles.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return
-        await ctx.send(embed=make_embed("Restriction lifted", f"{member.mention} can create a custom role again if they meet the requirements.", color=SUCCESS), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Restriction lifted", f"{member.mention} can create a custom role again if they meet the requirements.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="manage", description="Choose which of your roles are hidden from your .profile.")
     @commands.guild_only()
@@ -1589,18 +1578,18 @@ class CustomRoles(commands.Cog):
             for row in restricted[:15]:
                 reason = f" — {row['reason']}" if row["reason"] else ""
                 lines.append(f"• <@{int(row['user_id'])}>{reason}")
-        await ctx.send(embed=make_embed("Custom roles", "\n".join(lines)), allowed_mentions=NO_MENTIONS)
+        await ctx.send(view=(make_embed("Custom roles", "\n".join(lines))).to_layout(), allowed_mentions=NO_MENTIONS)
 
     async def _owned_role(self, ctx: commands.Context) -> discord.Role | None:
         assert ctx.guild and isinstance(ctx.author, discord.Member)
         row = await self.bot.db.get_custom_role(ctx.guild.id, ctx.author.id)
         if row is None:
-            await ctx.send(embed=make_embed("No custom role", "You don't have a custom role. Create one with `.role create` when you're eligible.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("No custom role", "You don't have a custom role. Create one with `.role create` when you're eligible.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return None
         role = ctx.guild.get_role(int(row["role_id"]))
         if role is None:
             await self.bot.db.delete_custom_role(ctx.guild.id, ctx.author.id)
-            await ctx.send(embed=make_embed("Role missing", "Your custom role was deleted, so I cleared it. You can create a new one if you're still allowed to.", color=DANGER), ephemeral=True, allowed_mentions=NO_MENTIONS)
+            await ctx.send(view=(make_embed("Role missing", "Your custom role was deleted, so I cleared it. You can create a new one if you're still allowed to.", color=DANGER)).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
             return None
         return role
 

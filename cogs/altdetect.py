@@ -14,7 +14,8 @@ from discord import app_commands
 from discord.ext import commands
 
 from cogs.moderation import hierarchy_error, try_dm
-from utils import DANGER, SUCCESS, WARNING, embed as make_embed
+from utils import DANGER, SUCCESS, WARNING, embed as make_embed, V2Card, text_layout
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -105,12 +106,12 @@ class AltAssessment:
     joined_at: datetime | None
 
 
-def build_alert_view(user_id: int) -> discord.ui.View:
-    view = discord.ui.View(timeout=None)
-    view.add_item(AltActionButton("kick", user_id, "Kick", discord.ButtonStyle.secondary))
-    view.add_item(AltActionButton("ban", user_id, "Ban", discord.ButtonStyle.danger))
-    view.add_item(AltActionButton("timeout", user_id, "Timeout 1h", discord.ButtonStyle.secondary))
-    view.add_item(AltActionButton("safe", user_id, "Mark Safe", discord.ButtonStyle.success))
+def build_alert_view(user_id: int) -> discord.ui.LayoutView:
+    view = discord.ui.LayoutView(timeout=None)
+    view.add_item(discord.ui.ActionRow(AltActionButton("kick", user_id, "Kick", discord.ButtonStyle.secondary)))
+    view.add_item(discord.ui.ActionRow(AltActionButton("ban", user_id, "Ban", discord.ButtonStyle.danger)))
+    view.add_item(discord.ui.ActionRow(AltActionButton("timeout", user_id, "Timeout 1h", discord.ButtonStyle.secondary)))
+    view.add_item(discord.ui.ActionRow(AltActionButton("safe", user_id, "Mark Safe", discord.ButtonStyle.success)))
     return view
 
 
@@ -298,33 +299,24 @@ async def apply_alt_review(
 async def handle_alert_action(interaction: discord.Interaction, action: str, user_id: int) -> None:
     guild = interaction.guild
     if guild is None or not isinstance(interaction.user, discord.Member):
-        await interaction.response.send_message("This only works in a server.", ephemeral=True)
+        await interaction.response.send_message(view=text_layout("This only works in a server."), ephemeral=True)
         return
     bot: SocializeBot = interaction.client  # type: ignore[assignment]
     ok, summary, _status = await apply_alt_review(
         bot, guild, action, user_id, actor=interaction.user
     )
     if not ok:
-        await interaction.response.send_message(summary, ephemeral=True)
+        await interaction.response.send_message(view=text_layout(summary), ephemeral=True)
         return
     color = SUCCESS
     if action in {"kick", "ban"}:
         color = DANGER
     elif action == "timeout":
         color = WARNING
-    embed = None
-    if interaction.message and interaction.message.embeds:
-        embed = interaction.message.embeds[0].copy()
-        embed.color = color
-        found = False
-        for i, field in enumerate(embed.fields):
-            if field.name == "Review":
-                embed.set_field_at(i, name="Review", value=summary, inline=False)
-                found = True
-                break
-        if not found:
-            embed.add_field(name="Review", value=summary, inline=False)
-    await interaction.response.edit_message(embed=embed, view=None if action in {"kick", "ban", "safe"} else build_alert_view(user_id))
+    # V2: never read a card back from a message - rebuild it from the review result.
+    embed = make_embed("Alt review", summary, color=color)
+    embed.add_field(name="Review", value=summary, inline=False)
+    await interaction.response.edit_message(view=merge_card_and_view(embed, None if action in {"kick", "ban", "safe"} else build_alert_view(user_id)))
 
 
 class AltDetect(commands.Cog):
@@ -418,7 +410,7 @@ class AltDetect(commands.Cog):
             return f"{hours}h {minutes}m"
         return f"{minutes}m"
 
-    def build_report_embed(self, user: discord.abc.User, assessment: AltAssessment, *, title: str | None = None) -> discord.Embed:
+    def build_report_embed(self, user: discord.abc.User, assessment: AltAssessment, *, title: str | None = None) -> V2Card:
         created_ts = int(assessment.created_at.timestamp())
         joined = (
             f"<t:{int(assessment.joined_at.timestamp())}:D> (<t:{int(assessment.joined_at.timestamp())}:R>)"
@@ -484,18 +476,18 @@ class AltDetect(commands.Cog):
         if isinstance(log_channel, discord.TextChannel):
             e = self.build_report_embed(member, assessment, title=f"Suspicious join — {assessment.verdict}")
             try:
-                message = await log_channel.send(embed=e, view=build_alert_view(member.id))
+                message = await log_channel.send(view=merge_card_and_view(e, build_alert_view(member.id)))
             except discord.HTTPException:
                 message = None
         if assessment.verdict == "Low risk":
             return
         auto_note = await self._apply_auto_action(member, action, int(cfg["quarantine_role_id"]) if cfg["quarantine_role_id"] else None, flag_id=flag_id)
         if auto_note and message is not None:
-            e = message.embeds[0].copy() if message.embeds else self.build_report_embed(member, assessment)
+            e = e.copy()
             e.add_field(name="Auto action", value=auto_note, inline=False)
             try:
                 keep_view = None if action == "kick" else build_alert_view(member.id)
-                await message.edit(embed=e, view=keep_view)
+                await message.edit(view=merge_card_and_view(e, keep_view))
             except discord.HTTPException:
                 pass
 
@@ -563,19 +555,19 @@ class AltDetect(commands.Cog):
         assert ctx.guild
         await self.bot.db.set_feature_channel(ctx.guild.id, "alts", channel.id if channel else None)
         if channel:
-            await ctx.send(embed=make_embed("Alt log channel set", f"Alerts will be posted in {channel.mention}.", color=SUCCESS))
+            await ctx.send(view=(make_embed("Alt log channel set", f"Alerts will be posted in {channel.mention}.", color=SUCCESS)).to_layout())
         else:
-            await ctx.send(embed=make_embed("Alt log channel cleared", "I won't post alt alerts until you set a channel again."))
+            await ctx.send(view=(make_embed("Alt log channel cleared", "I won't post alt alerts until you set a channel again.")).to_layout())
 
     @altconfig.command(name="minage", description="Set the minimum account age in days.")
     @app_commands.describe(days="Accounts younger than this many days score as too new. Default 7.")
     async def altconfig_minage(self, ctx: commands.Context, days: int) -> None:
         assert ctx.guild
         if days < 0 or days > 365:
-            await ctx.send(embed=make_embed("Invalid age", "Use a number of days from 0 to 365.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid age", "Use a number of days from 0 to 365.", color=DANGER)).to_layout(), ephemeral=True)
             return
         await self.bot.db.set_alt_config(ctx.guild.id, min_age_days=days)
-        await ctx.send(embed=make_embed("Minimum age updated", f"Accounts newer than **{days}** day{'s' if days != 1 else ''} will be treated as young.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Minimum age updated", f"Accounts newer than **{days}** day{'s' if days != 1 else ''} will be treated as young.", color=SUCCESS)).to_layout())
 
     @altconfig.command(name="action", description="What to do when a high-risk account joins.")
     @app_commands.describe(action="none, log, timeout, kick, or quarantine")
@@ -584,7 +576,7 @@ class AltDetect(commands.Cog):
         assert ctx.guild
         choice = action.strip().lower()
         if choice not in ACTIONS:
-            await ctx.send(embed=make_embed("Invalid action", "Use `none`, `log`, `timeout`, `kick`, or `quarantine`.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid action", "Use `none`, `log`, `timeout`, `kick`, or `quarantine`.", color=DANGER)).to_layout(), ephemeral=True)
             return
         await self.bot.db.set_alt_config(ctx.guild.id, action=choice)
         notes = {
@@ -594,7 +586,7 @@ class AltDetect(commands.Cog):
             "kick": "High-risk joins will be kicked, and I'll still post an alert.",
             "quarantine": "High-risk joins will be given the quarantine role. Set it with `.altconfig role @role`.",
         }
-        await ctx.send(embed=make_embed("Alt action updated", notes[choice], color=SUCCESS))
+        await ctx.send(view=(make_embed("Alt action updated", notes[choice], color=SUCCESS)).to_layout())
 
     @altconfig.command(name="role", description="Set the quarantine role given on a high-risk join.")
     @app_commands.describe(role="Role to grant when the action is quarantine. Omit to clear.")
@@ -602,28 +594,28 @@ class AltDetect(commands.Cog):
         assert ctx.guild and ctx.guild.me and isinstance(ctx.author, discord.Member)
         if role is not None:
             if role.is_default() or role.managed:
-                await ctx.send(embed=make_embed("Can't use that role", "Pick a normal role, not @everyone or a managed role.", color=DANGER), ephemeral=True)
+                await ctx.send(view=(make_embed("Can't use that role", "Pick a normal role, not @everyone or a managed role.", color=DANGER)).to_layout(), ephemeral=True)
                 return
             if role >= ctx.guild.me.top_role:
-                await ctx.send(embed=make_embed("Role too high", "That role is above or equal to me, so I couldn't assign it.", color=DANGER), ephemeral=True)
+                await ctx.send(view=(make_embed("Role too high", "That role is above or equal to me, so I couldn't assign it.", color=DANGER)).to_layout(), ephemeral=True)
                 return
         await self.bot.db.set_alt_config(ctx.guild.id, quarantine_role_id=role.id if role else None)
         if role:
-            await ctx.send(embed=make_embed("Quarantine role set", f"High-risk joins will receive {role.mention} when the action is `quarantine`.", color=SUCCESS))
+            await ctx.send(view=(make_embed("Quarantine role set", f"High-risk joins will receive {role.mention} when the action is `quarantine`.", color=SUCCESS)).to_layout())
         else:
-            await ctx.send(embed=make_embed("Quarantine role cleared", "No quarantine role is configured."))
+            await ctx.send(view=(make_embed("Quarantine role cleared", "No quarantine role is configured.")).to_layout())
 
     @altconfig.command(name="on", description="Enable alt-account detection.")
     async def altconfig_on(self, ctx: commands.Context) -> None:
         assert ctx.guild
         await self.bot.db.set_alt_config(ctx.guild.id, enabled=1)
-        await ctx.send(embed=make_embed("Alt detection enabled", "New joins will be scored. Use `.altconfig show` to review settings.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Alt detection enabled", "New joins will be scored. Use `.altconfig show` to review settings.", color=SUCCESS)).to_layout())
 
     @altconfig.command(name="off", description="Disable alt-account detection.")
     async def altconfig_off(self, ctx: commands.Context) -> None:
         assert ctx.guild
         await self.bot.db.set_alt_config(ctx.guild.id, enabled=0)
-        await ctx.send(embed=make_embed("Alt detection disabled", "I won't score or act on new joins until you turn it back on.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Alt detection disabled", "I won't score or act on new joins until you turn it back on.", color=SUCCESS)).to_layout())
 
     @altconfig.command(name="show", description="Show the current alt-detection settings.")
     async def altconfig_show(self, ctx: commands.Context) -> None:
@@ -634,16 +626,14 @@ class AltDetect(commands.Cog):
         role_id = cfg["quarantine_role_id"]
         role = ctx.guild.get_role(int(role_id)) if role_id else None
         enabled = "On" if int(cfg["enabled"] or 0) else "Off"
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Alt detection settings",
                 f"**Status:** {enabled}\n"
                 f"**Log channel:** {log_ch.mention if log_ch else 'Not set'}\n"
                 f"**Minimum age:** {int(cfg['min_age_days'] or 7)} days\n"
                 f"**Action:** `{cfg['action'] or 'log'}`\n"
                 f"**Quarantine role:** {role.mention if role else 'Not set'}",
-            )
-        )
+            )).to_layout())
 
     @commands.hybrid_command(name="altcheck", description="Score a user for possible alt-account signals.")
     @commands.guild_only()
@@ -661,7 +651,7 @@ class AltDetect(commands.Cog):
         e = self.build_report_embed(user, assessment)
         if await self.bot.db.is_alt_whitelisted(ctx.guild.id, user.id):
             e.add_field(name="Whitelist", value="This user is marked safe.", inline=False)
-        await ctx.send(embed=e)
+        await ctx.send(view=(e).to_layout())
 
     @commands.hybrid_command(name="altlist", description="List recent joins flagged by alt detection.")
     @commands.guild_only()
@@ -675,7 +665,7 @@ class AltDetect(commands.Cog):
         assert ctx.guild
         rows = await self.bot.db.recent_alt_flags(ctx.guild.id, 15)
         if not rows:
-            await ctx.send(embed=make_embed("Recent alt flags", "No joins have been flagged yet."))
+            await ctx.send(view=(make_embed("Recent alt flags", "No joins have been flagged yet.")).to_layout())
             return
         lines = []
         for row in rows:
@@ -683,7 +673,7 @@ class AltDetect(commands.Cog):
             lines.append(
                 f"• <@{row['user_id']}> (`{row['user_id']}`) — **{row['score']}**, {row['verdict']} — <t:{ts}:R>"
             )
-        await ctx.send(embed=make_embed("Recent alt flags", "\n".join(lines)))
+        await ctx.send(view=(make_embed("Recent alt flags", "\n".join(lines))).to_layout())
 
     @commands.hybrid_group(name="altwhitelist", description="Mark a user as safe so they aren't flagged.", fallback="add")
     @commands.guild_only()
@@ -693,9 +683,9 @@ class AltDetect(commands.Cog):
         assert ctx.guild
         added = await self.bot.db.add_alt_whitelist(ctx.guild.id, user.id, ctx.author.id)
         if added:
-            await ctx.send(embed=make_embed("User whitelisted", f"{user.mention} (`{user.id}`) is marked safe and won't be flagged.", color=SUCCESS))
+            await ctx.send(view=(make_embed("User whitelisted", f"{user.mention} (`{user.id}`) is marked safe and won't be flagged.", color=SUCCESS)).to_layout())
         else:
-            await ctx.send(embed=make_embed("Already whitelisted", f"{user.mention} is already marked safe."))
+            await ctx.send(view=(make_embed("Already whitelisted", f"{user.mention} is already marked safe.")).to_layout())
 
     @altwhitelist.command(name="remove", description="Remove a user from the alt whitelist.")
     @app_commands.describe(user="The user to remove from the whitelist.")
@@ -703,9 +693,9 @@ class AltDetect(commands.Cog):
         assert ctx.guild
         removed = await self.bot.db.remove_alt_whitelist(ctx.guild.id, user.id)
         if removed:
-            await ctx.send(embed=make_embed("Whitelist removed", f"{user.mention} (`{user.id}`) can be flagged again.", color=SUCCESS))
+            await ctx.send(view=(make_embed("Whitelist removed", f"{user.mention} (`{user.id}`) can be flagged again.", color=SUCCESS)).to_layout())
         else:
-            await ctx.send(embed=make_embed("Not whitelisted", f"{user.mention} wasn't on the whitelist.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Not whitelisted", f"{user.mention} wasn't on the whitelist.", color=DANGER)).to_layout(), ephemeral=True)
 
 
 async def setup(bot: SocializeBot) -> None:

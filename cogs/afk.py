@@ -7,7 +7,7 @@ import time
 import discord
 from discord.ext import commands
 
-from utils import COLOR, embed as make_embed
+from utils import COLOR, embed as make_embed, text_layout
 
 
 class AFK(commands.Cog):
@@ -25,7 +25,7 @@ class AFK(commands.Cog):
         text = (reason or "AFK").strip() or "AFK"
         text = text[:200]
         self._afk[(ctx.guild.id, ctx.author.id)] = (text, time.time())
-        await ctx.send(embed=make_embed("AFK", f"You're now AFK: {text}", color=COLOR))
+        await ctx.send(view=(make_embed("AFK", f"You're now AFK: {text}", color=COLOR)).to_layout())
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
@@ -40,7 +40,7 @@ class AFK(commands.Cog):
         if key in self._afk:
             del self._afk[key]
             try:
-                await message.channel.send(f"Welcome back, {message.author.display_name}.")
+                await message.channel.send(view=text_layout(f"Welcome back, {message.author.display_name}."))
             except discord.HTTPException:
                 pass
 
@@ -58,7 +58,7 @@ class AFK(commands.Cog):
         if not lines:
             return
         try:
-            await message.channel.send(chr(10).join(lines))
+            await message.channel.send(view=text_layout(chr(10).join(lines)))
         except discord.HTTPException:
             pass
 

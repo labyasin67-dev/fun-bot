@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 import discord
 
-from utils import COLOR, DANGER, SUCCESS, WARNING
+from utils import COLOR, DANGER, SUCCESS, WARNING, V2Card
 
 from cogs.emoji_assets import emoji_discord, emoji_path
 
@@ -94,7 +94,7 @@ def game_embed(
     thumbnail: str | None = None,
     image: str | None = None,
     fields: list[tuple[str, str, bool]] | None = None,
-) -> discord.Embed:
+) -> V2Card:
     """Build a consistently styled game embed.
 
     ``phase`` picks the colour and emoji unless they are given explicitly.
@@ -110,7 +110,7 @@ def game_embed(
     if footer is None and host is not None:
         footer = game_footer(title, host)
 
-    embed = discord.Embed(
+    embed = V2Card(
         title=_clip(_styled_title(title, emoji), MAX_TITLE) or None,
         description=_clip(description, MAX_DESCRIPTION) or None,
         color=resolved_color,
@@ -145,24 +145,24 @@ def countdown_field(seconds_or_end_ts: int) -> tuple[int, str]:
     return end_ts, f"⏳ Ends <t:{end_ts}:R>"
 
 
-def with_countdown(embed: discord.Embed, end_ts: int) -> None:
+def with_countdown(card: V2Card, end_ts: int) -> None:
     """Add or replace the ``Time left`` field on ``embed``.
 
     Never duplicates the field; if one already exists it is replaced in place.
     """
     text = f"⏳ Ends <t:{end_ts}:R>"
-    for i, field in enumerate(embed.fields):
+    for i, field in enumerate(card.fields):
         if field.name == "Time left":
-            embed.set_field_at(i, name="Time left", value=text, inline=False)
+            card.set_field_at(i, name="Time left", value=text, inline=False)
             return
-    embed.add_field(name="Time left", value=text, inline=False)
+    card.add_field(name="Time left", value=text, inline=False)
 
 
-def clear_countdown(embed: discord.Embed) -> None:
+def clear_countdown(card: V2Card) -> None:
     """Remove the ``Time left`` field from ``embed`` if it exists."""
-    for i, field in enumerate(embed.fields):
+    for i, field in enumerate(card.fields):
         if field.name == "Time left":
-            embed.remove_field(i)
+            card.remove_field(i)
             return
 
 
@@ -180,7 +180,7 @@ def result_embed(
     host: str | None = None,
     host_avatar: str | None = None,
     footer: str | None = None,
-) -> discord.Embed:
+) -> V2Card:
     """Standard end-of-round embed: winner, answer, XP and a replay hint."""
     lines = [description]
     if answer:
@@ -233,7 +233,7 @@ def games_menu_embed(
     *,
     command_for: Callable[[str], str],
     title: str = "Choose a game to drop",
-) -> discord.Embed:
+) -> V2Card:
     """Compact ``.games`` menu: one line per game, grouped into category fields.
 
     ``categories`` is a list of ``{"key", "label", "games"}`` mappings and

@@ -9,6 +9,7 @@ import types
 import unittest
 
 import discord
+from utils import V2Card, text_layout, embed
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -16,15 +17,27 @@ from cogs import audit_logs as al  # noqa: E402
 from database import Database  # noqa: E402
 
 
+def view_text(view) -> str:
+    parts: list[str] = []
+    def walk(item):
+        txt = getattr(item, "content", None)
+        if isinstance(txt, str):
+            parts.append(txt)
+        for child in getattr(item, "children", []) or []:
+            walk(child)
+    walk(view)
+    return "\n".join(parts)
+
+
 class FakeChannel(discord.TextChannel):
     def __init__(self, cid: int) -> None:
         self.id = cid
         self.name = "audit"
-        self.sent: list[discord.Embed] = []
+        self.sent: list[V2Card] = []
 
-    async def send(self, *, embed=None, allowed_mentions=None, **kw):  # type: ignore[override]
+    async def send(self, *, view=None, embed=None, allowed_mentions=None, **kw):  # type: ignore[override]
         assert allowed_mentions is not None and not allowed_mentions.everyone and not allowed_mentions.users
-        self.sent.append(embed)
+        self.sent.append(view if view is not None else embed)
 
 
 class FakeGuild:
@@ -91,7 +104,7 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
         await self.cog.on_member_ban(self.guild, user(9))
         await self.cog.on_member_unban(self.guild, user(9))  # unticked
         self.assertEqual(len(self.ch.sent), 1)
-        desc = self.ch.sent[0].description
+        desc = view_text(self.ch.sent[0])
         self.assertIn("<@9>", desc)
         self.assertIn("<@77>", desc)
         self.assertIn("User77", desc)
@@ -103,8 +116,8 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
         await self.cog.set_channel(1, 50)
         await self.cog.set_events(1, {"unban"})
         await self.cog.on_member_unban(self.guild, user(9))
-        self.assertIn("Unknown (needs View Audit Log permission)", self.ch.sent[0].description)
-        self.assertIn("**By:**", self.ch.sent[0].description)
+        self.assertIn("Unknown (needs View Audit Log permission)", view_text(self.ch.sent[0]))
+        self.assertIn("**By:**", view_text(self.ch.sent[0]))
 
     async def test_log_channel_and_bots_are_ignored_for_messages(self):
         await self.cog.set_channel(1, 50)
@@ -120,8 +133,8 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
         # a real user's delete is logged
         await self.cog.on_raw_message_delete(types.SimpleNamespace(guild_id=1, channel_id=7, message_id=4, cached_message=cached))
         self.assertEqual(len(self.ch.sent), 1)
-        self.assertIn("hi", self.ch.sent[0].description)
-        self.assertIn("**By:** author or unknown", self.ch.sent[0].description)
+        self.assertIn("hi", view_text(self.ch.sent[0]))
+        self.assertIn("**By:** author or unknown", view_text(self.ch.sent[0]))
 
     async def test_edit_with_same_content_not_logged(self):
         await self.cog.set_channel(1, 50)
@@ -176,15 +189,15 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
         self._actor = regular
         await self.cog.on_member_unban(self.guild, user(9))
         self.assertEqual(len(self.ch.sent), 1)
-        self.assertIn("Mod", self.ch.sent[0].description)
-        self.assertIn("<@99>", self.ch.sent[0].description)
+        self.assertIn("Mod", view_text(self.ch.sent[0]))
+        self.assertIn("<@99>", view_text(self.ch.sent[0]))
 
         # turning the setting back on logs the owner
         await self.cog.set_log_admins(1, True)
         self._actor = owner
         await self.cog.on_member_ban(self.guild, user(9))
         self.assertEqual(len(self.ch.sent), 2)
-        self.assertIn("<@77>", self.ch.sent[1].description)
+        self.assertIn("<@77>", view_text(self.ch.sent[1]))
 
     async def test_legacy_settings_table_migrates_log_admins_on(self):
         # simulate a pre-migration database: drop the column by using a bare table
@@ -232,7 +245,7 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
             guild_id=1, channel_id=7, message_id=12, cached_message=types.SimpleNamespace(author=regular, content="m", attachments=[]),
         ))
         self.assertEqual(len(self.ch.sent), 1)
-        self.assertIn("m", self.ch.sent[0].description)
+        self.assertIn("m", view_text(self.ch.sent[0]))
 
         # audit entry names the deleter (admin deleted a regular user's message)
         async def fake_entry(guild, action, target_id=None, **kw):
@@ -254,7 +267,7 @@ class AuditTests(unittest.IsolatedAsyncioTestCase):
             guild_id=1, channel_id=7, message_id=14, cached_message=types.SimpleNamespace(author=regular, content="kept", attachments=[]),
         ))
         self.assertEqual(len(self.ch.sent), 1)
-        self.assertIn("kept", self.ch.sent[0].description)
+        self.assertIn("kept", view_text(self.ch.sent[0]))
 
     async def test_event_catalogue_covers_requested_events(self):
         want = {"member_join", "member_leave", "ban", "unban", "kick", "timeout", "nickname", "member_roles", "role_create",

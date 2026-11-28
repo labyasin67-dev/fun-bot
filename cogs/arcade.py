@@ -34,7 +34,8 @@ from cogs.sessions import (
     normalize_answer,
     send_dest,
 )
-from utils import DANGER, WARNING, embed as make_embed
+from utils import DANGER, WARNING, embed as make_embed, V2Card, text_layout
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
 log = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ def command_for_title(title: str) -> str:
     return ".games"
 
 
-def build_menu_embed(games: list) -> discord.Embed:
+def build_menu_embed(games: list) -> V2Card:
     """Compact menu: one line per game, stacked alphabetically across multiple fields.
 
     Custom emoji references (``<:name:id>``) are used so they render as images.
@@ -192,7 +193,8 @@ def build_menu_embed(games: list) -> discord.Embed:
     return embed
 
 
-class GamesDropMenu(discord.ui.View):
+class GamesDropMenu(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, cog: "Arcade", games: list | None = None):
         super().__init__(timeout=120)
         self.cog = cog
@@ -207,7 +209,7 @@ class GamesDropMenu(discord.ui.View):
         ]
 
     async def on_timeout(self) -> None:
-        for child in self.children:
+        for child in self.walk_children():
             if isinstance(child, (discord.ui.Button, discord.ui.Select)):
                 child.disabled = True
         if self.message:
@@ -216,7 +218,7 @@ class GamesDropMenu(discord.ui.View):
             except discord.HTTPException:
                 pass
 
-    @discord.ui.select(placeholder="Choose a game to drop into this channel...")
+    @row.select(placeholder="Choose a game to drop into this channel...")
     async def select(self, interaction: discord.Interaction, select: discord.ui.Select) -> None:
         await self.cog.drop_game(interaction, select.values[0])
 
@@ -262,7 +264,7 @@ class ChatGuessGame(ChannelGame):
         self.host_name: str | None = None
         self.host_avatar: str | None = None
 
-    def _embed(self, *, phase: str, winner: discord.abc.User | None = None) -> discord.Embed:
+    def _embed(self, *, phase: str, winner: discord.abc.User | None = None) -> V2Card:
         emoji = MENU_EMOJI.get(self.title, "🎮")
         if phase == "win" and winner is not None:
             e = result_embed(
@@ -322,7 +324,7 @@ class ChatGuessGame(ChannelGame):
             return
         self._hint_shown = self.hinted
         try:
-            await self.message.edit(embed=self._embed(phase="play"))
+            await self.message.edit(view=(self._embed(phase="play")).to_layout())
         except discord.HTTPException:
             pass
 
@@ -375,7 +377,7 @@ class ChatGuessGame(ChannelGame):
             await end_game_message(self.message, self._embed(phase="win", winner=message.author))
         else:
             try:
-                await message.channel.send(embed=self._embed(phase="win", winner=message.author))
+                await message.channel.send(view=(self._embed(phase="win", winner=message.author)).to_layout())
             except discord.HTTPException:
                 pass
         await self.finish(result=f"🏆 {message.author.mention} won {self.title}! Answer: **{self.reveal}** (+{self.xp} XP)")
@@ -422,7 +424,7 @@ class WordRuleGame(ChannelGame):
         self.seconds_left = 120
         self.task = asyncio.create_task(self._timer())
 
-    def _play_embed(self) -> discord.Embed:
+    def _play_embed(self) -> V2Card:
         return game_embed(
             "Word",
             f"{self.prompt}\n\nFirst valid English word wins.",
@@ -441,7 +443,7 @@ class WordRuleGame(ChannelGame):
                 self.seconds_left = remaining
                 if self.message:
                     try:
-                        await self.message.edit(embed=self._play_embed())
+                        await self.message.edit(view=(self._play_embed()).to_layout())
                     except discord.HTTPException:
                         pass
                 if remaining > 0:
@@ -494,13 +496,13 @@ class WordRuleGame(ChannelGame):
         return True
 
 
-class ButtonHuntView(discord.ui.View):
+class ButtonHuntView(discord.ui.LayoutView):
     def __init__(self, game: "ButtonHuntGame", *, timeout: float = 120):
         super().__init__(timeout=timeout)
         self.game = game
         winner_index = random.randrange(20)
         for i in range(20):
-            self.add_item(HuntButton(i, i == winner_index, row=i // 5))
+            self.add_item(discord.ui.ActionRow(HuntButton(i, i == winner_index, row=i // 5)))
 
     async def on_timeout(self) -> None:
         await self.game.timed_out()
@@ -515,14 +517,14 @@ class HuntButton(discord.ui.Button):
         game = self.view.game  # type: ignore[union-attr]
         assert isinstance(game, ButtonHuntGame)
         if game.finished:
-            await interaction.response.send_message("This round is over.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This round is over."), ephemeral=True)
             return
         if interaction.user.id in game.eliminated:
-            await interaction.response.send_message("You're already out of this round.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You're already out of this round."), ephemeral=True)
             return
         if not self.correct:
             game.eliminated.add(interaction.user.id)
-            await interaction.response.send_message("Not that one — you're out!", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Not that one — you're out!"), ephemeral=True)
             await game.refresh()
             return
         await game.win(interaction)
@@ -539,7 +541,7 @@ class ButtonHuntGame(ChannelGame):
         self.host_name: str | None = None
         self.host_avatar: str | None = None
 
-    def _embed(self) -> discord.Embed:
+    def _embed(self) -> V2Card:
         fields = []
         if self.eliminated:
             count = len(self.eliminated)
@@ -560,7 +562,7 @@ class ButtonHuntGame(ChannelGame):
         if self.message is None or self.finished:
             return
         try:
-            await self.message.edit(embed=self._embed(), view=self.view)
+            await self.message.edit(view=merge_card_and_view(self._embed(), self.view))
         except discord.HTTPException:
             pass
 
@@ -591,7 +593,7 @@ class ButtonHuntGame(ChannelGame):
             return
         self.finished = True
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
                     if getattr(child, "correct", False):
@@ -617,7 +619,7 @@ class ButtonHuntGame(ChannelGame):
         if self.finished:
             return
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
         if self.message:
@@ -634,7 +636,8 @@ class ButtonHuntGame(ChannelGame):
         await self.finish(result="⏰ Time's up! Nobody found the right button.")
 
 
-class DiceJoinView(discord.ui.View):
+class DiceJoinView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, game: "DiceDuelGame"):
         super().__init__(timeout=120)
         self.game = game
@@ -642,7 +645,7 @@ class DiceJoinView(discord.ui.View):
     async def on_timeout(self) -> None:
         await self.game.timed_out()
 
-    @discord.ui.button(label="<:two_dices:1576260018741842052> Join", style=discord.ButtonStyle.primary)
+    @row.button(label="<:two_dices:1576260018741842052> Join", style=discord.ButtonStyle.primary)
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.join(interaction)
 
@@ -657,7 +660,7 @@ class DiceDuelGame(ChannelGame):
         self.host_name: str | None = None
         self.host_avatar: str | None = None
 
-    def _embed(self) -> discord.Embed:
+    def _embed(self) -> V2Card:
         remaining = max(0, 2 - len(self.players))
         extra = f"Waiting for {remaining} more player{'s' if remaining != 1 else ''}" if remaining else "Rolling…"
         roster = "\n".join(f"• {player.mention}" for player in self.players) or "Waiting for players…"
@@ -683,14 +686,14 @@ class DiceDuelGame(ChannelGame):
 
     async def join(self, interaction: discord.Interaction) -> None:
         if self.finished:
-            await interaction.response.send_message("This duel has already started or ended.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This duel has already started or ended."), ephemeral=True)
             return
         if any(p.id == interaction.user.id for p in self.players):
-            await interaction.response.send_message("You're already in.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You're already in."), ephemeral=True)
             return
         self.players.append(interaction.user)
         if len(self.players) < 2:
-            await interaction.response.edit_message(embed=self._embed(), view=self.view)
+            await interaction.response.edit_message(view=merge_card_and_view(self._embed(), self.view))
             return
         await interaction.response.defer()
         await self.resolve()
@@ -700,7 +703,7 @@ class DiceDuelGame(ChannelGame):
             return
         self.finished = True
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
             self.view.stop()
@@ -730,7 +733,7 @@ class DiceDuelGame(ChannelGame):
         if self.finished:
             return
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
         if self.message:
@@ -747,7 +750,7 @@ class DiceDuelGame(ChannelGame):
         await self.finish(result="⏰ Dice Roll Duel ended — not enough players joined.")
 
 
-class ColorHuntView(discord.ui.View):
+class ColorHuntView(discord.ui.LayoutView):
     def __init__(self, game: "ColorHuntGame", *, timeout: float = 120):
         super().__init__(timeout=timeout)
         self.game = game
@@ -763,7 +766,7 @@ class ColorHuntView(discord.ui.View):
         self.target_name, self.target_style = random.choice(styles)
         for i, ((true_name, style), label) in enumerate(zip(styles, labels)):
             display = f"{COLOR_WORD_EMOJI.get(label, '🔘')} {label}"
-            self.add_item(ColorHuntButton(style, display, style == self.target_style))
+            self.add_item(discord.ui.ActionRow(ColorHuntButton(style, display, style == self.target_style)))
 
     async def on_timeout(self) -> None:
         await self.game.timed_out()
@@ -778,14 +781,14 @@ class ColorHuntButton(discord.ui.Button):
         game = self.view.game  # type: ignore[union-attr]
         assert isinstance(game, ColorHuntGame)
         if game.finished:
-            await interaction.response.send_message("This round is over.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This round is over."), ephemeral=True)
             return
         if interaction.user.id in game.eliminated:
-            await interaction.response.send_message("You're already out of this round.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You're already out of this round."), ephemeral=True)
             return
         if not self.correct:
             game.eliminated.add(interaction.user.id)
-            await interaction.response.send_message("That's the wrong button — you're out!", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("That's the wrong button — you're out!"), ephemeral=True)
             await game.refresh()
             return
         await game.win(interaction)
@@ -802,7 +805,7 @@ class ColorHuntGame(ChannelGame):
         self.host_name: str | None = None
         self.host_avatar: str | None = None
 
-    def _embed(self) -> discord.Embed:
+    def _embed(self) -> V2Card:
         target = self.view.target_name if self.view else "?"
         fields = []
         if self.eliminated:
@@ -824,7 +827,7 @@ class ColorHuntGame(ChannelGame):
         if self.message is None or self.finished:
             return
         try:
-            await self.message.edit(embed=self._embed(), view=self.view)
+            await self.message.edit(view=merge_card_and_view(self._embed(), self.view))
         except discord.HTTPException:
             pass
 
@@ -855,7 +858,7 @@ class ColorHuntGame(ChannelGame):
             return
         self.finished = True
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
             self.view.stop()
@@ -879,7 +882,7 @@ class ColorHuntGame(ChannelGame):
         if self.finished:
             return
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
         if self.message:
@@ -896,12 +899,13 @@ class ColorHuntGame(ChannelGame):
         await self.finish(result="⏰ Time's up! Nobody clicked the right colour.")
 
 
-class ReactionView(discord.ui.View):
+class ReactionView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, game: "ReactionGame"):
         super().__init__(timeout=120)
         self.game = game
 
-    @discord.ui.button(label="⏳ Wait…", style=discord.ButtonStyle.secondary, disabled=False)
+    @row.button(label="⏳ Wait…", style=discord.ButtonStyle.secondary, disabled=False)
     async def click(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.on_click(interaction)
 
@@ -922,7 +926,7 @@ class ReactionGame(ChannelGame):
         self.seconds_left: int | None = None
         self.end_ts: int | None = None
 
-    def _embed(self, *, live: bool = False) -> discord.Embed:
+    def _embed(self, *, live: bool = False) -> V2Card:
         fields = []
         if self.eliminated:
             count = len(self.eliminated)
@@ -948,7 +952,7 @@ class ReactionGame(ChannelGame):
         if self.message is None or self.finished:
             return
         try:
-            await self.message.edit(embed=self._embed(live=self.live), view=self.view)
+            await self.message.edit(view=merge_card_and_view(self._embed(live=self.live), self.view))
         except discord.HTTPException:
             pass
 
@@ -969,13 +973,13 @@ class ReactionGame(ChannelGame):
             self.live = True
             self.end_ts, _ = countdown_field(REACTION_LIVE_SECONDS)
             if self.view:
-                for child in self.view.children:
+                for child in self.view.walk_children():
                     if isinstance(child, discord.ui.Button):
                         child.label = "🏁 GO!"
                         child.style = discord.ButtonStyle.success
             if self.message and self.view:
                 try:
-                    await self.message.edit(embed=self._embed(live=True), view=self.view)
+                    await self.message.edit(view=merge_card_and_view(self._embed(live=True), self.view))
                 except discord.HTTPException:
                     pass
             for remaining in range(REACTION_LIVE_SECONDS, -1, -1):
@@ -988,7 +992,7 @@ class ReactionGame(ChannelGame):
             self.seconds_left = None
             if not self.finished:
                 if self.view:
-                    for child in self.view.children:
+                    for child in self.view.walk_children():
                         if isinstance(child, discord.ui.Button):
                             child.disabled = True
                     self.view.stop()
@@ -1009,14 +1013,14 @@ class ReactionGame(ChannelGame):
 
     async def on_click(self, interaction: discord.Interaction) -> None:
         if self.finished:
-            await interaction.response.send_message("This round is over.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This round is over."), ephemeral=True)
             return
         if interaction.user.id in self.eliminated:
-            await interaction.response.send_message("You jumped early, so you're out.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You jumped early, so you're out."), ephemeral=True)
             return
         if not self.live:
             self.eliminated.add(interaction.user.id)
-            await interaction.response.send_message("Too early — you're out!", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Too early — you're out!"), ephemeral=True)
             await self.refresh()
             return
         await self.win(interaction.user, interaction)
@@ -1026,7 +1030,7 @@ class ReactionGame(ChannelGame):
             return
         self.finished = True
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
             self.view.stop()
@@ -1069,14 +1073,14 @@ class ReactionGame(ChannelGame):
         return True
 
 
-class SequenceHuntView(discord.ui.View):
+class SequenceHuntView(discord.ui.LayoutView):
     EMOJIS = ["🔴", "🟢", "🔵", "🟡"]
 
     def __init__(self, game: "SequenceHuntGame", enabled: bool, *, timeout: float = 120):
         super().__init__(timeout=timeout)
         self.game = game
         for i, emoji in enumerate(self.EMOJIS):
-            self.add_item(SequenceButton(i, emoji, enabled))
+            self.add_item(discord.ui.ActionRow(SequenceButton(i, emoji, enabled)))
 
     async def on_timeout(self) -> None:
         await self.game.timed_out()
@@ -1111,7 +1115,7 @@ class SequenceHuntGame(ChannelGame):
     def _seq_text(self) -> str:
         return " ".join(SequenceHuntView.EMOJIS[i] for i in self.sequence)
 
-    def _embed(self, *, show_sequence: bool) -> discord.Embed:
+    def _embed(self, *, show_sequence: bool) -> V2Card:
         fields = []
         if self.failed:
             count = len(self.failed)
@@ -1136,7 +1140,7 @@ class SequenceHuntGame(ChannelGame):
         if self.message is None or self.finished:
             return
         try:
-            await self.message.edit(embed=self._embed(show_sequence=False), view=self.view)
+            await self.message.edit(view=merge_card_and_view(self._embed(show_sequence=False), self.view))
         except discord.HTTPException:
             pass
 
@@ -1156,7 +1160,7 @@ class SequenceHuntGame(ChannelGame):
             self.view = SequenceHuntView(self, enabled=True, timeout=120)  # backstop; the countdown drives the actual timeout
             if self.message:
                 try:
-                    await self.message.edit(embed=self._embed(show_sequence=False), view=self.view)
+                    await self.message.edit(view=merge_card_and_view(self._embed(show_sequence=False), self.view))
                 except discord.HTTPException:
                     pass
             await self._countdown()
@@ -1180,21 +1184,21 @@ class SequenceHuntGame(ChannelGame):
 
     async def press(self, interaction: discord.Interaction, index: int) -> None:
         if self.finished or not self.accepting:
-            await interaction.response.send_message("Wait for the buttons to unlock.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Wait for the buttons to unlock."), ephemeral=True)
             return
         if interaction.user.id in self.failed:
-            await interaction.response.send_message("You already slipped up — wait for the next game.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You already slipped up — wait for the next game."), ephemeral=True)
             return
         step = self.progress.get(interaction.user.id, 0)
         if self.sequence[step] != index:
             self.failed.add(interaction.user.id)
-            await interaction.response.send_message("Wrong order — you're out of this round.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Wrong order — you're out of this round."), ephemeral=True)
             await self.refresh()
             return
         step += 1
         self.progress[interaction.user.id] = step
         if step < len(self.sequence):
-            await interaction.response.send_message(f"Nice — {step}/{len(self.sequence)}.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout(f"Nice — {step}/{len(self.sequence)}."), ephemeral=True)
             return
         await self.win(interaction)
 
@@ -1203,7 +1207,7 @@ class SequenceHuntGame(ChannelGame):
             return
         self.finished = True
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
             self.view.stop()
@@ -1228,7 +1232,7 @@ class SequenceHuntGame(ChannelGame):
         if self.finished:
             return
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
         if self.message:
@@ -1246,7 +1250,8 @@ class SequenceHuntGame(ChannelGame):
         await self.finish(result=f"⏰ Time's up! The sequence was {self._seq_text()}.")
 
 
-class HiLoView(discord.ui.View):
+class HiLoView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, game: "HiLoGame"):
         super().__init__(timeout=120)
         self.game = game
@@ -1254,11 +1259,11 @@ class HiLoView(discord.ui.View):
     async def on_timeout(self) -> None:
         await self.game.round_timeout()
 
-    @discord.ui.button(label="⬆️ Higher", style=discord.ButtonStyle.success)
+    @row.button(label="⬆️ Higher", style=discord.ButtonStyle.success)
     async def higher(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.guess(interaction, "higher")
 
-    @discord.ui.button(label="⬇️ Lower", style=discord.ButtonStyle.danger)
+    @row.button(label="⬇️ Lower", style=discord.ButtonStyle.danger)
     async def lower(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.guess(interaction, "lower")
 
@@ -1291,7 +1296,7 @@ class HiLoGame(ChannelGame):
         title: str | None = None,
         phase: str | None = None,
         extra: str | None = None,
-    ) -> discord.Embed:
+    ) -> V2Card:
         if over:
             body = f"The next number was **{self.next_number}** (current was {self.current}).\nStreak: **{self.streak}**."
             if wrong:
@@ -1326,14 +1331,14 @@ class HiLoGame(ChannelGame):
 
     async def guess(self, interaction: discord.Interaction, choice: str) -> None:
         if self.finished or not self.round_open:
-            await interaction.response.send_message("This round is already over.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This round is already over."), ephemeral=True)
             return
         self.round_open = False
         actual = "higher" if self.next_number > self.current else "lower"
         if choice != actual:
             self.finished = True
             if self.view:
-                for child in self.view.children:
+                for child in self.view.walk_children():
                     if isinstance(child, discord.ui.Button):
                         child.disabled = True
                 self.view.stop()
@@ -1354,7 +1359,7 @@ class HiLoGame(ChannelGame):
         if self.streak >= 15:
             self.finished = True
             if self.view:
-                for child in self.view.children:
+                for child in self.view.walk_children():
                     if isinstance(child, discord.ui.Button):
                         child.disabled = True
                 self.view.stop()
@@ -1379,14 +1384,14 @@ class HiLoGame(ChannelGame):
         self.round_open = True
         self.end_ts, _ = countdown_field(120)
         e = self._embed(extra=f"{interaction.user.display_name} was right • +10 XP")
-        await interaction.response.edit_message(embed=e, view=self.view)
+        await interaction.response.edit_message(view=merge_card_and_view(e, self.view))
 
     async def round_timeout(self) -> None:
         if self.finished or not self.round_open:
             return
         self.finished = True
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
         if self.message:
@@ -1394,12 +1399,12 @@ class HiLoGame(ChannelGame):
         await self.finish(result=f"⏰ HILO timed out. The streak ended at **{self.streak}**.")
 
 
-class TriviaChannelView(discord.ui.View):
+class TriviaChannelView(discord.ui.LayoutView):
     def __init__(self, game: "TriviaGame", options: list[str], correct: str, *, timeout: float = 120):
         super().__init__(timeout=timeout)
         self.game = game
         for option in options:
-            self.add_item(TriviaChannelButton(option, option == correct))
+            self.add_item(discord.ui.ActionRow(TriviaChannelButton(option, option == correct)))
 
     async def on_timeout(self) -> None:
         await self.game.timed_out()
@@ -1414,14 +1419,14 @@ class TriviaChannelButton(discord.ui.Button):
         game = self.view.game  # type: ignore[union-attr]
         assert isinstance(game, TriviaGame)
         if game.finished:
-            await interaction.response.send_message("This round is over.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This round is over."), ephemeral=True)
             return
         if interaction.user.id in game.wrong:
-            await interaction.response.send_message("You already used your guess.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You already used your guess."), ephemeral=True)
             return
         if not self.is_correct:
             game.wrong.add(interaction.user.id)
-            await interaction.response.send_message(f"Not **{self.label}**. You're out of this question.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout(f"Not **{self.label}**. You're out of this question."), ephemeral=True)
             return
         await game.win(interaction, self.label or "")
 
@@ -1447,7 +1452,7 @@ class TriviaGame(ChannelGame):
         self.message = await send_dest(dest, embed=self._play_embed(), view=self.view)
         self.task = asyncio.create_task(self._countdown())
 
-    def _play_embed(self) -> discord.Embed:
+    def _play_embed(self) -> V2Card:
         return game_embed(
             "Trivia",
             self.question,
@@ -1466,7 +1471,7 @@ class TriviaGame(ChannelGame):
                 self.seconds_left = remaining
                 if self.message:
                     try:
-                        await self.message.edit(embed=self._play_embed())
+                        await self.message.edit(view=(self._play_embed()).to_layout())
                     except discord.HTTPException:
                         pass
                 if remaining > 0:
@@ -1482,7 +1487,7 @@ class TriviaGame(ChannelGame):
             return
         self.finished = True
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, TriviaChannelButton):
                     child.disabled = True
                     if child.is_correct:
@@ -1509,7 +1514,7 @@ class TriviaGame(ChannelGame):
         if self.finished:
             return
         if self.view:
-            for child in self.view.children:
+            for child in self.view.walk_children():
                 if isinstance(child, TriviaChannelButton):
                     child.disabled = True
                     if child.is_correct:
@@ -1543,7 +1548,7 @@ class RedLightGame(ChannelGame):
         self.host_name: str | None = None
         self.host_avatar: str | None = None
 
-    def _embed(self) -> discord.Embed:
+    def _embed(self) -> V2Card:
         light = "🟢 **GREEN LIGHT** — type in chat to score!" if self.green else "🔴 **RED LIGHT** — don't type or you're out!"
         lines = []
         for uid, score in sorted(self.scores.items(), key=lambda kv: kv[1], reverse=True)[:10]:
@@ -1580,7 +1585,7 @@ class RedLightGame(ChannelGame):
                 self.green = not self.green
                 if self.message:
                     try:
-                        await self.message.edit(embed=self._embed())
+                        await self.message.edit(view=(self._embed()).to_layout())
                     except discord.HTTPException:
                         pass
             if self.finished:

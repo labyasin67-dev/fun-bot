@@ -13,7 +13,8 @@ from discord import app_commands
 from discord.ext import commands
 
 from cogs.moderation import try_dm
-from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, NO_MENTIONS
+from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, NO_MENTIONS, V2Card, text_layout
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout, modal_value, set_modal_default
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -129,7 +130,7 @@ def format_claimer(guild: discord.Guild, user_id, stored_name: str | None = None
     return str(int(user_id))
 
 
-def build_report_embed(guild: discord.Guild, row) -> discord.Embed:
+def build_report_embed(guild: discord.Guild, row) -> V2Card:
     status = str(row["status"] or "open")
     reporter = format_report_user(guild, row["reporter_id"], row["reporter_name"])
     reported = format_report_user(guild, row["reported_user_id"], row["reported_name"]) if row["reported_user_id"] or row["reported_name"] else "—"
@@ -176,16 +177,16 @@ def build_report_embed(guild: discord.Guild, row) -> discord.Embed:
     return e
 
 
-def build_report_view(ticket_id: int, *, status: str, has_ticket: bool) -> discord.ui.View:
-    view = discord.ui.View(timeout=None)
+def build_report_view(ticket_id: int, *, status: str, has_ticket: bool) -> discord.ui.LayoutView:
+    view = discord.ui.LayoutView(timeout=None)
     open_ = status == "open"
     decided = status in {"approved", "denied", "withdrawn", "cancelled"}
-    view.add_item(ReportButton("claim", ticket_id, "Claim", discord.ButtonStyle.secondary, disabled=not open_))
-    view.add_item(ReportButton("approve", ticket_id, "Approve", discord.ButtonStyle.success, disabled=not open_))
-    view.add_item(ReportButton("deny", ticket_id, "Deny", discord.ButtonStyle.danger, disabled=not open_))
-    view.add_item(ReportButton("cancel", ticket_id, "Cancel report", discord.ButtonStyle.secondary, disabled=not open_))
+    view.add_item(discord.ui.ActionRow(ReportButton("claim", ticket_id, "Claim", discord.ButtonStyle.secondary, disabled=not open_)))
+    view.add_item(discord.ui.ActionRow(ReportButton("approve", ticket_id, "Approve", discord.ButtonStyle.success, disabled=not open_)))
+    view.add_item(discord.ui.ActionRow(ReportButton("deny", ticket_id, "Deny", discord.ButtonStyle.danger, disabled=not open_)))
+    view.add_item(discord.ui.ActionRow(ReportButton("cancel", ticket_id, "Cancel report", discord.ButtonStyle.secondary, disabled=not open_)))
     if has_ticket and status != "closed":
-        view.add_item(ReportButton("close", ticket_id, "Close ticket", discord.ButtonStyle.secondary, disabled=False))
+        view.add_item(discord.ui.ActionRow(ReportButton("close", ticket_id, "Close ticket", discord.ButtonStyle.secondary, disabled=False)))
     if not open_ and not (has_ticket and status != "closed"):
         # Keep disabled decision buttons visible on channel-mode resolved reports.
         if decided:
@@ -221,7 +222,7 @@ class ReportButton(discord.ui.DynamicItem[discord.ui.Button], template=r"report:
     async def callback(self, interaction: discord.Interaction) -> None:
         cog: Reports | None = interaction.client.get_cog("Reports")  # type: ignore[assignment]
         if cog is None or interaction.guild is None or not isinstance(interaction.user, discord.Member):
-            await interaction.response.send_message("This report action is unavailable right now.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This report action is unavailable right now."), ephemeral=True)
             return
         await cog.handle_button(interaction, self.action, self.ticket_id)
 
@@ -234,17 +235,11 @@ class ReasonModal(discord.ui.Modal):
         self.message = message
         self.target = target
         self.action = action
-        self.reason = discord.ui.TextInput(
-            label="Reason (optional)",
-            style=discord.TextStyle.paragraph,
-            required=False,
-            max_length=500,
-            placeholder="Add a reason, or leave this blank.",
-        )
+        self.reason = discord.ui.Label(text="Reason (optional)", component=discord.ui.TextInput(style=discord.TextStyle.paragraph, required=False, max_length=500, placeholder="Add a reason, or leave this blank."))
         self.add_item(self.reason)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        reason = str(self.reason.value or "").strip() or None
+        reason = str(modal_value(self.reason) or "").strip() or None
         if self.action in {"approve", "deny", "cancel"} and self.ticket_id is not None:
             await self.cog.finish_decision(interaction, self.ticket_id, self.action, reason)
             return
@@ -260,13 +255,13 @@ def is_guild_admin_or_owner(member: discord.Member, guild: discord.Guild) -> boo
     return bool(member.guild_permissions.administrator)
 
 
-def withdraw_view(ticket_id: int, *, stage: str = "withdraw") -> discord.ui.View:
-    view = discord.ui.View(timeout=None)
+def withdraw_view(ticket_id: int, *, stage: str = "withdraw") -> discord.ui.LayoutView:
+    view = discord.ui.LayoutView(timeout=None)
     if stage == "confirm":
-        view.add_item(WithdrawReportButton("confirm", ticket_id, "Yes, withdraw", discord.ButtonStyle.danger))
-        view.add_item(WithdrawReportButton("back", ticket_id, "Go back", discord.ButtonStyle.secondary))
+        view.add_item(discord.ui.ActionRow(WithdrawReportButton("confirm", ticket_id, "Yes, withdraw", discord.ButtonStyle.danger)))
+        view.add_item(discord.ui.ActionRow(WithdrawReportButton("back", ticket_id, "Go back", discord.ButtonStyle.secondary)))
     else:
-        view.add_item(WithdrawReportButton("withdraw", ticket_id, "Withdraw report", discord.ButtonStyle.danger))
+        view.add_item(discord.ui.ActionRow(WithdrawReportButton("withdraw", ticket_id, "Withdraw report", discord.ButtonStyle.danger)))
     return view
 
 
@@ -295,7 +290,7 @@ class WithdrawReportButton(discord.ui.DynamicItem[discord.ui.Button], template=r
     async def callback(self, interaction: discord.Interaction) -> None:
         cog: Reports | None = interaction.client.get_cog("Reports")  # type: ignore[assignment]
         if cog is None:
-            await interaction.response.send_message("This report action is unavailable right now.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This report action is unavailable right now."), ephemeral=True)
             return
         await cog.handle_withdraw_button(interaction, self.action, self.ticket_id)
 
@@ -315,11 +310,11 @@ class Reports(commands.Cog):
 
     async def context_report(self, interaction: discord.Interaction, message: discord.Message) -> None:
         if interaction.guild is None:
-            await interaction.response.send_message("This only works in a server.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This only works in a server."), ephemeral=True)
             return
         block = await self.submit_block_reason(interaction.guild, interaction.user)
         if block:
-            await interaction.response.send_message(block, ephemeral=True)
+            await interaction.response.send_message(view=text_layout(block), ephemeral=True)
             return
         await interaction.response.send_modal(
             ReasonModal(self, title="Report message", message=message, target=message.author)
@@ -460,7 +455,7 @@ class Reports(commands.Cog):
             f"**Server:** {guild.name}\n**Reported:** {reported}\n**Reason:** {why}\n**Report ID:** #{ticket_id}",
         )
         try:
-            message = await user.send(embed=embed, view=withdraw_view(ticket_id), allowed_mentions=NO_MENTIONS)
+            message = await user.send(view=merge_card_and_view(embed, withdraw_view(ticket_id)), allowed_mentions=NO_MENTIONS)
         except discord.HTTPException:
             return
         await self.bot.db.set_report_dm_message(ticket_id, message.channel.id, message.id)
@@ -480,14 +475,14 @@ class Reports(commands.Cog):
             ticket_channel = await self._create_ticket_channel(guild, settings, row, staff_role)
             embed = build_report_embed(guild, row)
             view = build_report_view(ticket_id, status="open", has_ticket=True)
-            panel = await ticket_channel.send(embed=embed, view=view, allowed_mentions=NO_MENTIONS)
+            panel = await ticket_channel.send(view=merge_card_and_view(embed, view), allowed_mentions=NO_MENTIONS)
             jump = panel.jump_url
             ping = staff_role.mention if staff_role else None
             notice = make_embed(
                 f"New report #{ticket_id}",
                 f"A new report was opened. Staff can review it in {ticket_channel.mention}.\n[Open ticket]({jump})",
             )
-            announce = await alert.send(content=ping, embed=notice, allowed_mentions=staff_mentions(staff_role))
+            announce = await alert.send(view=merge_content_and_card(ping, notice), allowed_mentions=staff_mentions(staff_role))
             await self.bot.db.set_report_panel(
                 ticket_id,
                 channel_id=ticket_channel.id,
@@ -500,7 +495,7 @@ class Reports(commands.Cog):
         embed = build_report_embed(guild, row)
         view = build_report_view(ticket_id, status="open", has_ticket=False)
         ping = staff_role.mention if staff_role else None
-        panel = await alert.send(content=ping, embed=embed, view=view, allowed_mentions=staff_mentions(staff_role))
+        panel = await alert.send(view=merge_content_into_layout(ping, merge_card_and_view(embed, view)), allowed_mentions=staff_mentions(staff_role))
         await self.bot.db.set_report_panel(
             ticket_id, channel_id=None, message_channel_id=alert.id, message_id=panel.id
         )
@@ -540,21 +535,18 @@ class Reports(commands.Cog):
         assert interaction.guild and isinstance(interaction.user, discord.Member)
         settings = await self.bot.db.get_report_settings(interaction.guild.id)
         if not is_report_staff(interaction.user, settings):
-            await interaction.response.send_message("Only staff can use these buttons.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Only staff can use these buttons."), ephemeral=True)
             return
         row = await self.bot.db.get_report_ticket(ticket_id, interaction.guild.id)
         if row is None:
-            await interaction.response.send_message("That report no longer exists.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("That report no longer exists."), ephemeral=True)
             return
         if action == "cancel":
             if not is_guild_admin_or_owner(interaction.user, interaction.guild):
-                await interaction.response.send_message(
-                    "Only the server owner or an administrator can cancel a report.",
-                    ephemeral=True,
-                )
+                await interaction.response.send_message(view=text_layout("Only the server owner or an administrator can cancel a report."), ephemeral=True)
                 return
             if str(row["status"]) != "open":
-                await interaction.response.send_message("This report is no longer open.", ephemeral=True)
+                await interaction.response.send_message(view=text_layout("This report is no longer open."), ephemeral=True)
                 return
             await interaction.response.send_modal(
                 ReasonModal(self, title="Cancel report", ticket_id=ticket_id, action="cancel")
@@ -562,37 +554,34 @@ class Reports(commands.Cog):
             return
         if action in {"approve", "deny"}:
             if str(row["status"]) != "open":
-                await interaction.response.send_message("This report has already been decided.", ephemeral=True)
+                await interaction.response.send_message(view=text_layout("This report has already been decided."), ephemeral=True)
                 return
             title = "Approve report" if action == "approve" else "Deny report"
             await interaction.response.send_modal(ReasonModal(self, title=title, ticket_id=ticket_id, action=action))
             return
         if action == "claim":
             if str(row["status"]) != "open":
-                await interaction.response.send_message("This report has already been decided.", ephemeral=True)
+                await interaction.response.send_message(view=text_layout("This report has already been decided."), ephemeral=True)
                 return
             uid, name, avatar = snapshot(interaction.user)
             await self.bot.db.claim_report_ticket(ticket_id, uid or interaction.user.id, name=name, avatar=avatar)
             await self.refresh_panel(interaction.guild, ticket_id)
-            await interaction.response.send_message(f"You claimed report #{ticket_id}.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout(f"You claimed report #{ticket_id}."), ephemeral=True)
             return
         if action == "close":
             await interaction.response.defer(ephemeral=True)
             await self.close_ticket(interaction.guild, ticket_id, interaction.user)
-            await interaction.followup.send("Ticket closed. A summary was sent to the closed-tickets channel, if one is set.", ephemeral=True)
+            await interaction.followup.send(view=text_layout("Ticket closed. A summary was sent to the closed-tickets channel, if one is set."), ephemeral=True)
 
     async def finish_decision(self, interaction: discord.Interaction, ticket_id: int, action: str, reason: str | None) -> None:
         assert interaction.guild and isinstance(interaction.user, discord.Member)
         row = await self.bot.db.get_report_ticket(ticket_id, interaction.guild.id)
         if row is None or str(row["status"]) != "open":
-            await interaction.response.send_message("This report is no longer open.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This report is no longer open."), ephemeral=True)
             return
         if action == "cancel":
             if not is_guild_admin_or_owner(interaction.user, interaction.guild):
-                await interaction.response.send_message(
-                    "Only the server owner or an administrator can cancel a report.",
-                    ephemeral=True,
-                )
+                await interaction.response.send_message(view=text_layout("Only the server owner or an administrator can cancel a report."), ephemeral=True)
                 return
             uid, _display, avatar = snapshot(interaction.user)
             name = getattr(interaction.user, "name", None) or _display
@@ -604,7 +593,7 @@ class Reports(commands.Cog):
                 decided_by_avatar=avatar,
                 decision_reason=reason,
             )
-            await interaction.response.send_message(f"Report #{ticket_id} was cancelled.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout(f"Report #{ticket_id} was cancelled."), ephemeral=True)
             await self.archive_report(interaction.guild, ticket_id, interaction.user)
             why = f"\n**Reason:** {reason}" if reason else ""
             await self._edit_reporter_dm(
@@ -626,19 +615,19 @@ class Reports(commands.Cog):
             decision_reason=reason,
         )
         await self.notify_reporter(interaction.guild, ticket_id, approved=(status == "approved"), reason=reason)
-        await interaction.response.send_message(f"Report #{ticket_id} was {status}.", ephemeral=True)
+        await interaction.response.send_message(view=text_layout(f"Report #{ticket_id} was {status}."), ephemeral=True)
         await self.archive_report(interaction.guild, ticket_id, interaction.user)
 
     async def handle_withdraw_button(self, interaction: discord.Interaction, action: str, ticket_id: int) -> None:
         row = await self.bot.db.get_report_ticket(ticket_id)
         if row is None:
-            await interaction.response.send_message("That report no longer exists.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("That report no longer exists."), ephemeral=True)
             return
         if int(row["reporter_id"]) != int(interaction.user.id):
-            await interaction.response.send_message("Only the person who sent this report can withdraw it.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Only the person who sent this report can withdraw it."), ephemeral=True)
             return
         if str(row["status"]) != "open":
-            await interaction.response.send_message("This report is no longer open, so it can't be withdrawn.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This report is no longer open, so it can't be withdrawn."), ephemeral=True)
             return
         if action == "withdraw":
             await interaction.response.edit_message(view=withdraw_view(ticket_id, stage="confirm"))
@@ -664,7 +653,7 @@ class Reports(commands.Cog):
             "Report withdrawn",
             f"Your report **#{ticket_id}** in **{server}** was withdrawn.",
         )
-        await interaction.response.edit_message(embed=embed, view=None)
+        await interaction.response.edit_message(view=(embed).to_layout())
 
     async def _edit_reporter_dm(self, ticket_id: int, *, title: str, body: str) -> None:
         row = await self.bot.db.get_report_ticket(ticket_id)
@@ -678,7 +667,7 @@ class Reports(commands.Cog):
         try:
             channel = self.bot.get_channel(int(channel_id)) or await self.bot.fetch_channel(int(channel_id))
             message = await channel.fetch_message(int(message_id))
-            await message.edit(embed=make_embed(title, body), view=None, allowed_mentions=NO_MENTIONS)
+            await message.edit(view=(make_embed(title, body)).to_layout(), allowed_mentions=NO_MENTIONS)
         except (discord.HTTPException, AttributeError, TypeError):
             return
 
@@ -759,7 +748,7 @@ class Reports(commands.Cog):
         has_ticket = bool(row["channel_id"]) and str(row["status"]) != "closed"
         view = build_report_view(ticket_id, status=str(row["status"]), has_ticket=has_ticket)
         try:
-            await message.edit(embed=build_report_embed(guild, row), view=view, allowed_mentions=NO_MENTIONS)
+            await message.edit(view=merge_card_and_view(build_report_embed(guild, row), view), allowed_mentions=NO_MENTIONS)
         except discord.HTTPException:
             log.warning("Could not edit report panel %s in guild %s", ticket_id, guild.id)
 
@@ -783,10 +772,7 @@ class Reports(commands.Cog):
         channel = guild.get_channel(ticket_id_ch) if ticket_id_ch else None
         if isinstance(channel, discord.TextChannel):
             try:
-                await channel.send(
-                    f"<@{int(row['reporter_id'])}> {text}",
-                    allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False),
-                )
+                await channel.send(view=text_layout(f"<@{int(row['reporter_id'])}> {text}"), allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False))
             except discord.HTTPException:
                 pass
 
@@ -883,7 +869,7 @@ class Reports(commands.Cog):
                 transcript.seek(0)
                 kwargs["file"] = discord.File(transcript, filename=f"report-{ticket_id}.txt")
             try:
-                await dest.send(**kwargs)
+                await dest.send(view=text_layout(**kwargs))
             except discord.HTTPException:
                 log.warning("Could not post report archive for %s in guild %s", ticket_id, guild.id)
         if move:
@@ -901,37 +887,37 @@ class Reports(commands.Cog):
     async def _ack(
         self,
         dest: commands.Context | discord.Interaction,
-        embed: discord.Embed,
+        card: V2Card,
         *,
         ephemeral: bool = False,
         delete_command: bool = False,
     ) -> None:
         if isinstance(dest, discord.Interaction):
             if dest.response.is_done():
-                await dest.followup.send(embed=embed, ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
+                await dest.followup.send(view=(card).to_layout(), ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
             else:
-                await dest.response.send_message(embed=embed, ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
+                await dest.response.send_message(view=(card).to_layout(), ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
             return
         if dest.interaction is not None:
             if dest.interaction.response.is_done():
-                await dest.interaction.followup.send(embed=embed, ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
+                await dest.interaction.followup.send(view=(card).to_layout(), ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
             else:
-                await dest.interaction.response.send_message(embed=embed, ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
+                await dest.interaction.response.send_message(view=(card).to_layout(), ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
             return
         if delete_command and dest.message:
             try:
                 await dest.message.delete()
             except discord.HTTPException:
                 pass
-            sent = await try_dm(dest.author, embed)
+            sent = await try_dm(dest.author, card)
             if not sent:
                 try:
-                    notice = await dest.send(embed=embed, allowed_mentions=NO_MENTIONS)
+                    notice = await dest.send(view=(card).to_layout(), allowed_mentions=NO_MENTIONS)
                     await notice.delete(delay=15)
                 except discord.HTTPException:
                     pass
             return
-        await dest.send(embed=embed, ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
+        await dest.send(view=(card).to_layout(), ephemeral=ephemeral, allowed_mentions=NO_MENTIONS)
 
     @report.command(name="toggle", description="Turn reports on or off for this server.")
     @commands.guild_only()

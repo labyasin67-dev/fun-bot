@@ -8,7 +8,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils import COLOR, DANGER, SUCCESS, embed as make_embed
+from utils import COLOR, DANGER, SUCCESS, embed as make_embed, text_layout
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -36,32 +37,32 @@ class SelfRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r"selfr
 
 async def toggle_self_role(interaction: discord.Interaction, role_id: int) -> None:
     if interaction.guild is None or not isinstance(interaction.user, discord.Member):
-        await interaction.response.send_message("This only works in a server.", ephemeral=True)
+        await interaction.response.send_message(view=text_layout("This only works in a server."), ephemeral=True)
         return
     role = interaction.guild.get_role(role_id)
     if role is None:
-        await interaction.response.send_message("That role no longer exists. Ask a mod to update the panel.", ephemeral=True)
+        await interaction.response.send_message(view=text_layout("That role no longer exists. Ask a mod to update the panel."), ephemeral=True)
         return
     me = interaction.guild.me
     if me is None or role >= me.top_role or role.is_default() or role.managed:
-        await interaction.response.send_message("I can't assign that role. It may be above me or managed.", ephemeral=True)
+        await interaction.response.send_message(view=text_layout("I can't assign that role. It may be above me or managed."), ephemeral=True)
         return
     member = interaction.user
     try:
         if role in member.roles:
             await member.remove_roles(role, reason="Self-role panel")
-            await interaction.response.send_message(f"Removed {role.mention}.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout(f"Removed {role.mention}."), ephemeral=True)
         else:
             await member.add_roles(role, reason="Self-role panel")
-            await interaction.response.send_message(f"Gave you {role.mention}.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout(f"Gave you {role.mention}."), ephemeral=True)
     except discord.Forbidden:
-        await interaction.response.send_message("I don't have permission to change that role.", ephemeral=True)
+        await interaction.response.send_message(view=text_layout("I don't have permission to change that role."), ephemeral=True)
     except discord.HTTPException:
-        await interaction.response.send_message("I couldn't update your roles just then. Try again.", ephemeral=True)
+        await interaction.response.send_message(view=text_layout("I couldn't update your roles just then. Try again."), ephemeral=True)
 
 
-def build_self_role_view(rows) -> discord.ui.View:
-    view = discord.ui.View(timeout=None)
+def build_self_role_view(rows) -> discord.ui.LayoutView:
+    view = discord.ui.LayoutView(timeout=None)
     for i, row in enumerate(rows[:25]):
         emoji = row["emoji"]
         try:
@@ -69,7 +70,7 @@ def build_self_role_view(rows) -> discord.ui.View:
         except (discord.HTTPException, TypeError, ValueError):
             button = SelfRoleButton(int(row["role_id"]), row["label"], None)
         button.item.row = i // 5
-        view.add_item(button)
+        view.add_item(discord.ui.ActionRow(button))
     return view
 
 
@@ -94,15 +95,13 @@ class Roles(commands.Cog):
     @commands.guild_only()
     @commands.has_guild_permissions(manage_roles=True)
     async def selfrole(self, ctx: commands.Context) -> None:
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Self-roles",
                 "• `.selfrole add @role [label] [emoji]` — add a role to the panel\n"
                 "• `.selfrole remove @role` — take it off the panel\n"
                 "• `.selfrole list` — show configured roles\n"
                 "• `.selfrole panel` — post the button panel in this channel",
-            )
-        )
+            )).to_layout())
 
     @selfrole.command(name="add", description="Add a role to the self-role panel.")
     @commands.guild_only()
@@ -112,11 +111,11 @@ class Roles(commands.Cog):
         assert ctx.guild and isinstance(ctx.author, discord.Member) and ctx.guild.me
         err = can_manage_role(ctx.author, ctx.guild.me, role)
         if err:
-            await ctx.send(embed=make_embed("Can't use that role", err, color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't use that role", err, color=DANGER)).to_layout(), ephemeral=True)
             return
         existing = await self.bot.db.self_roles(ctx.guild.id)
         if any(int(r["role_id"]) == role.id for r in existing) is False and len(existing) >= 25:
-            await ctx.send(embed=make_embed("Panel is full", "You can have at most 25 self-roles.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Panel is full", "You can have at most 25 self-roles.", color=DANGER)).to_layout(), ephemeral=True)
             return
         await self.bot.db.add_self_role(ctx.guild.id, role.id, (label or role.name)[:80], emoji)
         try:
@@ -125,7 +124,7 @@ class Roles(commands.Cog):
                 await role.edit(position=1, reason="Place self-role near the bottom so custom roles show on top")
         except discord.HTTPException:
             pass
-        await ctx.send(embed=make_embed("Self-role added", f"{role.mention} is on the panel. Run `.selfrole panel` to post or refresh it.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Self-role added", f"{role.mention} is on the panel. Run `.selfrole panel` to post or refresh it.", color=SUCCESS)).to_layout())
 
     @selfrole.command(name="remove", description="Remove a role from the self-role panel.")
     @commands.guild_only()
@@ -134,9 +133,9 @@ class Roles(commands.Cog):
         assert ctx.guild
         ok = await self.bot.db.remove_self_role(ctx.guild.id, role.id)
         if not ok:
-            await ctx.send(embed=make_embed("Not on the panel", f"{role.mention} isn't a self-role.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Not on the panel", f"{role.mention} isn't a self-role.", color=DANGER)).to_layout(), ephemeral=True)
             return
-        await ctx.send(embed=make_embed("Self-role removed", f"{role.mention} is no longer on the panel. Post a new panel with `.selfrole panel`.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Self-role removed", f"{role.mention} is no longer on the panel. Post a new panel with `.selfrole panel`.", color=SUCCESS)).to_layout())
 
     @selfrole.command(name="list", description="List the roles on the self-role panel.")
     @commands.guild_only()
@@ -145,7 +144,7 @@ class Roles(commands.Cog):
         assert ctx.guild
         rows = await self.bot.db.self_roles(ctx.guild.id)
         if not rows:
-            await ctx.send(embed=make_embed("No self-roles", "Add some with `.selfrole add @role`."))
+            await ctx.send(view=(make_embed("No self-roles", "Add some with `.selfrole add @role`.")).to_layout())
             return
         lines = []
         for row in rows:
@@ -153,7 +152,7 @@ class Roles(commands.Cog):
             mention = role.mention if role else f"`{row['role_id']}` (deleted)"
             emoji = f"{row['emoji']} " if row["emoji"] else ""
             lines.append(f"{emoji}{mention} — {row['label']}")
-        await ctx.send(embed=make_embed("Self-roles", "\n".join(lines)))
+        await ctx.send(view=(make_embed("Self-roles", "\n".join(lines))).to_layout())
 
     @selfrole.command(name="panel", description="Post the self-role button panel in this channel.")
     @commands.guild_only()
@@ -161,12 +160,12 @@ class Roles(commands.Cog):
     async def selfrole_panel(self, ctx: commands.Context) -> None:
         assert ctx.guild
         if not isinstance(ctx.channel, discord.TextChannel):
-            await ctx.send(embed=make_embed("Can't post here", "Use a text channel.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't post here", "Use a text channel.", color=DANGER)).to_layout(), ephemeral=True)
             return
         try:
             await self.post_panel(ctx.channel)
         except ValueError as err:
-            await ctx.send(embed=make_embed("No self-roles", str(err), color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("No self-roles", str(err), color=DANGER)).to_layout(), ephemeral=True)
 
     async def post_panel(self, channel: discord.TextChannel) -> discord.Message:
         rows = await self.bot.db.self_roles(channel.guild.id)
@@ -174,7 +173,7 @@ class Roles(commands.Cog):
             raise ValueError("Add some first with `.selfrole add @role`.")
         view = build_self_role_view(rows)
         e = make_embed("Pick your roles", "Click a button to add or remove a role.")
-        return await channel.send(embed=e, view=view)
+        return await channel.send(view=merge_card_and_view(e, view))
 
 
 async def setup(bot: SocializeBot) -> None:

@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING
 import discord
 from discord.ext import commands
 
-from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, NO_MENTIONS
+from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, NO_MENTIONS, V2Card, text_layout
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout, modal_value, set_modal_default
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -61,41 +62,32 @@ def perm_button_style(enabled: bool) -> discord.ButtonStyle:
 # ---------------------------------------------------------------------------
 
 class MinLevelModal(discord.ui.Modal, title="Set Minimum Level"):
-    level = discord.ui.TextInput(
-        label="Minimum level (0-1000)",
-        placeholder="e.g. 5",
-        min_length=1,
-        max_length=4,
-        required=True,
-    )
+    level = discord.ui.Label(text="Minimum level (0-1000)", component=discord.ui.TextInput(placeholder="e.g. 5", min_length=1, max_length=4, required=True))
 
     def __init__(self, cog: "PermPanel", current: int) -> None:
         super().__init__()
         self.cog = cog
-        self.level.default = str(current)
+        set_modal_default(self.level, str(current))
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        raw = str(self.level.value).strip()
+        raw = str(modal_value(self.level)).strip()
         if not raw.isdigit():
-            await interaction.response.send_message("Enter a whole number between 0 and 1000.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Enter a whole number between 0 and 1000."), ephemeral=True)
             return
         level = int(raw)
         if level < 0 or level > 1000:
-            await interaction.response.send_message("Level must be between 0 and 1000.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Level must be between 0 and 1000."), ephemeral=True)
             return
         assert interaction.guild
         await self.cog.db.set_custom_role_global_settings(interaction.guild.id, min_level=level)
-        await interaction.response.send_message(
-            embed=make_embed("Minimum level set", f"Global minimum level is now **{level}**.", color=SUCCESS),
-            ephemeral=True,
-        )
+        await interaction.response.send_message(view=(make_embed("Minimum level set", f"Global minimum level is now **{level}**.", color=SUCCESS)).to_layout(), ephemeral=True)
 
 
 # ---------------------------------------------------------------------------
 # View: permission toggle list (paginated) for global config
 # ---------------------------------------------------------------------------
 
-class PermListView(discord.ui.View):
+class PermListView(discord.ui.LayoutView):
     """Toggle individual permissions on/off for the global config."""
 
     @classmethod
@@ -134,28 +126,28 @@ class PermListView(discord.ui.View):
                 row=index // 4,
             )
             button.callback = self._make_perm_callback(name)
-            self.add_item(button)
+            self.add_item(discord.ui.ActionRow(button))
 
         nav_row = 4
         prev_btn = discord.ui.Button(label="Prev", style=discord.ButtonStyle.secondary, custom_id="gperm:prev", row=nav_row)
         prev_btn.callback = self._on_prev
-        self.add_item(prev_btn)
+        self.add_item(discord.ui.ActionRow(prev_btn))
 
         page_btn = discord.ui.Button(label=f"Page {page + 1}/{total_pages}", style=discord.ButtonStyle.secondary, custom_id="gperm:page", row=nav_row, disabled=True)
-        self.add_item(page_btn)
+        self.add_item(discord.ui.ActionRow(page_btn))
 
         next_btn = discord.ui.Button(label="Next", style=discord.ButtonStyle.secondary, custom_id="gperm:next", row=nav_row)
         next_btn.callback = self._on_next
-        self.add_item(next_btn)
+        self.add_item(discord.ui.ActionRow(next_btn))
 
         back_btn = discord.ui.Button(label="Back", style=discord.ButtonStyle.secondary, custom_id="gperm:back", row=nav_row)
         back_btn.callback = self._on_back
-        self.add_item(back_btn)
+        self.add_item(discord.ui.ActionRow(back_btn))
 
     def _make_perm_callback(self, name: str):
         async def callback(interaction: discord.Interaction) -> None:
             if interaction.guild is None:
-                await interaction.response.send_message("Server only.", ephemeral=True)
+                await interaction.response.send_message(view=text_layout("Server only."), ephemeral=True)
                 return
             currently = await self.cog.db.has_custom_role_global_permission(self.guild.id, name)
             await self.cog.db.set_custom_role_global_permission(self.guild.id, name, not currently)
@@ -179,14 +171,14 @@ class PermListView(discord.ui.View):
 # View: the single global config form
 # ---------------------------------------------------------------------------
 
-class PermFormView(discord.ui.View):
+class PermFormView(discord.ui.LayoutView):
     """Single global config form: feature toggle, min level, permissions."""
 
     def __init__(self, cog: "PermPanel", guild: discord.Guild) -> None:
         super().__init__(timeout=180)
         self.cog = cog
         self.guild = guild
-        self.embed: discord.Embed | None = None
+        self.card: V2Card | None = None
 
     async def refresh(self, interaction: discord.Interaction) -> None:
         row = await self.cog.db.get_custom_role_global_settings(self.guild.id)
@@ -200,7 +192,7 @@ class PermFormView(discord.ui.View):
         if len(perm_list) > 900:
             perm_list = perm_list[:900] + " …"
 
-        self.embed = make_embed(
+        self.card = make_embed(
             "Custom Role Permission Panel (Global)",
             (
                 f"Feature: {status_emoji} **{status}**\n"
@@ -209,23 +201,23 @@ class PermFormView(discord.ui.View):
             ),
             color=SUCCESS if enabled else DANGER,
         )
-        self.embed.set_footer(text="Global default config for custom role owners. Does not touch server roles.")
+        self.card.set_footer(text="Global default config for custom role owners. Does not touch server roles.")
 
         self.clear_items()
         toggle_label = f"Feature: {'Off' if enabled else 'On'}"
         toggle_btn = discord.ui.Button(label=toggle_label, style=perm_button_style(enabled), custom_id="form:toggle")
         toggle_btn.callback = self._on_toggle
-        self.add_item(toggle_btn)
+        self.add_item(discord.ui.ActionRow(toggle_btn))
 
         level_btn = discord.ui.Button(label=f"Min Level: {min_level}", style=discord.ButtonStyle.secondary, custom_id="form:level")
         level_btn.callback = self._on_level
-        self.add_item(level_btn)
+        self.add_item(discord.ui.ActionRow(level_btn))
 
         perms_btn = discord.ui.Button(label="Manage Permissions", style=discord.ButtonStyle.primary, custom_id="form:perms")
         perms_btn.callback = self._on_perms
-        self.add_item(perms_btn)
+        self.add_item(discord.ui.ActionRow(perms_btn))
 
-        await interaction.response.edit_message(embed=self.embed, view=self)
+        await interaction.response.edit_message(view=merge_card_and_view(self.card, self))
 
     async def _on_toggle(self, interaction: discord.Interaction) -> None:
         assert interaction.guild
@@ -243,14 +235,11 @@ class PermFormView(discord.ui.View):
     async def _on_perms(self, interaction: discord.Interaction) -> None:
         assert interaction.guild
         view = await PermListView.create(self.cog, self.guild, page=0)
-        await interaction.response.edit_message(
-            embed=make_embed(
+        await interaction.response.edit_message(view=merge_card_and_view(make_embed(
                 "Custom Role Permission Panel (Global)",
                 "Click a permission to toggle it (green = on, red = off) for the global config.",
                 color=COLOR,
-            ),
-            view=view,
-        )
+            ), view))
 
 
 # ---------------------------------------------------------------------------
@@ -271,29 +260,21 @@ class PermPanel(commands.Cog):
     @commands.guild_only()
     @commands.has_guild_permissions(manage_roles=True)
     async def permpanel(self, ctx: commands.Context) -> None:
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Custom Role Permission Panel",
                 "Use `.permpanel custom role` to open the global config form.",
                 color=COLOR,
-            ),
-            ephemeral=True,
-            allowed_mentions=NO_MENTIONS,
-        )
+            )).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
 
     @permpanel.group(name="custom", description="Manage custom role permissions.", invoke_without_command=True)
     @commands.guild_only()
     @commands.has_guild_permissions(manage_roles=True)
     async def permpanel_custom(self, ctx: commands.Context) -> None:
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Custom Role Permissions",
                 "Use `.permpanel custom role` to open the global config form.",
                 color=COLOR,
-            ),
-            ephemeral=True,
-            allowed_mentions=NO_MENTIONS,
-        )
+            )).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
 
     @permpanel_custom.command(name="role", description="Open the custom role permission panel (global config).")
     @commands.guild_only()
@@ -327,10 +308,10 @@ class PermPanel(commands.Cog):
             view = PermFormView(self, interaction.guild)
             await view.refresh(interaction)
         open_btn.callback = open_callback
-        view = discord.ui.View(timeout=180)
-        view.add_item(open_btn)
+        view = discord.ui.LayoutView(timeout=180)
+        view.add_item(discord.ui.ActionRow(open_btn))
 
-        await ctx.send(embed=embed, ephemeral=True, allowed_mentions=NO_MENTIONS, view=view)
+        await ctx.send(view=merge_card_and_view(embed, view), ephemeral=True, allowed_mentions=NO_MENTIONS)
 
 
 async def setup(bot: SocializeBot) -> None:

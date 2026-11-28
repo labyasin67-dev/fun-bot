@@ -20,7 +20,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed
+from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, text_layout
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -431,7 +431,7 @@ class CreatorAlerts(commands.Cog):
             text = self.render(alert, video)
             mentions = allowed_mentions_for(alert["ping_type"], alert["ping_role_id"])
         try:
-            await channel.send(text[:2000], allowed_mentions=mentions)
+            await channel.send(view=text_layout(text[:2000]), allowed_mentions=mentions)
         except discord.Forbidden as err:
             raise CreatorError(f"I'm not allowed to send messages in #{channel.name}.") from err
         except discord.HTTPException as err:
@@ -524,7 +524,7 @@ class CreatorAlerts(commands.Cog):
         return f"`#{a['num']}` **{a['yt_name'] or a['yt_channel_id']}** → {where} · {ping} · {state}"
 
     async def _fail(self, ctx: commands.Context, err: CreatorError) -> None:
-        await ctx.send(embed=make_embed("Creator Integration", str(err), color=DANGER), ephemeral=True)
+        await ctx.send(view=(make_embed("Creator Integration", str(err), color=DANGER)).to_layout(), ephemeral=True)
 
     @commands.hybrid_group(
         name="creator",
@@ -534,8 +534,7 @@ class CreatorAlerts(commands.Cog):
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
     async def creator(self, ctx: commands.Context) -> None:
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Creator Integration",
                 "Post new YouTube uploads in a channel, with an optional @everyone, @here or role ping.\n\n"
                 "• `.creator add <channel link or @handle> #channel [everyone|here|@role|none]`\n"
@@ -546,9 +545,7 @@ class CreatorAlerts(commands.Cog):
                 "• `.creator toggle <link or #number> on|off`\n"
                 "• `.creator test <link or #number>` — posts the latest video now, without a ping\n\n"
                 "You can also manage alerts on the dashboard under **Creator Integration**.",
-            ),
-            ephemeral=True,
-        )
+            )).to_layout(), ephemeral=True)
 
     @creator.command(name="add", description="Post new uploads from a YouTube channel in a Discord channel.")
     @commands.guild_only()
@@ -566,7 +563,7 @@ class CreatorAlerts(commands.Cog):
         text = self._describe(ctx.guild, alert) + "\nOld videos won't be posted. New uploads will appear within about 5 minutes."
         if warns:
             text += "\n\n⚠️ " + "\n⚠️ ".join(warns)
-        await ctx.send(embed=make_embed("Alert added", text, color=WARNING if warns else SUCCESS), allowed_mentions=discord.AllowedMentions.none())
+        await ctx.send(view=(make_embed("Alert added", text, color=WARNING if warns else SUCCESS)).to_layout(), allowed_mentions=discord.AllowedMentions.none())
 
     @creator.command(name="remove", description="Remove an alert.")
     @commands.guild_only()
@@ -580,7 +577,7 @@ class CreatorAlerts(commands.Cog):
             await self._fail(ctx, err)
             return
         await self.remove_alert(ctx.guild.id, int(alert["num"]))
-        await ctx.send(embed=make_embed("Alert removed", f"Stopped alerts for **{alert['yt_name']}**.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Alert removed", f"Stopped alerts for **{alert['yt_name']}**.", color=SUCCESS)).to_layout())
 
     @creator.command(name="list", description="Show this server's YouTube alerts.")
     @commands.guild_only()
@@ -589,13 +586,13 @@ class CreatorAlerts(commands.Cog):
         assert ctx.guild
         rows = await self.list_alerts(ctx.guild.id)
         if not rows:
-            await ctx.send(embed=make_embed("Creator Integration", "No alerts yet. Add one with `.creator add <link> #channel`.", color=COLOR), ephemeral=True)
+            await ctx.send(view=(make_embed("Creator Integration", "No alerts yet. Add one with `.creator add <link> #channel`.", color=COLOR)).to_layout(), ephemeral=True)
             return
         lines = [self._describe(ctx.guild, r) for r in rows]
         for r in rows:
             for w in self.warnings_for(ctx.guild, r):
                 lines.append(f"⚠️ `#{r['num']}` {w}")
-        await ctx.send(embed=make_embed("YouTube alerts", "\n".join(lines)[:4000], color=COLOR), allowed_mentions=discord.AllowedMentions.none())
+        await ctx.send(view=(make_embed("YouTube alerts", "\n".join(lines)[:4000], color=COLOR)).to_layout(), allowed_mentions=discord.AllowedMentions.none())
 
     @creator.command(name="message", description="Set the alert message. Use {title} {url} {channel} {ping}.")
     @commands.guild_only()
@@ -612,7 +609,7 @@ class CreatorAlerts(commands.Cog):
         except CreatorError as err:
             await self._fail(ctx, err)
             return
-        await ctx.send(embed=make_embed("Message updated", f"Alert `#{alert['num']}` will use your message. Say `.creator message {alert['num']} default` to reset it.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Message updated", f"Alert `#{alert['num']}` will use your message. Say `.creator message {alert['num']} default` to reset it.", color=SUCCESS)).to_layout())
 
     @creator.command(name="ping", description="Choose who gets pinged: none, everyone, here or a role.")
     @commands.guild_only()
@@ -631,7 +628,7 @@ class CreatorAlerts(commands.Cog):
         text = self._describe(ctx.guild, alert)
         if warns:
             text += "\n\n⚠️ " + "\n⚠️ ".join(warns)
-        await ctx.send(embed=make_embed("Ping updated", text, color=WARNING if warns else SUCCESS), allowed_mentions=discord.AllowedMentions.none())
+        await ctx.send(view=(make_embed("Ping updated", text, color=WARNING if warns else SUCCESS)).to_layout(), allowed_mentions=discord.AllowedMentions.none())
 
     @creator.command(name="toggle", description="Turn an alert on or off.")
     @commands.guild_only()
@@ -648,7 +645,7 @@ class CreatorAlerts(commands.Cog):
         except CreatorError as err:
             await self._fail(ctx, err)
             return
-        await ctx.send(embed=make_embed("Alert updated", self._describe(ctx.guild, alert), color=SUCCESS), allowed_mentions=discord.AllowedMentions.none())
+        await ctx.send(view=(make_embed("Alert updated", self._describe(ctx.guild, alert), color=SUCCESS)).to_layout(), allowed_mentions=discord.AllowedMentions.none())
 
     @creator.command(name="test", description="Post the channel's latest video now, as a test (no ping).")
     @commands.guild_only()
@@ -663,7 +660,7 @@ class CreatorAlerts(commands.Cog):
             except CreatorError as err:
                 await self._fail(ctx, err)
                 return
-        await ctx.send(embed=make_embed("Test sent", f"Posted **{video.title}** in <#{alert['discord_channel_id']}>.", color=SUCCESS), ephemeral=True)
+        await ctx.send(view=(make_embed("Test sent", f"Posted **{video.title}** in <#{alert['discord_channel_id']}>.", color=SUCCESS)).to_layout(), ephemeral=True)
 
 
 async def setup(bot: SocializeBot) -> None:

@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Meowchi Cafe Dashboard{% endblock %}
+{% block body %}
+{{ ui.landing(login_disabled=(login_disabled if login_disabled is defined else False), oauth_ready=(oauth_ready if oauth_ready is defined else True)) }}
+{% endblock %}

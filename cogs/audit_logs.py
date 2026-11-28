@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 import discord
 from discord.ext import commands
 
-from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed
+from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, V2Card
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -251,17 +251,17 @@ class AuditLogs(commands.Cog):
         return self._channel_for(guild, event) is not None
 
     # ---------- posting ----------
-    async def _post(self, guild: discord.Guild, event: str, embed: discord.Embed, *, entry: Any = None, actor: Any = None, ignore_log_admins: bool = False) -> bool:
+    async def _post(self, guild: discord.Guild, event: str, card: V2Card, *, entry: Any = None, actor: Any = None, ignore_log_admins: bool = False) -> bool:
         who_did = actor if actor is not None else (getattr(entry, "user", None) if entry is not None else None)
         if (not ignore_log_admins) and self._omit_actor(guild, who_did):
             return False
         channel = self._channel_for(guild, event)
         if channel is None:
             return False
-        embed.set_footer(text=f"Audit log · {EVENT_LABELS[event]}")
-        embed.timestamp = datetime.now(timezone.utc)
+        card.set_footer(text=f"Audit log · {EVENT_LABELS[event]}")
+        card.timestamp = datetime.now(timezone.utc)
         try:
-            await channel.send(embed=embed, allowed_mentions=NO_PINGS)
+            await channel.send(view=card.to_layout(), allowed_mentions=NO_PINGS)
             return True
         except discord.HTTPException:
             return False
@@ -307,7 +307,7 @@ class AuditLogs(commands.Cog):
     def _reason(entry: discord.AuditLogEntry | None) -> str | None:
         return clip(entry.reason, 500) if entry is not None and entry.reason else None
 
-    def _mod_embed(self, title: str, color: int, guild: discord.Guild, target: Any, entry, extra: str = "") -> discord.Embed:
+    def _mod_embed(self, title: str, color: int, guild: discord.Guild, target: Any, entry, extra: str = "") -> V2Card:
         lines = [f"**Who:** {who(target)}", f"**By:** {self._by(entry, guild)}"]
         reason = self._reason(entry)
         if reason:
@@ -746,15 +746,15 @@ class AuditLogs(commands.Cog):
         if channel is not None:
             perms = channel.permissions_for(ctx.guild.me)
             if not (perms.view_channel and perms.send_messages and perms.embed_links):
-                await ctx.send(embed=make_embed("Can't use that channel", f"I need View Channel, Send Messages and Embed Links in {channel.mention}.", color=DANGER))
+                await ctx.send(view=(make_embed("Can't use that channel", f"I need View Channel, Send Messages and Embed Links in {channel.mention}.", color=DANGER)).to_layout())
                 return
         await self.set_channel(ctx.guild.id, channel.id if channel else None)
         if channel is None:
-            await ctx.send(embed=make_embed("Audit logs paused", "The log channel was cleared, so nothing is logged.", color=WARNING))
+            await ctx.send(view=(make_embed("Audit logs paused", "The log channel was cleared, so nothing is logged.", color=WARNING)).to_layout())
         else:
             _c, events = self.get_config(ctx.guild.id)
             hint = "" if events else "\nNo events are ticked yet: use the dashboard Audit Logs page or `auditlog enable <event>`."
-            await ctx.send(embed=make_embed("Audit log channel set", f"Logs will be posted in {channel.mention}.{hint}", color=SUCCESS))
+            await ctx.send(view=(make_embed("Audit log channel set", f"Logs will be posted in {channel.mention}.{hint}", color=SUCCESS)).to_layout())
 
     @auditlog.command(name="list", description="Show the audit log channel and which events are on or off.")
     @commands.guild_only()
@@ -773,7 +773,7 @@ class AuditLogs(commands.Cog):
         for group, items in grouped_events():
             lines.append(f"**{group}**: " + ", ".join(f"{'✅' if k in events else '▫️'} `{k}`" for k, _label in items))
         e = make_embed("Audit logs", head + "\n\n" + "\n".join(lines) + "\n\nTurn events on/off: `auditlog enable <event|all>` · `auditlog disable <event|all>`")
-        await ctx.send(embed=e)
+        await ctx.send(view=(e).to_layout())
 
     async def _toggle(self, ctx: commands.Context, event: str, on: bool) -> None:
         assert ctx.guild
@@ -784,10 +784,10 @@ class AuditLogs(commands.Cog):
         elif event in EVENT_KEYS:
             events.add(event) if on else events.discard(event)
         else:
-            await ctx.send(embed=make_embed("Unknown event", "Valid events: " + ", ".join(f"`{k}`" for k in EVENT_KEYS) + ", `all`", color=WARNING))
+            await ctx.send(view=(make_embed("Unknown event", "Valid events: " + ", ".join(f"`{k}`" for k in EVENT_KEYS) + ", `all`", color=WARNING)).to_layout())
             return
         await self.set_events(ctx.guild.id, events)
-        await ctx.send(embed=make_embed("Audit logs updated", f"`{event}` is now **{'on' if on else 'off'}**.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Audit logs updated", f"`{event}` is now **{'on' if on else 'off'}**.", color=SUCCESS)).to_layout())
 
     @auditlog.command(name="admins", description="Log actions by admins and the server owner (on or off).")
     @commands.guild_only()
@@ -796,7 +796,7 @@ class AuditLogs(commands.Cog):
         assert ctx.guild
         key = state.lower().strip()
         if key not in {"on", "off"}:
-            await ctx.send(embed=make_embed("Use on or off", "Try `auditlog admins on` or `auditlog admins off`.", color=WARNING))
+            await ctx.send(view=(make_embed("Use on or off", "Try `auditlog admins on` or `auditlog admins off`.", color=WARNING)).to_layout())
             return
         on = key == "on"
         await self.set_log_admins(ctx.guild.id, on)
@@ -804,7 +804,7 @@ class AuditLogs(commands.Cog):
             msg = "Actions by admins and the server owner will be logged."
         else:
             msg = "Actions by admins and the server owner will not be logged."
-        await ctx.send(embed=make_embed("Audit logs updated", msg, color=SUCCESS))
+        await ctx.send(view=(make_embed("Audit logs updated", msg, color=SUCCESS)).to_layout())
 
     @auditlog.command(name="enable", aliases=["on"], description="Turn an audit event on (or 'all').")
     @commands.guild_only()
@@ -824,10 +824,7 @@ class AuditLogs(commands.Cog):
         if not isinstance(channel, discord.TextChannel):
             return False
         try:
-            await channel.send(
-                embed=make_embed("Audit log test", "This channel is set as the audit log channel. Ticked events will appear here.", color=SUCCESS),
-                allowed_mentions=NO_PINGS,
-            )
+            await channel.send(view=(make_embed("Audit log test", "This channel is set as the audit log channel. Ticked events will appear here.", color=SUCCESS)).to_layout(), allowed_mentions=NO_PINGS)
             return True
         except discord.HTTPException:
             return False

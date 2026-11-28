@@ -110,9 +110,9 @@ class Premium(commands.Cog):
             embed = make_embed("Premium required", msg, color=WARNING)
             try:
                 if interaction.response.is_done():
-                    await interaction.followup.send(embed=embed, ephemeral=True)
+                    await interaction.followup.send(view=(embed).to_layout(), ephemeral=True)
                 else:
-                    await interaction.response.send_message(embed=embed, ephemeral=True)
+                    await interaction.response.send_message(view=(embed).to_layout(), ephemeral=True)
             except discord.HTTPException:
                 pass
             return
@@ -125,7 +125,7 @@ class Premium(commands.Cog):
     @premium.command(name="status", description="Show this server's Meowchi Cafe Premium status.")
     async def status(self, ctx: commands.Context) -> None:
         if ctx.guild is None:
-            await ctx.send(embed=make_embed("Server only", "Check premium status in a server.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Server only", "Check premium status in a server.", color=DANGER)).to_layout(), ephemeral=True)
             return
         access = await guild_access(
             self.bot.db,
@@ -142,7 +142,7 @@ class Premium(commands.Cog):
         if not access.allowed:
             lines.append(f"\nSubscribe at {premium_needed_message().rsplit(' at ', 1)[-1]}")
         color = SUCCESS if access.allowed else WARNING
-        await ctx.send(embed=make_embed("Meowchi Cafe Premium", "\n".join(lines), color=color), ephemeral=True)
+        await ctx.send(view=(make_embed("Meowchi Cafe Premium", "\n".join(lines), color=color)).to_layout(), ephemeral=True)
 
     @premium.command(name="grant", description="(Owner) Grant Premium to a server.")
     @is_app_owner()
@@ -150,7 +150,7 @@ class Premium(commands.Cog):
         expires = None
         if days is not None:
             if days <= 0:
-                await ctx.send(embed=make_embed("Invalid duration", "Days must be a positive number, or omit it for lifetime.", color=DANGER), ephemeral=True)
+                await ctx.send(view=(make_embed("Invalid duration", "Days must be a positive number, or omit it for lifetime.", color=DANGER)).to_layout(), ephemeral=True)
                 return
             expires = time.time() + days * 86400
         grant_id = await self.bot.db.add_premium_grant(
@@ -161,23 +161,20 @@ class Premium(commands.Cog):
             granted_by=ctx.author.id,
         )
         until = format_renewal(expires)
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Premium granted",
                 f"Grant **#{grant_id}** on server `{guild_id}` until **{until}**.",
                 color=SUCCESS,
-            ),
-            ephemeral=True,
-        )
+            )).to_layout(), ephemeral=True)
 
     @premium.command(name="revoke", description="(Owner) Revoke manual Premium grants for a server.")
     @is_app_owner()
     async def revoke(self, ctx: commands.Context, guild_id: int) -> None:
         n = await self.bot.db.revoke_guild_grants(guild_id)
         if n:
-            await ctx.send(embed=make_embed("Premium revoked", f"Revoked **{n}** manual grant(s) for `{guild_id}`.", color=SUCCESS), ephemeral=True)
+            await ctx.send(view=(make_embed("Premium revoked", f"Revoked **{n}** manual grant(s) for `{guild_id}`.", color=SUCCESS)).to_layout(), ephemeral=True)
         else:
-            await ctx.send(embed=make_embed("Nothing to revoke", f"No active manual grants for `{guild_id}`.", color=WARNING), ephemeral=True)
+            await ctx.send(view=(make_embed("Nothing to revoke", f"No active manual grants for `{guild_id}`.", color=WARNING)).to_layout(), ephemeral=True)
 
     @premium.command(name="list", description="(Owner) List active subscriptions and manual grants.")
     @is_app_owner()
@@ -202,7 +199,7 @@ class Premium(commands.Cog):
             lines.append("No active subscriptions or grants.")
         e = make_embed("Premium list", "\n".join(lines), color=COLOR)
         e.set_footer(text=CREDIT)
-        await ctx.send(embed=e, ephemeral=True)
+        await ctx.send(view=(e).to_layout(), ephemeral=True)
 
 
 async def setup(bot: SocializeBot) -> None:

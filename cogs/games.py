@@ -11,7 +11,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils import DANGER, SUCCESS, WARNING, embed as make_embed
+from utils import DANGER, SUCCESS, WARNING, embed as make_embed, V2Card, text_layout
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
 from cogs.game_ui import countdown_field, clear_countdown, game_embed, result_embed
 from cogs.sessions import end_game_message
@@ -172,7 +173,8 @@ def _member_name(user: discord.abc.User) -> str:
     return getattr(user, "display_name", user.name)
 
 
-class RPSView(discord.ui.View):
+class RPSView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, challenger: discord.Member, opponent: discord.Member | None):
         super().__init__(timeout=120)
         self.challenger = challenger
@@ -181,7 +183,7 @@ class RPSView(discord.ui.View):
         self.message: discord.Message | None = None
         self.end_ts: int | None = None
 
-    def _embed(self, title: str, text: str, color: int) -> discord.Embed:
+    def _embed(self, title: str, text: str, color: int) -> V2Card:
         phase = "win" if color == SUCCESS else ("lose" if color == DANGER else "play")
         name, avatar = _host_details(self.challenger)
         fields = []
@@ -190,15 +192,12 @@ class RPSView(discord.ui.View):
         return game_embed(title, text, emoji="✊", phase=phase, color=color, host=name, host_avatar=avatar, fields=fields)
 
     async def on_timeout(self) -> None:
-        for child in self.children:
+        for child in self.walk_children():
             if isinstance(child, discord.ui.Button):
                 child.disabled = True
         if self.message:
             try:
-                if self.message.embeds:
-                    original = self.message.embeds[0]
-                    clear_countdown(original)
-                    await self.message.edit(embed=original, view=self)
+                await self.message.edit(view=merge_card_and_view(self._embed("Timed out", "The match timed out.", WARNING), self))
             except discord.HTTPException:
                 pass
 
@@ -206,7 +205,7 @@ class RPSView(discord.ui.View):
         user = interaction.user
         if self.opponent is None:
             if user.id != self.challenger.id:
-                await interaction.response.send_message("This isn't your match.", ephemeral=True)
+                await interaction.response.send_message(view=text_layout("This isn't your match."), ephemeral=True)
                 return
             bot_choice = random.choice(["rock", "paper", "scissors"])
             result = _rps_result(choice, bot_choice)
@@ -216,7 +215,7 @@ class RPSView(discord.ui.View):
                 title, color, text = "You win!", SUCCESS, f"You picked **{choice}**. I picked **{bot_choice}**."
             else:
                 title, color, text = "You lose!", DANGER, f"You picked **{choice}**. I picked **{bot_choice}**."
-            for child in self.children:
+            for child in self.walk_children():
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
             self.stop()
@@ -225,13 +224,13 @@ class RPSView(discord.ui.View):
             return
 
         if user.id not in (self.challenger.id, self.opponent.id):
-            await interaction.response.send_message("You're not in this match.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You're not in this match."), ephemeral=True)
             return
         if user.id in self.choices:
-            await interaction.response.send_message("You've already locked in a choice.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You've already locked in a choice."), ephemeral=True)
             return
         self.choices[user.id] = choice
-        await interaction.response.send_message(f"You picked **{choice}**. Waiting for the other player...", ephemeral=True)
+        await interaction.response.send_message(view=text_layout(f"You picked **{choice}**. Waiting for the other player..."), ephemeral=True)
         if len(self.choices) < 2:
             return
         c1 = self.choices[self.challenger.id]
@@ -243,22 +242,22 @@ class RPSView(discord.ui.View):
             title, color, text = f"{_member_name(self.challenger)} wins!", SUCCESS, f"{self.challenger.mention} picked **{c1}**.\n{self.opponent.mention} picked **{c2}**."
         else:
             title, color, text = f"{_member_name(self.opponent)} wins!", SUCCESS, f"{self.challenger.mention} picked **{c1}**.\n{self.opponent.mention} picked **{c2}**."
-        for child in self.children:
+        for child in self.walk_children():
             if isinstance(child, discord.ui.Button):
                 child.disabled = True
         if self.message:
             await end_game_message(self.message, self._embed(title, text, color), self)
         self.stop()
 
-    @discord.ui.button(label="Rock", emoji="🪨", style=discord.ButtonStyle.secondary)
+    @row.button(label="Rock", emoji="🪨", style=discord.ButtonStyle.secondary)
     async def rock(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._pick(interaction, "rock")
 
-    @discord.ui.button(label="Paper", emoji="📄", style=discord.ButtonStyle.secondary)
+    @row.button(label="Paper", emoji="📄", style=discord.ButtonStyle.secondary)
     async def paper(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._pick(interaction, "paper")
 
-    @discord.ui.button(label="Scissors", emoji="✂️", style=discord.ButtonStyle.secondary)
+    @row.button(label="Scissors", emoji="✂️", style=discord.ButtonStyle.secondary)
     async def scissors(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._pick(interaction, "scissors")
 
@@ -270,7 +269,7 @@ def _rps_result(a: str, b: str) -> int:
     return 1 if (a, b) in wins else -1
 
 
-class TriviaView(discord.ui.View):
+class TriviaView(discord.ui.LayoutView):
     def __init__(self, correct: str, options: list[str], author_id: int):
         super().__init__(timeout=120)
         self.correct = correct
@@ -279,13 +278,13 @@ class TriviaView(discord.ui.View):
         self.message: discord.Message | None = None
         self.end_ts: int | None = None
         for option in options:
-            self.add_item(TriviaButton(option, option == correct))
+            self.add_item(discord.ui.ActionRow(TriviaButton(option, option == correct)))
 
     async def on_timeout(self) -> None:
         if self.finished:
             return
         self.finished = True
-        for child in self.children:
+        for child in self.walk_children():
             if isinstance(child, discord.ui.Button):
                 child.disabled = True
                 if child.label == self.correct:
@@ -311,13 +310,13 @@ class TriviaButton(discord.ui.Button):
         view = self.view
         assert isinstance(view, TriviaView)
         if view.finished:
-            await interaction.response.send_message("This round is already over.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This round is already over."), ephemeral=True)
             return
         if interaction.user.id != view.author_id:
-            await interaction.response.send_message("Start your own round with `.trivia` or `/trivia`.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Start your own round with `.trivia` or `/trivia`."), ephemeral=True)
             return
         view.finished = True
-        for child in view.children:
+        for child in view.walk_children():
             if isinstance(child, TriviaButton):
                 child.disabled = True
                 if child.is_correct:
@@ -338,7 +337,8 @@ class TriviaButton(discord.ui.Button):
         view.stop()
 
 
-class WYRView(discord.ui.View):
+class WYRView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, option_a: str, option_b: str):
         super().__init__(timeout=120)
         self.option_a = option_a
@@ -349,7 +349,7 @@ class WYRView(discord.ui.View):
         self.a_button.label = option_a[:80]
         self.b_button.label = option_b[:80]
 
-    def _embed(self) -> discord.Embed:
+    def _embed(self) -> V2Card:
         a = sum(1 for v in self.votes.values() if v == "a")
         b = sum(1 for v in self.votes.values() if v == "b")
         total = a + b
@@ -365,31 +365,29 @@ class WYRView(discord.ui.View):
 
     async def _vote(self, interaction: discord.Interaction, side: str) -> None:
         self.votes[interaction.user.id] = side
-        await interaction.response.edit_message(embed=self._embed(), view=self)
+        await interaction.response.edit_message(view=merge_card_and_view(self._embed(), self))
 
-    @discord.ui.button(label="Option A", style=discord.ButtonStyle.primary)
+    @row.button(label="Option A", style=discord.ButtonStyle.primary)
     async def a_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._vote(interaction, "a")
 
-    @discord.ui.button(label="Option B", style=discord.ButtonStyle.secondary)
+    @row.button(label="Option B", style=discord.ButtonStyle.secondary)
     async def b_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self._vote(interaction, "b")
 
     async def on_timeout(self) -> None:
-        for child in self.children:
+        for child in self.walk_children():
             if isinstance(child, discord.ui.Button):
                 child.disabled = True
         if self.message:
             try:
-                if self.message.embeds:
-                    original = self.message.embeds[0]
-                    clear_countdown(original)
-                    await self.message.edit(embed=original, view=self)
+                await self.message.edit(view=merge_card_and_view(self._embed(), self))
             except discord.HTTPException:
                 pass
 
 
-class TODView(discord.ui.View):
+class TODView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, target: discord.Member):
         super().__init__(timeout=120)
         self.target = target
@@ -397,46 +395,44 @@ class TODView(discord.ui.View):
         self.end_ts: int | None = None
 
     async def on_timeout(self) -> None:
-        for child in self.children:
+        for child in self.walk_children():
             if isinstance(child, discord.ui.Button):
                 child.disabled = True
         if self.message:
             try:
-                if self.message.embeds:
-                    original = self.message.embeds[0]
-                    clear_countdown(original)
-                    await self.message.edit(embed=original, view=self)
+                await self.message.edit(view=merge_card_and_view(self._prompt("truth"), self))
             except discord.HTTPException:
                 pass
 
-    def _prompt(self, kind: str) -> discord.Embed:
+    def _prompt(self, kind: str) -> V2Card:
         if kind == "truth":
             text = random.choice(TRUTHS)
             return game_embed(f"Truth for {_member_name(self.target)}", text, emoji="🎲", phase="play")
         text = random.choice(DARES)
         return game_embed(f"Dare for {_member_name(self.target)}", text, emoji="🎲", phase="play")
 
-    @discord.ui.button(label="Truth", emoji="🔵", style=discord.ButtonStyle.primary)
+    @row.button(label="Truth", emoji="🔵", style=discord.ButtonStyle.primary)
     async def truth(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.edit_message(embed=self._prompt("truth"), view=self)
+        await interaction.response.edit_message(view=merge_card_and_view(self._prompt("truth"), self))
 
-    @discord.ui.button(label="Dare", emoji="🔴", style=discord.ButtonStyle.danger)
+    @row.button(label="Dare", emoji="🔴", style=discord.ButtonStyle.danger)
     async def dare(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.edit_message(embed=self._prompt("dare"), view=self)
+        await interaction.response.edit_message(view=merge_card_and_view(self._prompt("dare"), self))
 
-    @discord.ui.button(label="Random", emoji="🎲", style=discord.ButtonStyle.secondary)
+    @row.button(label="Random", emoji="🎲", style=discord.ButtonStyle.secondary)
     async def random_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.edit_message(embed=self._prompt(random.choice(["truth", "dare"])), view=self)
+        await interaction.response.edit_message(view=merge_card_and_view(self._prompt(random.choice(["truth", "dare"])), self))
 
 
-class GamesMenu(discord.ui.View):
+class GamesMenu(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, cog: "Games"):
         super().__init__(timeout=120)
         self.cog = cog
         self.message: discord.Message | None = None
 
     async def on_timeout(self) -> None:
-        for child in self.children:
+        for child in self.walk_children():
             child.disabled = True  # type: ignore[attr-defined]
         if self.message:
             try:
@@ -444,15 +440,12 @@ class GamesMenu(discord.ui.View):
             except discord.HTTPException:
                 pass
 
-    @discord.ui.select(
-        placeholder="Pick a game to start...",
-        options=[
+    @row.select(placeholder="Pick a game to start...", options=[
             discord.SelectOption(label="Trivia", value="trivia", emoji="🧠", description="Answer a multiple-choice question"),
             discord.SelectOption(label="Rock Paper Scissors", value="rps", emoji="✊", description="Play against the bot"),
             discord.SelectOption(label="Would You Rather", value="wyr", emoji="🤔", description="Vote on a tough choice"),
             discord.SelectOption(label="Truth or Dare", value="tod", emoji="🎲", description="Get a truth or a dare"),
-        ],
-    )
+        ])
     async def pick(self, interaction: discord.Interaction, select: discord.ui.Select) -> None:
         choice = select.values[0]
         if choice == "trivia":
@@ -464,7 +457,7 @@ class GamesMenu(discord.ui.View):
         elif choice == "tod":
             member = interaction.user if isinstance(interaction.user, discord.Member) else None
             if member is None:
-                await interaction.response.send_message("You can only play this in a server.", ephemeral=True)
+                await interaction.response.send_message(view=text_layout("You can only play this in a server."), ephemeral=True)
                 return
             await self.cog.start_tod(interaction, member)
 
@@ -480,7 +473,7 @@ class Games(commands.Cog):
     async def games(self, ctx: commands.Context) -> None:
         arcade = self.bot.get_cog("Arcade")
         if arcade is None:
-            await ctx.send(embed=make_embed("Games aren't ready", "Try again in a moment.", color=DANGER))
+            await ctx.send(view=(make_embed("Games aren't ready", "Try again in a moment.", color=DANGER)).to_layout())
             return
         await arcade.send_menu(ctx)
 
@@ -500,10 +493,10 @@ class Games(commands.Cog):
             fields=[("Time left", f"⏳ Ends <t:{view.end_ts}:R>", False)],
         )
         if isinstance(destination, discord.Interaction):
-            await destination.response.send_message(embed=e, view=view)
+            await destination.response.send_message(view=merge_card_and_view(e, view))
             view.message = await destination.original_response()
         else:
-            view.message = await destination.send(embed=e, view=view)
+            view.message = await destination.send(view=merge_card_and_view(e, view))
 
     async def _get_trivia(self) -> tuple[str, str, list[str]]:
         try:
@@ -537,16 +530,16 @@ class Games(commands.Cog):
         if opponent and opponent.id == author.id:
             content = "You can't challenge yourself. Leave the opponent blank to play against me."
             if isinstance(destination, discord.Interaction):
-                await destination.response.send_message(content, ephemeral=True)
+                await destination.response.send_message(view=text_layout(content), ephemeral=True)
             else:
-                await destination.send(embed=make_embed("Can't do that", content, color=DANGER))
+                await destination.send(view=(make_embed("Can't do that", content, color=DANGER)).to_layout())
             return
         if opponent and opponent.bot:
             content = "Bots don't have hands. Leave the opponent blank to play against me."
             if isinstance(destination, discord.Interaction):
-                await destination.response.send_message(content, ephemeral=True)
+                await destination.response.send_message(view=text_layout(content), ephemeral=True)
             else:
-                await destination.send(embed=make_embed("Can't do that", content, color=DANGER))
+                await destination.send(view=(make_embed("Can't do that", content, color=DANGER)).to_layout())
             return
         view = RPSView(author, opponent)
         host, host_avatar = _host_details(author)
@@ -572,10 +565,10 @@ class Games(commands.Cog):
                 fields=[("Time left", f"⏳ Ends <t:{view.end_ts}:R>", False)],
             )
         if isinstance(destination, discord.Interaction):
-            await destination.response.send_message(embed=e, view=view)
+            await destination.response.send_message(view=merge_card_and_view(e, view))
             view.message = await destination.original_response()
         else:
-            view.message = await destination.send(embed=e, view=view)
+            view.message = await destination.send(view=merge_card_and_view(e, view))
 
     @commands.hybrid_command(name="rps", description="Play rock paper scissors against the bot or another member.")
     @commands.guild_only()
@@ -589,10 +582,10 @@ class Games(commands.Cog):
         view = WYRView(a, b)
         view.end_ts, _ = countdown_field(120)
         if isinstance(destination, discord.Interaction):
-            await destination.response.send_message(embed=view._embed(), view=view)
+            await destination.response.send_message(view=merge_card_and_view(view._embed(), view))
             view.message = await destination.original_response()
         else:
-            view.message = await destination.send(embed=view._embed(), view=view)
+            view.message = await destination.send(view=merge_card_and_view(view._embed(), view))
 
     @commands.hybrid_command(name="wyr", aliases=["wouldyourather"], description="Start a would-you-rather vote.")
     @commands.guild_only()
@@ -611,10 +604,10 @@ class Games(commands.Cog):
             fields=[("Time left", f"⏳ Ends <t:{view.end_ts}:R>", False)],
         )
         if isinstance(destination, discord.Interaction):
-            await destination.response.send_message(embed=e, view=view)
+            await destination.response.send_message(view=merge_card_and_view(e, view))
             view.message = await destination.original_response()
         else:
-            view.message = await destination.send(embed=e, view=view)
+            view.message = await destination.send(view=merge_card_and_view(e, view))
 
     @commands.hybrid_command(name="tod", aliases=["truthordare"], description="Start a truth or dare for yourself or someone else.")
     @commands.guild_only()
@@ -623,7 +616,7 @@ class Games(commands.Cog):
     async def tod(self, ctx: commands.Context, member: discord.Member | None = None) -> None:
         target = member or ctx.author
         if not isinstance(target, discord.Member):
-            await ctx.send(embed=make_embed("Server only", "This command can only be used in a server.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Server only", "This command can only be used in a server.", color=DANGER)).to_layout(), ephemeral=True)
             return
         await self.start_tod(ctx, target)
 
@@ -631,13 +624,13 @@ class Games(commands.Cog):
     @commands.guild_only()
     async def truth(self, ctx: commands.Context, member: discord.Member | None = None) -> None:
         target = member or ctx.author
-        await ctx.send(embed=make_embed(f"Truth for {_member_name(target)}", random.choice(TRUTHS)))
+        await ctx.send(view=(make_embed(f"Truth for {_member_name(target)}", random.choice(TRUTHS))).to_layout())
 
     @commands.hybrid_command(name="dare", description="Get a random dare.")
     @commands.guild_only()
     async def dare(self, ctx: commands.Context, member: discord.Member | None = None) -> None:
         target = member or ctx.author
-        await ctx.send(embed=make_embed(f"Dare for {_member_name(target)}", random.choice(DARES)))
+        await ctx.send(view=(make_embed(f"Dare for {_member_name(target)}", random.choice(DARES))).to_layout())
 
 
     @commands.hybrid_command(name="eightball", aliases=["8ball", "eight_ball"], description="Ask the magic 8-ball a question.")
@@ -646,7 +639,7 @@ class Games(commands.Cog):
         answer = random.choice(EIGHTBALL)
         prompt = question.strip() if question else "The 8-ball says:"
         e = make_embed("8-ball", f"**{prompt}**\n\n{answer}")
-        await ctx.send(embed=e)
+        await ctx.send(view=(e).to_layout())
 
     @commands.hybrid_command(name="setcounting", description="Set or clear the counting channel.")
     @commands.guild_only()
@@ -657,16 +650,14 @@ class Games(commands.Cog):
         if channel is None:
             await self.bot.db.update_settings(ctx.guild.id, counting_next=1, counting_last_user=None)
             await self.bot.db.set_feature_channel(ctx.guild.id, "counting", None)
-            await ctx.send(embed=make_embed("Counting disabled", "I won't look for a counting channel any more."))
+            await ctx.send(view=(make_embed("Counting disabled", "I won't look for a counting channel any more.")).to_layout())
             return
         await self.bot.db.update_settings(ctx.guild.id, counting_next=1, counting_last_user=None)
         await self.bot.db.set_feature_channel(ctx.guild.id, "counting", channel.id)
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Counting channel set",
                 f"Start at **1** in {channel.mention}. No skipping, and you can't count twice in a row.",
-            )
-        )
+            )).to_layout())
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
@@ -712,7 +703,7 @@ class Games(commands.Cog):
             pass
         if expected > 0 and expected % 100 == 0:
             try:
-                await message.channel.send(embed=make_embed("Nice streak!", f"The server just hit **{expected}**! High score: **{high}**."))
+                await message.channel.send(view=(make_embed("Nice streak!", f"The server just hit **{expected}**! High score: **{high}**.")).to_layout())
             except discord.HTTPException:
                 pass
 
@@ -729,9 +720,7 @@ class Games(commands.Cog):
         )
         try:
             await message.add_reaction("❌")
-            await message.channel.send(
-                embed=make_embed("Streak broken", f"{message.author.mention} — {reason}\nHigh score: **{high}**.", color=DANGER)
-            )
+            await message.channel.send(view=(make_embed("Streak broken", f"{message.author.mention} — {reason}\nHigh score: **{high}**.", color=DANGER)).to_layout())
         except discord.HTTPException:
             pass
 
@@ -741,13 +730,13 @@ class Games(commands.Cog):
     async def endgame(self, ctx: commands.Context) -> None:
         game = self.bot.game_sessions.peek(ctx.channel.id)
         if game is None:
-            await ctx.send(embed=make_embed("No game running", "There's no game to end in this channel."), ephemeral=True)
+            await ctx.send(view=(make_embed("No game running", "There's no game to end in this channel.")).to_layout(), ephemeral=True)
             return
         try:
             await game.finish()
         except Exception:
             self.bot.game_sessions.end(ctx.channel.id)
-        await ctx.send(embed=make_embed("Game ended", "The channel is free — you can start a new game.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Game ended", "The channel is free — you can start a new game.", color=SUCCESS)).to_layout())
 
 
 async def setup(bot: SocializeBot) -> None:

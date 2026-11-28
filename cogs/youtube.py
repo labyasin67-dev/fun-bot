@@ -15,7 +15,8 @@ from discord import app_commands
 from discord.ext import commands
 from youtube_search import YoutubeSearch
 
-from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed
+from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, text_layout
+from cogs.components_v2 import modal_value, set_modal_default
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -35,80 +36,50 @@ class YoutubeScheduleModal(discord.ui.Modal, title="Schedule YouTube Post"):
         super().__init__()
         self.cog = cog
 
-    video_link = discord.ui.TextInput(
-        label="YouTube video link",
-        placeholder="https://youtube.com/watch?v=...",
-        required=True,
-        max_length=200,
-    )
-    channel = discord.ui.TextInput(
-        label="Destination channel (ID or #mention)",
-        placeholder="#announcements or 123456789",
-        required=True,
-        max_length=50,
-    )
-    scheduled_at = discord.ui.TextInput(
-        label="Schedule time (ISO 8601 or seconds from now)",
-        placeholder="2026-12-01T20:00:00 or 3600",
-        required=True,
-        max_length=50,
-    )
+    video_link = discord.ui.Label(text="YouTube video link", component=discord.ui.TextInput(placeholder="https://youtube.com/watch?v=...", required=True, max_length=200))
+    channel = discord.ui.Label(text="Destination channel (ID or #mention)", component=discord.ui.TextInput(placeholder="#announcements or 123456789", required=True, max_length=50))
+    scheduled_at = discord.ui.Label(text="Schedule time (ISO 8601 or seconds from now)", component=discord.ui.TextInput(placeholder="2026-12-01T20:00:00 or 3600", required=True, max_length=50))
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         assert interaction.guild is not None
-        video_id = extract_video_id(self.video_link.value)
+        video_id = extract_video_id(modal_value(self.video_link))
         if not video_id:
-            await interaction.response.send_message(
-                embed=make_embed("Invalid link", "That doesn't look like a YouTube video URL.", color=DANGER),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Invalid link", "That doesn't look like a YouTube video URL.", color=DANGER)).to_layout(), ephemeral=True)
             return
 
         target: discord.TextChannel | None = None
-        raw = self.channel.value.strip()
+        raw = modal_value(self.channel).strip()
         m = re.match(r"<#(\d+)>", raw)
         if m:
             target = interaction.guild.get_channel(int(m.group(1)))
         elif raw.isdigit():
             target = interaction.guild.get_channel(int(raw))
         if target is None:
-            await interaction.response.send_message(
-                embed=make_embed("Invalid channel", "Could not resolve that channel.", color=DANGER),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Invalid channel", "Could not resolve that channel.", color=DANGER)).to_layout(), ephemeral=True)
             return
 
-        raw_time = self.scheduled_at.value.strip()
+        raw_time = modal_value(self.scheduled_at).strip()
         try:
             if raw_time.isdigit():
                 run_at = time.time() + int(raw_time)
             else:
                 run_at = _dt.datetime.fromisoformat(raw_time).timestamp()
         except Exception:
-            await interaction.response.send_message(
-                embed=make_embed("Invalid time", "Use ISO 8601 (e.g. 2026-12-01T20:00:00) or seconds from now (e.g. 3600).", color=DANGER),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Invalid time", "Use ISO 8601 (e.g. 2026-12-01T20:00:00) or seconds from now (e.g. 3600).", color=DANGER)).to_layout(), ephemeral=True)
             return
 
         if run_at <= time.time():
-            await interaction.response.send_message(
-                embed=make_embed("Time in the past", "Schedule a time in the future.", color=DANGER),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Time in the past", "Schedule a time in the future.", color=DANGER)).to_layout(), ephemeral=True)
             return
 
         sid = await self.cog.bot.db.add_youtube_schedule(
             interaction.guild.id, target.id, f"https://youtu.be/{video_id}", run_at
         )
-        await interaction.response.send_message(
-            embed=make_embed(
+        await interaction.response.send_message(view=(make_embed(
                 "YouTube post scheduled",
                 f"Video: https://youtu.be/{video_id}\nChannel: {target.mention}\nTime: <t:{int(run_at)}:F>",
                 color=SUCCESS,
-            ),
-            ephemeral=True,
-        )
+            )).to_layout(), ephemeral=True)
 
 
 class YoutubeGroup(app_commands.Group, name="youtube"):
@@ -167,22 +138,16 @@ class YoutubeGroup(app_commands.Group, name="youtube"):
     async def post(self, interaction: discord.Interaction) -> None:
         assert interaction.guild is not None
         if not await self.cog_enabled(interaction.guild.id):
-            await interaction.response.send_message(
-                embed=make_embed("Disabled", "YouTube is disabled in this server. Enable it in the dashboard.", color=WARNING),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Disabled", "YouTube is disabled in this server. Enable it in the dashboard.", color=WARNING)).to_layout(), ephemeral=True)
             return
         # Check if user has YouTube auth
         token = await self.get_valid_access_token(interaction.guild.id, interaction.user.id)
         if not token:
-            await interaction.response.send_message(
-                embed=make_embed(
+            await interaction.response.send_message(view=(make_embed(
                     "YouTube Not Authenticated",
                     "You need to authenticate with YouTube first. Use `/youtube auth` to get started.",
                     color=WARNING,
-                ),
-                ephemeral=True,
-            )
+                )).to_layout(), ephemeral=True)
             return
         await interaction.response.send_modal(YoutubeScheduleModal(self.cog))
 
@@ -191,32 +156,23 @@ class YoutubeGroup(app_commands.Group, name="youtube"):
     async def embed(self, interaction: discord.Interaction, link: str) -> None:
         assert interaction.guild is not None
         if not await self.cog_enabled(interaction.guild.id):
-            await interaction.response.send_message(
-                embed=make_embed("Disabled", "YouTube is disabled in this server. Enable it in the dashboard.", color=WARNING),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Disabled", "YouTube is disabled in this server. Enable it in the dashboard.", color=WARNING)).to_layout(), ephemeral=True)
             return
         video_id = extract_video_id(link)
         if not video_id:
-            await interaction.response.send_message(
-                embed=make_embed("Invalid link", "That doesn't look like a YouTube video URL.", color=DANGER),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Invalid link", "That doesn't look like a YouTube video URL.", color=DANGER)).to_layout(), ephemeral=True)
             return
-        await interaction.response.send_message(f"https://youtu.be/{video_id}")
+        await interaction.response.send_message(view=text_layout(f"https://youtu.be/{video_id}"))
 
     @app_commands.command(name="auth", description="Open YouTube authentication login.")
     async def auth(self, interaction: discord.Interaction) -> None:
         client_id = os.getenv("YOUTUBE_CLIENT_ID")
         if not client_id:
-            await interaction.response.send_message(
-                embed=make_embed(
+            await interaction.response.send_message(view=(make_embed(
                     "YouTube Auth Not Configured",
                     "YouTube OAuth client ID is not set. Ask the bot owner to set the `YOUTUBE_CLIENT_ID` environment variable.",
                     color=DANGER,
-                ),
-                ephemeral=True,
-            )
+                )).to_layout(), ephemeral=True)
             return
         auth_url = "https://accounts.google.com/o/oauth2/v2/auth"
         params = {
@@ -237,7 +193,7 @@ class YoutubeGroup(app_commands.Group, name="youtube"):
             f"4. Run `/youtube auth code:<code>` with the code you received",
             color=COLOR,
         )
-        await interaction.response.send_message(embed=e, ephemeral=True)
+        await interaction.response.send_message(view=(e).to_layout(), ephemeral=True)
 
     @app_commands.command(name="auth_code", description="Complete YouTube auth with the code from Google.")
     @app_commands.describe(code="The authorization code from Google OAuth")
@@ -246,14 +202,11 @@ class YoutubeGroup(app_commands.Group, name="youtube"):
         client_id = os.getenv("YOUTUBE_CLIENT_ID")
         client_secret = os.getenv("YOUTUBE_CLIENT_SECRET")
         if not client_id or not client_secret:
-            await interaction.response.send_message(
-                embed=make_embed(
+            await interaction.response.send_message(view=(make_embed(
                     "YouTube Auth Not Configured",
                     "YouTube OAuth client ID or secret is not set. Ask the bot owner to configure them.",
                     color=DANGER,
-                ),
-                ephemeral=True,
-            )
+                )).to_layout(), ephemeral=True)
             return
 
         try:
@@ -270,14 +223,11 @@ class YoutubeGroup(app_commands.Group, name="youtube"):
                 ) as resp:
                     if resp.status != 200:
                         error_text = await resp.text()
-                        await interaction.response.send_message(
-                            embed=make_embed(
+                        await interaction.response.send_message(view=(make_embed(
                                 "YouTube Auth Failed",
                                 f"Failed to exchange code: {error_text[:200]}",
                                 color=DANGER,
-                            ),
-                            ephemeral=True,
-                        )
+                            )).to_layout(), ephemeral=True)
                         return
                     data = await resp.json()
 
@@ -290,72 +240,51 @@ class YoutubeGroup(app_commands.Group, name="youtube"):
                 interaction.user.id, interaction.guild.id, access_token, refresh_token, expires_at
             )
 
-            await interaction.response.send_message(
-                embed=make_embed(
+            await interaction.response.send_message(view=(make_embed(
                     "YouTube Auth Success",
                     "YouTube authentication complete! You can now schedule posts.",
                     color=SUCCESS,
-                ),
-                ephemeral=True,
-            )
+                )).to_layout(), ephemeral=True)
         except Exception as exc:
-            await interaction.response.send_message(
-                embed=make_embed(
+            await interaction.response.send_message(view=(make_embed(
                     "YouTube Auth Failed",
                     f"Error: {str(exc)[:200]}",
                     color=DANGER,
-                ),
-                ephemeral=True,
-            )
+                )).to_layout(), ephemeral=True)
 
     @app_commands.command(name="search", description="Search YouTube and post a random result.")
     @app_commands.describe(text="Search query")
     async def search(self, interaction: discord.Interaction, text: str) -> None:
         assert interaction.guild is not None
         if not await self.cog_enabled(interaction.guild.id):
-            await interaction.response.send_message(
-                embed=make_embed("Disabled", "YouTube is disabled in this server. Enable it in the dashboard.", color=WARNING),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Disabled", "YouTube is disabled in this server. Enable it in the dashboard.", color=WARNING)).to_layout(), ephemeral=True)
             return
         try:
             results = YoutubeSearch(text, max_results=10).to_dict()
         except Exception as exc:
-            await interaction.response.send_message(
-                embed=make_embed(
+            await interaction.response.send_message(view=(make_embed(
                     "YouTube Search Failed",
                     f"Error: {str(exc)[:200]}",
                     color=DANGER,
-                ),
-                ephemeral=True,
-            )
+                )).to_layout(), ephemeral=True)
             return
         if not results:
-            await interaction.response.send_message(
-                embed=make_embed("YouTube Search Failed", "No results found.", color=WARNING),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("YouTube Search Failed", "No results found.", color=WARNING)).to_layout(), ephemeral=True)
             return
         import random
         result = random.choice(results)
         video_id = result["id"]
-        await interaction.response.send_message(f"https://youtu.be/{video_id}")
+        await interaction.response.send_message(view=text_layout(f"https://youtu.be/{video_id}"))
 
     @app_commands.command(name="scheduled", description="Show scheduled YouTube posts.")
     async def scheduled(self, interaction: discord.Interaction) -> None:
         assert interaction.guild is not None
         if not await self.cog_enabled(interaction.guild.id):
-            await interaction.response.send_message(
-                embed=make_embed("Disabled", "YouTube is disabled in this server. Enable it in the dashboard.", color=WARNING),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Disabled", "YouTube is disabled in this server. Enable it in the dashboard.", color=WARNING)).to_layout(), ephemeral=True)
             return
         rows = await self.cog.bot.db.list_youtube_schedule(interaction.guild.id)
         if not rows:
-            await interaction.response.send_message(
-                embed=make_embed("Scheduled YouTube posts", "No scheduled posts.", color=WARNING),
-                ephemeral=True,
-            )
+            await interaction.response.send_message(view=(make_embed("Scheduled YouTube posts", "No scheduled posts.", color=WARNING)).to_layout(), ephemeral=True)
             return
         lines = []
         for row in rows:
@@ -363,7 +292,7 @@ class YoutubeGroup(app_commands.Group, name="youtube"):
             ch_name = ch.name if ch else f"ID {row['channel_id']}"
             lines.append(f"• <t:{int(float(row['scheduled_at']))}:F> — {row['video_url']} in #{ch_name}")
         e = make_embed("Scheduled YouTube posts", "\n".join(lines), color=COLOR)
-        await interaction.response.send_message(embed=e, ephemeral=True)
+        await interaction.response.send_message(view=(e).to_layout(), ephemeral=True)
 
 
 class YoutubeCog(commands.Cog):

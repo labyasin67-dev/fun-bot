@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 
-class FakeEmbed:
+class FakeCard:
     def __init__(self, *, title=None, description=None, color=None):
         self.title = title
         self.description = description
@@ -72,7 +72,7 @@ class FakeMessage:
         self.embeds = []
 
 
-discord_stub.Embed = FakeEmbed
+discord_stub.Embed = FakeCard
 discord_stub.File = FakeFile
 discord_stub.Message = FakeMessage
 discord_stub.HTTPException = Exception
@@ -97,6 +97,36 @@ discord_stub.ui = types.SimpleNamespace(
     Select=type("Select", (), {}),
 )
 discord_stub.ui.select = lambda **kw: (lambda f: f)
+discord_stub.ui.LayoutView = type("LayoutView", (), {"__init__": lambda self, *a, **k: setattr(self, "children", []) or setattr(self, "timeout", k.get("timeout")), "add_item": lambda self, item: self.children.append(item)})
+def _decorator(*a, **k):
+    def wrap(f):
+        return f
+    return wrap
+class _ActionRow:
+    def __init__(self, *a, **k):
+        self.children = list(a)
+    def button(self, *a, **k):
+        return _decorator(*a, **k)
+    def select(self, *a, **k):
+        return _decorator(*a, **k)
+discord_stub.ui.ActionRow = _ActionRow
+discord_stub.ui.TextDisplay = type("TextDisplay", (), {"__init__": lambda self, content="": setattr(self, "content", content)})
+discord_stub.ui.Container = type("Container", (), {"__init__": lambda self, *a, **k: setattr(self, "children", list(a)), "add_item": lambda self, item: self.children.append(item)})
+discord_stub.ui.Label = type("Label", (), {"__init__": lambda self, *a, **k: setattr(self, "component", k.get("component"))})
+discord_stub.ui.TextInput = type("TextInput", (), {"__init__": lambda self, *a, **k: setattr(self, "value", "")})
+discord_stub.ui.Modal = type("Modal", (), {"__init__": lambda self, *a, **k: None, "add_item": lambda self, item: None})
+class _AM:
+    def __init__(self, *a, **k):
+        self.everyone = k.get("everyone", True)
+        self.users = k.get("users", True)
+        self.roles = k.get("roles", True)
+    @classmethod
+    def none(cls):
+        return cls(everyone=False, users=False, roles=False)
+discord_stub.AllowedMentions = _AM
+discord_stub.Colour = type("Colour", (), {"__init__": lambda self, v=0: setattr(self, "value", v)})
+# Make AllowedMentions.none() work as classmethod - patch after: use SimpleNamespace instead
+
 discord_stub.ui.button = lambda **kw: (lambda f: f)
 discord_stub.ButtonStyle = type(
     "ButtonStyle", (), {"secondary": 2, "primary": 3, "success": 4, "danger": 5}
@@ -137,12 +167,14 @@ utils_stub.COLOR = 0x5865F2
 utils_stub.DANGER = 0xED4245
 utils_stub.SUCCESS = 0x57F287
 utils_stub.WARNING = 0xFAA81A
-utils_stub.embed = type("Embed", (), {})
+utils_stub.V2Card = FakeCard
+utils_stub.embed = FakeCard
 utils_stub.format_duration = lambda s: f"{s}s"
 utils_stub.level_from_xp = lambda x: 1
 utils_stub.level_progress = lambda x: (1, 0, 100, 1)
 utils_stub.progress_bar = lambda *a, **k: ""
 utils_stub.xp_for_level = lambda l: 0
+utils_stub.text_layout = lambda *a, **k: FakeCard()
 sys.modules.setdefault("utils", utils_stub)
 
 # Stub aiohttp
@@ -196,7 +228,7 @@ class FlagEmbedTests(unittest.TestCase):
         game.host_avatar = None
 
         e = game._embed(phase="play")
-        self.assertEqual(e.image, "attachment://de.png")
+        self.assertEqual(getattr(e.image, "url", e.image), "attachment://de.png")
 
     def test_hint_embed_has_image(self):
         import cogs.arcade
@@ -221,7 +253,7 @@ class FlagEmbedTests(unittest.TestCase):
         game.host_avatar = None
 
         e = game._embed(phase="hint")
-        self.assertEqual(e.image, "attachment://de.png")
+        self.assertEqual(getattr(e.image, "url", e.image), "attachment://de.png")
 
     def test_win_embed_drops_image(self):
         import cogs.arcade
@@ -246,7 +278,7 @@ class FlagEmbedTests(unittest.TestCase):
         game.host_avatar = None
 
         e = game._embed(phase="win", winner=FakeWinner())
-        self.assertIsNone(e.image)
+        self.assertIsNone(getattr(e.image, "url", e.image))
 
     def test_timeout_embed_drops_image(self):
         import cogs.arcade
@@ -271,7 +303,7 @@ class FlagEmbedTests(unittest.TestCase):
         game.host_avatar = None
 
         e = game._embed(phase="timeout")
-        self.assertIsNone(e.image)
+        self.assertIsNone(getattr(e.image, "url", e.image))
 
     def test_no_cdn_or_attachment_in_visible_text(self):
         import cogs.arcade
@@ -302,8 +334,8 @@ class FlagEmbedTests(unittest.TestCase):
                 for part in (
                     e.title,
                     e.description,
-                    e.footer,
-                    *(f"{n} {v}" for n, v, _ in e.fields),
+                    getattr(e.footer, "text", e.footer),
+                    *(f"{f[0] if isinstance(f, tuple) else f.name} {f[1] if isinstance(f, tuple) else f.value}" for f in e.fields),
                 )
                 if part
             )
@@ -312,13 +344,13 @@ class FlagEmbedTests(unittest.TestCase):
 
     def test_game_embed_guard_drops_image_on_win_and_timeout(self):
         embed = game_embed("Flag", "Prompt", phase="play", image="attachment://de.png")
-        self.assertEqual(embed.image, "attachment://de.png")
+        self.assertEqual(getattr(embed.image, "url", embed.image), "attachment://de.png")
 
         embed = game_embed("Flag", "Prompt", phase="win", image="attachment://de.png")
-        self.assertIsNone(embed.image)
+        self.assertIsNone(getattr(embed.image, "url", embed.image))
 
         embed = game_embed("Flag", "Prompt", phase="timeout", image="attachment://de.png")
-        self.assertIsNone(embed.image)
+        self.assertIsNone(getattr(embed.image, "url", embed.image))
 
 
 class FlagFileTests(unittest.TestCase):

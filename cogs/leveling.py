@@ -48,7 +48,7 @@ class Leveling(commands.Cog):
         assert ctx.guild
         if not self._levels_off(ctx.guild.id):
             return False
-        await ctx.send(embed=make_embed("Levelling is off", "Levelling is turned off in this server, so there are no levels, ranks or leaderboards right now.", color=WARNING))
+        await ctx.send(view=(make_embed("Levelling is off", "Levelling is turned off in this server, so there are no levels, ranks or leaderboards right now.", color=WARNING)).to_layout())
         return True
 
     async def cog_load(self) -> None:
@@ -102,7 +102,7 @@ class Leveling(commands.Cog):
             return
         e = make_embed("Level up!", f"{user.mention} reached **level {new_level}**!", color=SUCCESS)
         try:
-            await channel.send(embed=e)
+            await channel.send(view=(e).to_layout())
         except discord.HTTPException:
             pass
 
@@ -193,7 +193,7 @@ class Leveling(commands.Cog):
         e.add_field(name="Progress", value=f"{bar} {into:,}/{needed:,}", inline=False)
         e.add_field(name="Voice time", value=format_duration(voice_seconds), inline=True)
         e.add_field(name="Voice rank", value=f"**#{voice_rank}**", inline=True)
-        await ctx.send(embed=e)
+        await ctx.send(view=(e).to_layout())
 
     @commands.hybrid_command(name="leaderboard", aliases=["lb", "levels"], description="Show the server XP leaderboard.")
     @commands.guild_only()
@@ -203,7 +203,7 @@ class Leveling(commands.Cog):
             return
         rows = await self.bot.db.top_xp(ctx.guild.id, 10)
         if not rows:
-            await ctx.send(embed=make_embed("Leaderboard", "No one has earned XP yet. Chat or hop in voice to get started."))
+            await ctx.send(view=(make_embed("Leaderboard", "No one has earned XP yet. Chat or hop in voice to get started.")).to_layout())
             return
         lines = []
         medals = {1: "🥇", 2: "🥈", 3: "🥉"}
@@ -215,7 +215,7 @@ class Leveling(commands.Cog):
             lines.append(f"{medal} **{name}** — level {level} · {int(row['xp']):,} XP")
         e = make_embed("XP leaderboard", "\n".join(lines))
         e.set_thumbnail(url=ctx.guild.icon.url if ctx.guild.icon else None)
-        await ctx.send(embed=e)
+        await ctx.send(view=(e).to_layout())
 
     @commands.hybrid_command(name="voicetime", description="Show how long you or another member have spent in voice.")
     @commands.guild_only()
@@ -233,7 +233,7 @@ class Leveling(commands.Cog):
             f"**{format_duration(seconds)}** in voice (counted when not alone, AFK, or self-deafened).\nVoice rank: **#{rank}**",
         )
         e.set_thumbnail(url=target.display_avatar.url)
-        await ctx.send(embed=e)
+        await ctx.send(view=(e).to_layout())
 
     @commands.hybrid_command(name="voiceleaderboard", aliases=["voicelb", "vclb"], description="Show the server voice-time leaderboard.")
     @commands.guild_only()
@@ -243,7 +243,7 @@ class Leveling(commands.Cog):
             return
         rows = await self.bot.db.top_voice(ctx.guild.id, 10)
         if not rows or all(int(r["voice_seconds"]) == 0 for r in rows):
-            await ctx.send(embed=make_embed("Voice leaderboard", "No voice time has been tracked yet."))
+            await ctx.send(view=(make_embed("Voice leaderboard", "No voice time has been tracked yet.")).to_layout())
             return
         lines = []
         medals = {1: "🥇", 2: "🥈", 3: "🥉"}
@@ -256,7 +256,7 @@ class Leveling(commands.Cog):
             lines.append(f"{medal} **{name}** — {format_duration(int(row['voice_seconds']))}")
         e = make_embed("Voice leaderboard", "\n".join(lines) or "No voice time has been tracked yet.")
         e.set_thumbnail(url=ctx.guild.icon.url if ctx.guild.icon else None)
-        await ctx.send(embed=e)
+        await ctx.send(view=(e).to_layout())
 
     @commands.hybrid_command(name="setlevelchannel", description="Set the channel for level-up messages, or clear it.")
     @commands.guild_only()
@@ -266,22 +266,20 @@ class Leveling(commands.Cog):
         assert ctx.guild
         await self.bot.db.set_feature_channel(ctx.guild.id, "levelups", channel.id if channel else None)
         if channel:
-            await ctx.send(embed=make_embed("Level-up channel set", f"Level-ups will be posted in {channel.mention}."))
+            await ctx.send(view=(make_embed("Level-up channel set", f"Level-ups will be posted in {channel.mention}.")).to_layout())
         else:
-            await ctx.send(embed=make_embed("Level-up channel cleared", "Level-ups from chatting will be posted in the same channel."))
+            await ctx.send(view=(make_embed("Level-up channel cleared", "Level-ups from chatting will be posted in the same channel.")).to_layout())
 
     @commands.hybrid_group(name="levelrole", description="Assign roles automatically when members reach a level.", invoke_without_command=True)
     @commands.guild_only()
     @commands.has_guild_permissions(manage_roles=True)
     async def levelrole(self, ctx: commands.Context) -> None:
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Level roles",
                 "• `.levelrole add <level> @role` — grant a role at that level\n"
                 "• `.levelrole remove <level>` — stop granting it\n"
                 "• `.levelrole list` — show the current rewards",
-            )
-        )
+            )).to_layout())
 
     @levelrole.command(name="add", description="Grant a role when a member reaches a level.")
     @commands.guild_only()
@@ -291,16 +289,16 @@ class Leveling(commands.Cog):
     async def levelrole_add(self, ctx: commands.Context, level: int, role: discord.Role) -> None:
         assert ctx.guild and isinstance(ctx.author, discord.Member) and ctx.guild.me
         if level < 1 or level > 1000:
-            await ctx.send(embed=make_embed("Invalid level", "Use a level between 1 and 1000.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid level", "Use a level between 1 and 1000.", color=DANGER)).to_layout(), ephemeral=True)
             return
         if role.is_default() or role.managed or role >= ctx.guild.me.top_role:
-            await ctx.send(embed=make_embed("Can't use that role", "The role must be below my highest role, and not managed.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't use that role", "The role must be below my highest role, and not managed.", color=DANGER)).to_layout(), ephemeral=True)
             return
         if ctx.author != ctx.guild.owner and role >= ctx.author.top_role:
-            await ctx.send(embed=make_embed("Can't use that role", "That role is higher than or equal to your highest role.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't use that role", "That role is higher than or equal to your highest role.", color=DANGER)).to_layout(), ephemeral=True)
             return
         await self.bot.db.set_level_role(ctx.guild.id, level, role.id)
-        await ctx.send(embed=make_embed("Level role set", f"{role.mention} will be given at **level {level}**.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Level role set", f"{role.mention} will be given at **level {level}**.", color=SUCCESS)).to_layout())
 
     @levelrole.command(name="remove", description="Stop granting a role at a given level.")
     @commands.guild_only()
@@ -309,9 +307,9 @@ class Leveling(commands.Cog):
         assert ctx.guild
         ok = await self.bot.db.remove_level_role(ctx.guild.id, level)
         if not ok:
-            await ctx.send(embed=make_embed("Nothing to remove", f"There is no level role at level {level}.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Nothing to remove", f"There is no level role at level {level}.", color=DANGER)).to_layout(), ephemeral=True)
             return
-        await ctx.send(embed=make_embed("Level role removed", f"No role will be granted at level {level} any more.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Level role removed", f"No role will be granted at level {level} any more.", color=SUCCESS)).to_layout())
 
     @levelrole.command(name="list", description="List automatic level roles.")
     @commands.guild_only()
@@ -319,14 +317,14 @@ class Leveling(commands.Cog):
         assert ctx.guild
         rows = await self.bot.db.level_roles(ctx.guild.id)
         if not rows:
-            await ctx.send(embed=make_embed("Level roles", "None set. A mod can add some with `.levelrole add`."))
+            await ctx.send(view=(make_embed("Level roles", "None set. A mod can add some with `.levelrole add`.")).to_layout())
             return
         lines = []
         for row in rows:
             role = ctx.guild.get_role(int(row["role_id"]))
             mention = role.mention if role else f"`{row['role_id']}` (deleted)"
             lines.append(f"Level **{row['level']}** — {mention}")
-        await ctx.send(embed=make_embed("Level roles", "\n".join(lines)))
+        await ctx.send(view=(make_embed("Level roles", "\n".join(lines))).to_layout())
 
 
     @commands.hybrid_command(name="addxp", description="Add XP to a member.")
@@ -334,17 +332,17 @@ class Leveling(commands.Cog):
     @commands.has_permissions(manage_guild=True)
     async def addxp(self, ctx: commands.Context, member: discord.Member, amount: int) -> None:
         if member.bot:
-            await ctx.send(embed=make_embed("Can't do that", "Bots don't earn XP.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't do that", "Bots don't earn XP.", color=DANGER)).to_layout(), ephemeral=True)
             return
         if amount <= 0 or amount > 1_000_000:
-            await ctx.send(embed=make_embed("Invalid amount", "Amount must be between 1 and 1,000,000.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid amount", "Amount must be between 1 and 1,000,000.", color=DANGER)).to_layout(), ephemeral=True)
             return
         old, new = await self.bot.db.add_xp(ctx.guild.id, member.id, amount)
         _, _, _, _ = level_progress(new)
         if new > old:
             await self._handle_level_up(ctx.guild, member, ctx.channel, old, new)
         level, _, _, _ = level_progress(new)
-        await ctx.send(embed=make_embed("XP added", f"{member.mention}: **{old:,}** → **{new:,}** XP · Level **{level}**", color=SUCCESS))
+        await ctx.send(view=(make_embed("XP added", f"{member.mention}: **{old:,}** → **{new:,}** XP · Level **{level}**", color=SUCCESS)).to_layout())
         from cogs.channels import post_modlog
         await post_modlog(self.bot, ctx.guild, "XP added", f"**Staff:** {ctx.author.mention}\n**Target:** {member.mention} (`{member.id}`)\n**Old:** {old:,} → **New:** {new:,}", color=SUCCESS)
 
@@ -353,16 +351,16 @@ class Leveling(commands.Cog):
     @commands.has_permissions(manage_guild=True)
     async def removexp(self, ctx: commands.Context, member: discord.Member, amount: int) -> None:
         if member.bot:
-            await ctx.send(embed=make_embed("Can't do that", "Bots don't earn XP.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't do that", "Bots don't earn XP.", color=DANGER)).to_layout(), ephemeral=True)
             return
         if amount <= 0 or amount > 1_000_000:
-            await ctx.send(embed=make_embed("Invalid amount", "Amount must be between 1 and 1,000,000.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid amount", "Amount must be between 1 and 1,000,000.", color=DANGER)).to_layout(), ephemeral=True)
             return
         old_xp = int((await self.bot.db.ensure_member(ctx.guild.id, member.id))["xp"])
         new_xp = max(0, old_xp - amount)
         old, new = await self.bot.db.set_xp(ctx.guild.id, member.id, new_xp)
         level, _, _, _ = level_progress(new)
-        await ctx.send(embed=make_embed("XP removed", f"{member.mention}: **{old:,}** → **{new:,}** XP · Level **{level}**", color=SUCCESS))
+        await ctx.send(view=(make_embed("XP removed", f"{member.mention}: **{old:,}** → **{new:,}** XP · Level **{level}**", color=SUCCESS)).to_layout())
         from cogs.channels import post_modlog
         await post_modlog(self.bot, ctx.guild, "XP removed", f"**Staff:** {ctx.author.mention}\n**Target:** {member.mention} (`{member.id}`)\n**Old:** {old:,} → **New:** {new:,}", color=WARNING)
 
@@ -371,16 +369,16 @@ class Leveling(commands.Cog):
     @commands.has_permissions(manage_guild=True)
     async def setxp(self, ctx: commands.Context, member: discord.Member, amount: int) -> None:
         if member.bot:
-            await ctx.send(embed=make_embed("Can't do that", "Bots don't earn XP.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't do that", "Bots don't earn XP.", color=DANGER)).to_layout(), ephemeral=True)
             return
         if amount < 0 or amount > 1_000_000:
-            await ctx.send(embed=make_embed("Invalid amount", "Amount must be between 0 and 1,000,000.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid amount", "Amount must be between 0 and 1,000,000.", color=DANGER)).to_layout(), ephemeral=True)
             return
         old, new = await self.bot.db.set_xp(ctx.guild.id, member.id, amount)
         if new > old:
             await self._handle_level_up(ctx.guild, member, ctx.channel, old, new)
         level, _, _, _ = level_progress(new)
-        await ctx.send(embed=make_embed("XP set", f"{member.mention}: **{old:,}** → **{new:,}** XP · Level **{level}**", color=SUCCESS))
+        await ctx.send(view=(make_embed("XP set", f"{member.mention}: **{old:,}** → **{new:,}** XP · Level **{level}**", color=SUCCESS)).to_layout())
         from cogs.channels import post_modlog
         await post_modlog(self.bot, ctx.guild, "XP set", f"**Staff:** {ctx.author.mention}\n**Target:** {member.mention} (`{member.id}`)\n**Old:** {old:,} → **New:** {new:,}", color=SUCCESS)
 
@@ -390,10 +388,10 @@ class Leveling(commands.Cog):
     @app_commands.describe(member="The member whose level to set.", level="The level to set them to (1–1000).")
     async def setlvl(self, ctx: commands.Context, member: discord.Member, level: int) -> None:
         if member.bot:
-            await ctx.send(embed=make_embed("Can't do that", "Bots don't earn levels.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't do that", "Bots don't earn levels.", color=DANGER)).to_layout(), ephemeral=True)
             return
         if level < 0 or level > 1000:
-            await ctx.send(embed=make_embed("Invalid level", "Level must be between 0 and 1000.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid level", "Level must be between 0 and 1000.", color=DANGER)).to_layout(), ephemeral=True)
             return
         target_xp = xp_for_level(level)
         old, new = await self.bot.db.set_xp(ctx.guild.id, member.id, target_xp)
@@ -401,7 +399,7 @@ class Leveling(commands.Cog):
             await self._handle_level_up(ctx.guild, member, ctx.channel, old, new)
         old_level = level_from_xp(old)
         new_level, _, _, _ = level_progress(new)
-        await ctx.send(embed=make_embed("Level set", f"{member.mention}: level **{old_level}** → **{new_level}** ({new:,} XP)", color=SUCCESS))
+        await ctx.send(view=(make_embed("Level set", f"{member.mention}: level **{old_level}** → **{new_level}** ({new:,} XP)", color=SUCCESS)).to_layout())
         from cogs.channels import post_modlog
         await post_modlog(self.bot, ctx.guild, "Level set", f"**Staff:** {ctx.author.mention}\n**Target:** {member.mention} (`{member.id}`)\n**Level:** {new_level}", color=SUCCESS)
 

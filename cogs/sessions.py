@@ -139,6 +139,7 @@ async def award_xp(bot: SocializeBot, user: discord.abc.User, channel: discord.a
 async def refuse_if_busy(ctx: discord.Interaction | Any, bot: SocializeBot) -> bool:
     """If a game is already running in this channel, tell the user and return True."""
     from utils import DANGER, embed as make_embed
+    from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
     channel = ctx.channel
     channel_id = getattr(channel, "id", None)
@@ -150,11 +151,11 @@ async def refuse_if_busy(ctx: discord.Interaction | Any, bot: SocializeBot) -> b
     msg = "There's already a game running in this channel. Finish it or wait for it to end."
     if isinstance(ctx, discord.Interaction):
         if ctx.response.is_done():
-            await ctx.followup.send(msg, ephemeral=True)
+            await ctx.followup.send(view=text_layout(msg), ephemeral=True)
         else:
-            await ctx.response.send_message(msg, ephemeral=True)
+            await ctx.response.send_message(view=text_layout(msg), ephemeral=True)
     else:
-        await ctx.send(embed=make_embed("Game in progress", msg, color=DANGER), ephemeral=True)
+        await ctx.send(view=(make_embed("Game in progress", msg, color=DANGER)).to_layout(), ephemeral=True)
     return True
 
 
@@ -163,32 +164,28 @@ def dest_user(dest: discord.Interaction | Any) -> discord.abc.User:
     return dest.user if isinstance(dest, discord.Interaction) else dest.author
 
 
-async def end_game_message(message, result_embed, view=None) -> None:
-    """Keep the original game embed, disable its controls, and post the result separately."""
+async def end_game_message(message, result_card, view=None) -> None:
+    """Disable the game's controls, then post the result as a separate V2 card."""
     if view is not None:
-        for child in getattr(view, "children", []):
-            try:
-                child.disabled = True
-            except Exception:
-                pass
+        from cogs.components_v2 import disable_all_buttons
+        disable_all_buttons(view)
         try:
-            if message.embeds:
-                original = message.embeds[0]
-                clear_countdown(original)
-                await message.edit(embed=original, view=view)
+            await message.edit(view=view)
         except Exception:
             pass
     try:
-        image_url = getattr(result_embed.image, "url", None)
+        image_url = getattr(getattr(result_card, "image", None), "url", None)
         if image_url and (image_url.startswith("attachment://") or "cdn.discordapp.com" in image_url):
-            result_embed.set_image(url=None)
-        await message.channel.send(embed=result_embed)
+            result_card.set_image(url=None)
+        await message.channel.send(view=result_card.to_layout() if hasattr(result_card, "to_layout") else result_card)
     except Exception:
         pass
 
 
+
+
 def clean_send_kwargs(kwargs: dict) -> dict:
-    """Drop file/files/attachments=None so discord.py does not call None.to_dict()."""
+    """Drop file/files/attachments=None, and convert V1 embed/embeds/content to V2 view."""
     if kwargs.get("file", ...) is None:
         kwargs.pop("file", None)
     if kwargs.get("files", ...) is None:
@@ -198,6 +195,29 @@ def clean_send_kwargs(kwargs: dict) -> dict:
         kwargs.pop("attachments", None)
     elif attachments is not ...:
         kwargs["attachments"] = [item for item in attachments if item is not None]
+    embed_val = kwargs.pop("embed", None)
+    embeds_val = kwargs.pop("embeds", None)
+    content_val = kwargs.pop("content", None)
+    view_val = kwargs.pop("view", None)
+    if embed_val is not None or embeds_val is not None:
+        from cogs.components_v2 import merge_card_and_view, merge_cards, merge_content_into_layout
+        card = merge_cards(list(embeds_val)) if embeds_val is not None else embed_val
+        if view_val is not None:
+            view = merge_card_and_view(card, view_val)
+        else:
+            view = card.to_layout() if hasattr(card, "to_layout") else card
+        if content_val is not None:
+            view = merge_content_into_layout(content_val, view)
+        kwargs["view"] = view
+    elif view_val is not None:
+        if content_val is not None:
+            from cogs.components_v2 import merge_content_into_layout
+            kwargs["view"] = merge_content_into_layout(content_val, view_val)
+        else:
+            kwargs["view"] = view_val
+    elif content_val is not None:
+        from utils import text_layout
+        kwargs["view"] = text_layout(str(content_val))
     return kwargs
 
 
@@ -205,11 +225,11 @@ async def send_dest(dest: discord.Interaction | Any, **kwargs) -> discord.Messag
     kwargs = clean_send_kwargs(kwargs)
     if isinstance(dest, discord.Interaction):
         if dest.response.is_done():
-            msg = await dest.followup.send(**kwargs)
+            msg = await dest.followup.send(view=text_layout(**kwargs))
             return msg  # type: ignore[return-value]
-        await dest.response.send_message(**kwargs)
+        await dest.response.send_message(view=text_layout(**kwargs))
         return await dest.original_response()
-    return await dest.send(**kwargs)
+    return await dest.send(view=text_layout(**kwargs))
 
 
 async def launch_channel_game(dest: discord.Interaction | Any, bot: Any, factory) -> ChannelGame | None:
@@ -223,9 +243,9 @@ async def launch_channel_game(dest: discord.Interaction | Any, bot: Any, factory
     if not bot.game_sessions.start(game):
         # Race: another game started in between.
         if isinstance(dest, discord.Interaction) and not dest.response.is_done():
-            await dest.response.send_message("There's already a game running in this channel.", ephemeral=True)
+            await dest.response.send_message(view=text_layout("There's already a game running in this channel."), ephemeral=True)
         elif not isinstance(dest, discord.Interaction):
             from utils import DANGER, embed as make_embed
-            await dest.send(embed=make_embed("Game in progress", "There's already a game running in this channel.", color=DANGER), ephemeral=True)
+            await dest.send(view=(make_embed("Game in progress", "There's already a game running in this channel.", color=DANGER)).to_layout(), ephemeral=True)
         return None
     return game

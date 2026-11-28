@@ -8,7 +8,8 @@ import discord
 from discord.ext import commands
 
 from premium import CREDIT
-from utils import COLOR, DANGER, SUCCESS, embed as make_embed
+from utils import COLOR, DANGER, SUCCESS, embed as make_embed, V2Card
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -176,18 +177,18 @@ def _chunk_text(text: str, limit: int = EMBED_FIELD_VALUE_LIMIT) -> list[str]:
     return chunks
 
 
-def _embed_text_len(embed: discord.Embed) -> int:
-    total = len(embed.title or "") + len(embed.description or "")
-    if embed.footer and embed.footer.text:
-        total += len(embed.footer.text)
-    if embed.author and embed.author.name:
-        total += len(embed.author.name)
-    for field in embed.fields:
+def _embed_text_len(card: V2Card) -> int:
+    total = len(card.title or "") + len(card.description or "")
+    if card.footer and card.footer.text:
+        total += len(card.footer.text)
+    if card.author and card.author.name:
+        total += len(card.author.name)
+    for field in card.fields:
         total += len(field.name or "") + len(field.value or "")
     return total
 
 
-def add_help_field(embed: discord.Embed, name: str, value: str, *, inline: bool = False) -> list[tuple[str, str]]:
+def add_help_field(card: V2Card, name: str, value: str, *, inline: bool = False) -> list[tuple[str, str]]:
     """Add a field, splitting values over 1024 characters. Returns leftover (name, value) pairs if the field cap is hit."""
     leftover: list[str] = []
     chunks = _chunk_text(value)
@@ -195,24 +196,24 @@ def add_help_field(embed: discord.Embed, name: str, value: str, *, inline: bool 
     for i, chunk in enumerate(chunks):
         label = name if i == 0 else f"{name} (cont.)"
         label = label[:EMBED_NAME_LIMIT]
-        if len(embed.fields) >= EMBED_FIELD_LIMIT:
+        if len(card.fields) >= EMBED_FIELD_LIMIT:
             overflow.append((label, chunk))
             overflow.extend((f"{name} (cont.)"[:EMBED_NAME_LIMIT], c) for c in chunks[i + 1 :])
             break
-        # If this field would blow the 6000-character cap, leave it for the next embed.
-        projected = _embed_text_len(embed) + len(label) + len(chunk)
-        if embed.fields and projected > EMBED_TOTAL_LIMIT:
+        # If this field would blow the 6000-character cap, leave it for the next card.
+        projected = _embed_text_len(card) + len(label) + len(chunk)
+        if card.fields and projected > EMBED_TOTAL_LIMIT:
             overflow.append((label, chunk))
             overflow.extend((f"{name} (cont.)"[:EMBED_NAME_LIMIT], c) for c in chunks[i + 1 :])
             break
-        embed.add_field(name=label, value=chunk, inline=inline)
+        card.add_field(name=label, value=chunk, inline=inline)
     return overflow
 
 
-def build_help_embeds(sections: list[tuple[str, str]] | None = None) -> list[discord.Embed]:
+def build_help_embeds(sections: list[tuple[str, str]] | None = None) -> list[V2Card]:
     sections = sections if sections is not None else HELP_SECTIONS
     intro = "Every command works with a `.` prefix or as a slash command, for example `.games` and `/games`."
-    embeds: list[discord.Embed] = []
+    embeds: list[V2Card] = []
     current = make_embed("Help", intro, footer=CREDIT)
     pending: list[tuple[str, str]] = list(sections)
     while pending:
@@ -237,7 +238,7 @@ class Help(commands.Cog):
         if command:
             cmd = self.bot.get_command(command.lower())
             if cmd is None:
-                await ctx.send(embed=make_embed("Unknown command", f"I don't have a command called `{command}`. Try `.help`.", color=DANGER), ephemeral=True)
+                await ctx.send(view=(make_embed("Unknown command", f"I don't have a command called `{command}`. Try `.help`.", color=DANGER)).to_layout(), ephemeral=True)
                 return
             usage = f".{cmd.qualified_name}"
             if cmd.signature:
@@ -252,18 +253,18 @@ class Help(commands.Cog):
                     for name, value in leftover:
                         add_help_field(more, name, value, inline=False)
                     more.set_footer(text=CREDIT)
-                    await ctx.send(embeds=[e, more])
+                    await ctx.send(view=merge_cards([e, more]).to_layout())
                     return
-            await ctx.send(embed=e)
+            await ctx.send(view=(e).to_layout())
             return
 
         embeds = build_help_embeds()
-        await ctx.send(embeds=embeds)
+        await ctx.send(view=merge_cards(embeds).to_layout())
 
     @commands.hybrid_command(name="ping", description="Check that the bot is online.")
     async def ping(self, ctx: commands.Context) -> None:
         latency = round(self.bot.latency * 1000)
-        await ctx.send(embed=make_embed("Pong", f"Latency: **{latency}ms**."))
+        await ctx.send(view=(make_embed("Pong", f"Latency: **{latency}ms**.")).to_layout())
 
     @commands.hybrid_command(name="sync", description="Resync slash commands (bot owner only).")
     @commands.is_owner()
@@ -271,7 +272,7 @@ class Help(commands.Cog):
         if ctx.interaction:
             await ctx.defer(ephemeral=True)
         synced = await self.bot.tree.sync()
-        await ctx.send(embed=make_embed("Commands synced", f"Synced **{len(synced)}** slash commands.", color=SUCCESS), ephemeral=True)
+        await ctx.send(view=(make_embed("Commands synced", f"Synced **{len(synced)}** slash commands.", color=SUCCESS)).to_layout(), ephemeral=True)
 
 
 async def setup(bot: SocializeBot) -> None:

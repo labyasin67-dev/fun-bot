@@ -1,8 +1,9 @@
-"""Shared helpers for embeds, leveling math, and time formatting."""
+"""Shared helpers for Components V2 cards, leveling math, and time formatting."""
 
 from __future__ import annotations
 
 import re
+import types
 
 import discord
 
@@ -12,15 +13,206 @@ DANGER = 0xED4245
 WARNING = 0xFEE75C
 
 
-def embed(title: str | None = None, description: str | None = None, *, color: int = COLOR, footer: str | None = None) -> discord.Embed:
-    e = discord.Embed(title=title, description=description, color=color)
-    if footer:
-        e.set_footer(text=footer)
-    return e
+class _Field:
+    def __init__(self, name, value, inline=False):
+        self.name = name
+        self.value = value
+        self.inline = inline
+
+
+class _Footer:
+    def __init__(self, text=None, icon_url=None):
+        self.text = text
+        self.icon_url = icon_url
+
+
+class _Media:
+    def __init__(self, url=None):
+        self.url = url
+
+
+class V2Card:
+    """Drop-in replacement for discord.Embed that renders as Components V2.
+
+    Keeps the old mutation API (set_footer, set_thumbnail, set_image,
+    set_author, add_field, set_field_at, remove_field, copy) so existing
+    call sites keep working. Render with .to_layout() -> LayoutView.
+    """
+
+    def __init__(self, title=None, description=None, *, color=COLOR, footer=None, url=None):
+        self.title = title
+        self.description = description
+        self.color = color
+        self.url = url
+        self.fields: list[_Field] = []
+        self.footer = _Footer(text=footer) if footer else _Footer()
+        self.thumbnail = _Media()
+        self.image = _Media()
+        self.author_name = None
+        self.author_icon_url = None
+        self.author_url = None
+
+    def set_footer(self, *, text=None, icon_url=None):
+        self.footer = _Footer(text=text, icon_url=icon_url)
+        return self
+
+    def set_thumbnail(self, *, url=None):
+        self.thumbnail = _Media(url=url)
+        return self
+
+    def set_image(self, *, url=None):
+        self.image = _Media(url=url)
+        return self
+
+    def set_author(self, *, name=None, icon_url=None, url=None):
+        self.author_name = name
+        self.author_icon_url = icon_url
+        self.author_url = url
+        return self
+
+    def add_field(self, *, name, value, inline=False):
+        self.fields.append(_Field(name, value, inline))
+        return self
+
+    def set_field_at(self, index, *, name, value, inline=False):
+        if 0 <= index < len(self.fields):
+            self.fields[index] = _Field(name, value, inline)
+        return self
+
+    def remove_field(self, index):
+        if 0 <= index < len(self.fields):
+            del self.fields[index]
+        return self
+
+    def copy(self):
+        c = V2Card(title=self.title, description=self.description, color=self.color, url=self.url)
+        c.fields = [_Field(f.name, f.value, f.inline) for f in self.fields]
+        c.footer = _Footer(text=self.footer.text, icon_url=self.footer.icon_url)
+        c.thumbnail = _Media(url=self.thumbnail.url)
+        c.image = _Media(url=self.image.url)
+        c.author_name = self.author_name
+        c.author_icon_url = self.author_icon_url
+        c.author_url = self.author_url
+        return c
+
+    def _text(self):
+        parts = []
+        if self.author_name:
+            parts.append(f"**{self.author_name}**")
+        if self.title:
+            parts.append(f"## {self.title}" if self.title else "")
+        if self.description:
+            parts.append(self.description)
+        for f in self.fields:
+            parts.append(f"**{f.name}**\n{f.value}")
+        if self.footer.text:
+            parts.append(f"-# {self.footer.text}")
+        # Filter empty
+        return "\n\n".join([p for p in parts if p])
+
+    def to_layout(self):
+        """Render as a LayoutView: Container(TextDisplay, [Thumbnail/Section], [MediaGallery])."""
+        TextDisplay = getattr(discord.ui, "TextDisplay", None)
+        Container = getattr(discord.ui, "Container", None)
+        Section = getattr(discord.ui, "Section", None)
+        Thumbnail = getattr(discord.ui, "Thumbnail", None)
+        MediaGallery = getattr(discord.ui, "MediaGallery", None)
+        MediaGalleryItem = getattr(discord.ui, "MediaGalleryItem", None)
+        Separator = getattr(discord.ui, "Separator", None)
+        LayoutView = getattr(discord.ui, "LayoutView", None)
+        if LayoutView is None or TextDisplay is None or Container is None:
+            # Fallback for old discord.py / tests: return a stub LayoutView-like object
+            class _Stub:
+                def __init__(self, card):
+                    self.card = card
+                    self.children = []
+                def add_item(self, item):
+                    self.children.append(item)
+            v = _Stub(self)
+            return v
+        container_children = []
+        text = self._text()
+        # If thumbnail, use Section with TextDisplay + Thumbnail; else plain TextDisplay
+        if self.thumbnail.url and Thumbnail is not None and Section is not None:
+            try:
+                thumb = Thumbnail(self.thumbnail.url)
+                container_children.append(Section(TextDisplay(text), accessory=thumb))
+            except Exception:
+                container_children.append(TextDisplay(text))
+        else:
+            if text:
+                container_children.append(TextDisplay(text))
+        if self.image.url and MediaGallery is not None and MediaGalleryItem is not None:
+            try:
+                container_children.append(MediaGallery(MediaGalleryItem(self.image.url)))
+            except Exception:
+                pass
+        # Accent colour: Container(accent_colour=...)
+        try:
+            container = Container(*container_children, accent_colour=discord.Colour(self.color))
+        except Exception:
+            try:
+                container = Container(*container_children)
+            except Exception:
+                container = Container(TextDisplay(text))
+        view = LayoutView(timeout=None)
+        try:
+            view.add_item(container)
+        except Exception:
+            pass
+        return view
+
+    # Allow len / bool checks
+    def __bool__(self):
+        return True
+
+    @property
+    def author(self):
+        """Compatibility: old discord.Embed.author.name / .icon_url."""
+        if self.author_name is None and self.author_icon_url is None and self.author_url is None:
+            return None
+        return types.SimpleNamespace(name=self.author_name, icon_url=self.author_icon_url, url=self.author_url)
+
+    @property
+    def colour(self):
+        return self.color
+
+    @colour.setter
+    def colour(self, value):
+        self.color = value
+
+
+def embed(title=None, description=None, *, color=COLOR, footer=None) -> V2Card:
+    """Build a V2Card (old name kept for compatibility)."""
+    return V2Card(title=title, description=description, color=color, footer=footer)
+
+
+def text_layout(text: str):
+    """Build a LayoutView containing only a TextDisplay (for plain replies)."""
+    TextDisplay = getattr(discord.ui, "TextDisplay", None)
+    Container = getattr(discord.ui, "Container", None)
+    LayoutView = getattr(discord.ui, "LayoutView", None)
+    if LayoutView is None or TextDisplay is None or Container is None:
+        class _Stub:
+            def __init__(self, t):
+                self.text = t
+                self.children = []
+            def add_item(self, item):
+                self.children.append(item)
+        return _Stub(text)
+    view = LayoutView(timeout=None)
+    try:
+        view.add_item(Container(TextDisplay(text or "")))
+    except Exception:
+        pass
+    return view
+
+
+def layout(*args, **kwargs):
+    return text_layout("")
 
 
 def level_from_xp(xp: int) -> int:
-    """MEE6-style curve: cost(n) = 5n^2 + 50n + 100 to go from n to n+1."""
     level = 0
     remaining = xp
     while remaining >= xp_to_next(level):
@@ -34,7 +226,6 @@ def xp_to_next(level: int) -> int:
 
 
 def xp_for_level(level: int) -> int:
-    """Total XP required to reach this level from 0."""
     total = 0
     for n in range(level):
         total += xp_to_next(n)
@@ -42,7 +233,6 @@ def xp_for_level(level: int) -> int:
 
 
 def level_progress(xp: int) -> tuple[int, int, int, int]:
-    """Return (level, xp_into_level, xp_needed_for_next, total_xp)."""
     level = level_from_xp(xp)
     into = xp - xp_for_level(level)
     needed = xp_to_next(level)
@@ -77,11 +267,10 @@ SAFE_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=True)
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
-USER_ID_RE = re.compile(r"^(?:<@!?(\d{15,20})>|(\d{15,20}))$")
+USER_ID_RE = re.compile(r"^(?:<@!?(\\d{15,20})>|(\\d{15,20}))$")
 
 
 def parse_user_id(raw: str) -> int | None:
-    """Accept a raw Discord ID or a mention like <@123>."""
     text = (raw or "").strip()
     match = USER_ID_RE.fullmatch(text)
     if not match:
@@ -90,7 +279,6 @@ def parse_user_id(raw: str) -> int | None:
 
 
 def resolve_member(guild: discord.Guild, raw: str) -> discord.Member | None:
-    """Find a guild member by ID, mention, username, or display name."""
     text = (raw or "").strip()
     if not text:
         return None

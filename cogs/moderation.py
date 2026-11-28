@@ -13,7 +13,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from cogs.channels import post_modlog
-from utils import COLOR, DANGER, NO_MENTIONS, SUCCESS, WARNING, embed as make_embed
+from utils import COLOR, DANGER, NO_MENTIONS, SUCCESS, WARNING, embed as make_embed, V2Card
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -68,9 +68,9 @@ def hierarchy_error(actor: discord.Member, target: discord.Member, bot_member: d
     return None
 
 
-async def try_dm(user: discord.abc.User, embed: discord.Embed) -> bool:
+async def try_dm(user: discord.abc.User, card: V2Card) -> bool:
     try:
-        await user.send(embed=embed)
+        await user.send(view=card.to_layout())
         return True
     except discord.HTTPException:
         return False
@@ -334,7 +334,7 @@ class Moderation(commands.Cog):
         assert ctx.guild and ctx.guild.me and isinstance(ctx.author, discord.Member)
         err = hierarchy_error(ctx.author, member, ctx.guild.me)
         if err:
-            await ctx.send(embed=make_embed("Can't do that", err, color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't do that", err, color=DANGER)).to_layout(), ephemeral=True)
             return False
         return True
 
@@ -354,7 +354,7 @@ class Moderation(commands.Cog):
             make_embed("You were banned", f"You were banned from **{ctx.guild.name}**.\nReason: {why}", color=DANGER),
         )
         extra = "" if dm_ok else " I couldn't DM them."
-        await ctx.send(embed=make_embed("Member banned", f"**{member}** was banned. Reason: {why}.{extra}", color=SUCCESS))
+        await ctx.send(view=(make_embed("Member banned", f"**{member}** was banned. Reason: {why}.{extra}", color=SUCCESS)).to_layout())
         await post_modlog(self.bot, ctx.guild, "Member banned", f"**User:** {member.mention} (`{member.id}`)\n**Staff:** {ctx.author.mention}\n**Reason:** {why}", color=DANGER)
 
     @commands.hybrid_command(name="unban", description="Unban a user by their Discord ID.")
@@ -365,15 +365,15 @@ class Moderation(commands.Cog):
     async def unban(self, ctx: commands.Context, user_id: str) -> None:
         assert ctx.guild
         if not user_id.isdigit():
-            await ctx.send(embed=make_embed("Invalid ID", "Give a numeric Discord user ID.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid ID", "Give a numeric Discord user ID.", color=DANGER)).to_layout(), ephemeral=True)
             return
         uid = int(user_id)
         try:
             await ctx.guild.unban(discord.Object(id=uid), reason=f"Unbanned by {ctx.author}")
         except discord.NotFound:
-            await ctx.send(embed=make_embed("Not banned", "I couldn't find a ban for that user ID.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Not banned", "I couldn't find a ban for that user ID.", color=DANGER)).to_layout(), ephemeral=True)
             return
-        await ctx.send(embed=make_embed("User unbanned", f"<@{uid}> (`{uid}`) can join again.", color=SUCCESS))
+        await ctx.send(view=(make_embed("User unbanned", f"<@{uid}> (`{uid}`) can join again.", color=SUCCESS)).to_layout())
 
     @commands.hybrid_command(name="kick", description="Kick a member from the server.")
     @commands.guild_only()
@@ -393,7 +393,7 @@ class Moderation(commands.Cog):
             make_embed("You were kicked", f"You were kicked from **{ctx.guild.name}**.\nReason: {why}", color=DANGER),
         )
         extra = "" if dm_ok else " I couldn't DM them."
-        await ctx.send(embed=make_embed("Member kicked", f"**{member}** was kicked. Reason: {why}.{extra}", color=SUCCESS))
+        await ctx.send(view=(make_embed("Member kicked", f"**{member}** was kicked. Reason: {why}.{extra}", color=SUCCESS)).to_layout())
         await post_modlog(self.bot, ctx.guild, "Member kicked", f"**User:** {member.mention} (`{member.id}`)\n**Staff:** {ctx.author.mention}\n**Reason:** {why}", color=DANGER)
 
     @commands.hybrid_command(name="timeout", description="Timeout a member. Duration examples: 10m, 1h, 1d.")
@@ -406,7 +406,7 @@ class Moderation(commands.Cog):
             return
         delta = parse_duration(duration)
         if delta is None:
-            await ctx.send(embed=make_embed("Invalid duration", "Use a number followed by s, m, h or d — for example `10m`, `1h`, `1d`. Max 28 days.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid duration", "Use a number followed by s, m, h or d — for example `10m`, `1h`, `1d`. Max 28 days.", color=DANGER)).to_layout(), ephemeral=True)
             return
         why = reason or "No reason provided."
         assert ctx.guild
@@ -420,7 +420,7 @@ class Moderation(commands.Cog):
             ),
         )
         extra = "" if dm_ok else " I couldn't DM them."
-        await ctx.send(embed=make_embed("Member timed out", f"**{member}** is timed out for **{format_delta(delta)}**. Reason: {why}.{extra}", color=SUCCESS))
+        await ctx.send(view=(make_embed("Member timed out", f"**{member}** is timed out for **{format_delta(delta)}**. Reason: {why}.{extra}", color=SUCCESS)).to_layout())
         await post_modlog(self.bot, ctx.guild, "Member timed out", f"**User:** {member.mention} (`{member.id}`)\n**Staff:** {ctx.author.mention}\n**Duration:** {format_delta(delta)}\n**Reason:** {why}", color=WARNING)
 
     @commands.hybrid_command(name="untimeout", description="Remove a timeout from a member.")
@@ -432,7 +432,7 @@ class Moderation(commands.Cog):
         if not await self._target_check(ctx, member):
             return
         await member.timeout(None, reason=f"Timeout removed by {ctx.author}")
-        await ctx.send(embed=make_embed("Timeout removed", f"**{member}** can speak again.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Timeout removed", f"**{member}** can speak again.", color=SUCCESS)).to_layout())
 
     @commands.hybrid_group(name="warn", description="Warn a member and log the reason.", invoke_without_command=True)
     @commands.guild_only()
@@ -449,7 +449,7 @@ class Moderation(commands.Cog):
         warning_id = await self.bot.db.add_warning(ctx.guild.id, member.id, ctx.author.id, why)
         total = count_before + 1
         await try_dm(member, make_embed("You were warned", f"You were warned in **{ctx.guild.name}**.\nReason: {why}", color=WARNING))
-        await ctx.send(embed=make_embed("Member warned", f"**{member}** was warned. Reason: {why}\nWarning **#{warning_id}**. They now have **{total}** warning{'s' if total != 1 else ''}.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Member warned", f"**{member}** was warned. Reason: {why}\nWarning **#{warning_id}**. They now have **{total}** warning{'s' if total != 1 else ''}.", color=SUCCESS)).to_layout())
         await post_modlog(self.bot, ctx.guild, "Member warned", f"**User:** {member.mention} (`{member.id}`)\n**Staff:** {ctx.author.mention}\n**Reason:** {why}\n**Warning ID:** {warning_id}\n**Warnings:** {total}", color=WARNING)
 
     @warn.command(name="remove", description="Remove one warning from a member.")
@@ -489,26 +489,24 @@ class Moderation(commands.Cog):
         if selector == "latest":
             row = await self.bot.db.delete_latest_warning(ctx.guild.id, member.id, **record)
             if row is None:
-                await ctx.send(embed=make_embed("No warnings", f"**{member}** has no warnings to remove.", color=DANGER), ephemeral=True)
+                await ctx.send(view=(make_embed("No warnings", f"**{member}** has no warnings to remove.", color=DANGER)).to_layout(), ephemeral=True)
                 return
         else:
             warning_id = int(selector)
             rows = await self.bot.db.get_warnings(ctx.guild.id, member.id)
             row = next((r for r in rows if int(r["id"]) == warning_id), None)
             if row is None:
-                await ctx.send(embed=make_embed("Warning not found", f"**{member}** has no warning **#{warning_id}** in this server.", color=DANGER), ephemeral=True)
+                await ctx.send(view=(make_embed("Warning not found", f"**{member}** has no warning **#{warning_id}** in this server.", color=DANGER)).to_layout(), ephemeral=True)
                 return
             await self.bot.db.delete_warning(ctx.guild.id, member.id, warning_id, **record)
         left = len(await self.bot.db.get_warnings(ctx.guild.id, member.id))
         original = row["reason"] or "No reason provided."
         extra = f"\n**Removed because:** {why}" if why else ""
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Warning removed",
                 f"Removed warning **#{row['id']}** from **{member}**. Original reason: {original}{extra}\nThey now have **{left}** warning{'s' if left != 1 else ''}.",
                 color=SUCCESS,
-            )
-        )
+            )).to_layout())
 
     @commands.hybrid_command(name="warnings", description="List a member's warnings.")
     @commands.guild_only()
@@ -518,13 +516,13 @@ class Moderation(commands.Cog):
         assert ctx.guild
         rows = await self.bot.db.get_warnings(ctx.guild.id, member.id)
         if not rows:
-            await ctx.send(embed=make_embed("Warnings", f"**{member}** has no warnings."))
+            await ctx.send(view=(make_embed("Warnings", f"**{member}** has no warnings.")).to_layout())
             return
         lines = []
         for row in rows:
             reason = row["reason"] or "No reason provided."
             lines.append(f"**#{row['id']}.** {reason} — by <@{row['moderator_id']}>")
-        await ctx.send(embed=make_embed(f"Warnings for {member}", "\n".join(lines[:25])))
+        await ctx.send(view=(make_embed(f"Warnings for {member}", "\n".join(lines[:25]))).to_layout())
 
     @commands.hybrid_command(name="clearwarns", description="Clear all warnings for a member.")
     @commands.guild_only()
@@ -541,7 +539,7 @@ class Moderation(commands.Cog):
             reason=reason,
             user_name=_staff_username(member),
         )
-        await ctx.send(embed=make_embed("Warnings cleared", summary, color=SUCCESS))
+        await ctx.send(view=(make_embed("Warnings cleared", summary, color=SUCCESS)).to_layout())
 
     @commands.hybrid_command(name="purge", description="Delete a number of recent messages in this channel.")
     @commands.guild_only()
@@ -550,17 +548,17 @@ class Moderation(commands.Cog):
     @app_commands.describe(amount="How many messages to delete (1–100).")
     async def purge(self, ctx: commands.Context, amount: int) -> None:
         if amount < 1 or amount > 100:
-            await ctx.send(embed=make_embed("Invalid amount", "Choose a number from 1 to 100.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid amount", "Choose a number from 1 to 100.", color=DANGER)).to_layout(), ephemeral=True)
             return
         if not isinstance(ctx.channel, discord.TextChannel):
-            await ctx.send(embed=make_embed("Can't purge here", "I can only purge text channels.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't purge here", "I can only purge text channels.", color=DANGER)).to_layout(), ephemeral=True)
             return
         if ctx.interaction:
             await ctx.defer(ephemeral=True)
         deleted = await ctx.channel.purge(limit=amount + (0 if ctx.interaction else 1), check=lambda m: True)
         # For prefix commands, the invoke message is included in the purge window; that's intended.
         count = len(deleted)
-        await ctx.send(embed=make_embed("Messages deleted", f"Deleted **{count}** message{'s' if count != 1 else ''}.", color=SUCCESS), ephemeral=True, delete_after=5)
+        await ctx.send(view=(make_embed("Messages deleted", f"Deleted **{count}** message{'s' if count != 1 else ''}.", color=SUCCESS)).to_layout(), ephemeral=True, delete_after=5)
         await post_modlog(self.bot, ctx.guild, "Messages purged", f"**Channel:** {ctx.channel.mention}\n**Staff:** {ctx.author.mention}\n**Deleted:** {count}", color=WARNING)
 
     @commands.hybrid_command(name="slowmode", description="Set slowmode in this channel, in seconds. 0 turns it off.")
@@ -570,16 +568,16 @@ class Moderation(commands.Cog):
     @app_commands.describe(seconds="Slowmode delay in seconds (0–21600). 0 disables it.")
     async def slowmode(self, ctx: commands.Context, seconds: int) -> None:
         if seconds < 0 or seconds > 21600:
-            await ctx.send(embed=make_embed("Invalid slowmode", "Use a value from 0 to 21600 seconds.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Invalid slowmode", "Use a value from 0 to 21600 seconds.", color=DANGER)).to_layout(), ephemeral=True)
             return
         if not isinstance(ctx.channel, (discord.TextChannel, discord.Thread)):
-            await ctx.send(embed=make_embed("Can't set slowmode here", "Slowmode only works in text channels.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't set slowmode here", "Slowmode only works in text channels.", color=DANGER)).to_layout(), ephemeral=True)
             return
         await ctx.channel.edit(slowmode_delay=seconds, reason=f"Slowmode set by {ctx.author}")
         if seconds == 0:
-            await ctx.send(embed=make_embed("Slowmode off", "Slowmode has been disabled in this channel.", color=SUCCESS))
+            await ctx.send(view=(make_embed("Slowmode off", "Slowmode has been disabled in this channel.", color=SUCCESS)).to_layout())
         else:
-            await ctx.send(embed=make_embed("Slowmode updated", f"Members can send one message every **{seconds}** second{'s' if seconds != 1 else ''}.", color=SUCCESS))
+            await ctx.send(view=(make_embed("Slowmode updated", f"Members can send one message every **{seconds}** second{'s' if seconds != 1 else ''}.", color=SUCCESS)).to_layout())
 
     @commands.hybrid_command(name="lock", description="Lock a channel so @everyone can't send messages.")
     @commands.guild_only()
@@ -590,12 +588,12 @@ class Moderation(commands.Cog):
         assert ctx.guild
         target = channel or ctx.channel
         if not isinstance(target, discord.TextChannel):
-            await ctx.send(embed=make_embed("Can't lock that", "I can only lock text channels.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't lock that", "I can only lock text channels.", color=DANGER)).to_layout(), ephemeral=True)
             return
         overwrite = target.overwrites_for(ctx.guild.default_role)
         overwrite.send_messages = False
         await target.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Locked by {ctx.author}")
-        await ctx.send(embed=make_embed("Channel locked", f"{target.mention} is locked. @everyone can no longer send messages.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Channel locked", f"{target.mention} is locked. @everyone can no longer send messages.", color=SUCCESS)).to_layout())
 
     @commands.hybrid_command(name="unlock", description="Unlock a channel so @everyone can send messages again.")
     @commands.guild_only()
@@ -606,12 +604,12 @@ class Moderation(commands.Cog):
         assert ctx.guild
         target = channel or ctx.channel
         if not isinstance(target, discord.TextChannel):
-            await ctx.send(embed=make_embed("Can't unlock that", "I can only unlock text channels.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Can't unlock that", "I can only unlock text channels.", color=DANGER)).to_layout(), ephemeral=True)
             return
         overwrite = target.overwrites_for(ctx.guild.default_role)
         overwrite.send_messages = None
         await target.set_permissions(ctx.guild.default_role, overwrite=overwrite, reason=f"Unlocked by {ctx.author}")
-        await ctx.send(embed=make_embed("Channel unlocked", f"{target.mention} is unlocked.", color=SUCCESS))
+        await ctx.send(view=(make_embed("Channel unlocked", f"{target.mention} is unlocked.", color=SUCCESS)).to_layout())
 
     # --- Added: ban announcement (Messages panel) and .mute/.unmute names ---
 
@@ -648,7 +646,7 @@ class Moderation(commands.Cog):
             default=DEFAULT_BAN_ANNOUNCE,
         )
         try:
-            await channel.send(embed=make_embed("Member banned", text, color=DANGER), allowed_mentions=NO_MENTIONS)
+            await channel.send(view=(make_embed("Member banned", text, color=DANGER)).to_layout(), allowed_mentions=NO_MENTIONS)
         except discord.HTTPException:
             pass
 

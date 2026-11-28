@@ -81,23 +81,23 @@ class LevelsSwitch(commands.Cog):
         state = (state or "status").strip().lower()
         if state in ("on", "enable", "enabled", "true"):
             await self.set_enabled(ctx.guild.id, True)
-            await ctx.send(embed=make_embed("Levelling is on", "XP, level-ups, ranks and leaderboards are active in this server.", color=SUCCESS))
+            await ctx.send(view=(make_embed("Levelling is on", "XP, level-ups, ranks and leaderboards are active in this server.", color=SUCCESS)).to_layout())
         elif state in ("off", "disable", "disabled", "false"):
             await self.set_enabled(ctx.guild.id, False)
-            await ctx.send(embed=make_embed(
+            await ctx.send(view=(make_embed(
                 OFF_TITLE,
                 "No XP will be earned and no level-up messages will be sent. Existing XP is kept and returns if you turn it back on.",
                 color=WARNING,
-            ))
+            )).to_layout())
         elif state == "status":
             on = self.is_enabled(ctx.guild.id)
-            await ctx.send(embed=make_embed(
+            await ctx.send(view=(make_embed(
                 "Levelling is on" if on else OFF_TITLE,
                 "Use `levelsystem off` to turn it off." if on else "Use `levelsystem on` to turn it back on.",
                 color=SUCCESS if on else WARNING,
-            ))
+            )).to_layout())
         else:
-            await ctx.send(embed=make_embed("Levelling", "Use `on`, `off` or `status`.", color=WARNING))
+            await ctx.send(view=(make_embed("Levelling", "Use `on`, `off` or `status`.", color=WARNING)).to_layout())
 
 
 async def setup(bot: SocializeBot) -> None:

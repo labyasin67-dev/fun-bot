@@ -1,132 +1,40 @@
-# Socialize Bot
+# Fun Bot — Components V2
 
-A social and fun Discord bot in the style of hangout servers like [Socialize](https://discord.gg/vc). Every command works both as a `.` prefix command (for example `.games`) and as a slash command (`/games`).
+This is the **Components V2** migration of the Fun Bot. Every user-facing message that used to be a `discord.Embed` is now a **V2 card** (`V2Card` in `utils.py`) rendered as a `LayoutView` with `Container` + `TextDisplay` (+ `Thumbnail` / `MediaGallery` when an image is present).
 
-## Features
+## What changed
 
-- **Games:** trivia, rock paper scissors, would you rather, truth or dare, plus a `.games` menu to launch them. Optional counting channel.
-- **Roles:** a button panel so members can pick their own roles, and mod commands to add or remove roles.
-- **Levels:** XP from chatting and from time in voice (ignored when alone, AFK, or self-deafened). Rank, XP leaderboard, voice time, voice leaderboard, and automatic level roles.
-- **Welcome messages** with configurable text and placeholders.
-- **Join to Create voice channels:** members join a setup channel, get a personal VC, and can lock, unlock, limit, rename, kick, permit, or claim it. A button control panel is posted in the channel's chat. Temporary channels are deleted when empty.
-- **Voice stats:** how many people are in voice right now.
+- **No more embeds in sends.** All `channel.send(embed=...)`, `ctx.send(embed=...)`, `interaction.response.send_message(embed=...)`, `followup.send(embed=...)`, `edit(embed=...)`, and `edit_original_response(embed=...)` call sites now send `view=card.to_layout()`. Plain-text sends (`ctx.send("hello")`) now send `view=text_layout("hello")`.
+- **`V2Card` (`utils.py`)** is the drop-in replacement for `discord.Embed`. It keeps the old mutation API (`set_footer`, `set_thumbnail`, `set_image`, `set_author`, `add_field`, `set_field_at`, `remove_field`, `copy`) so call sites keep working. Render with `.to_layout()`. `embed(...)` in `utils.py` is an alias that returns a `V2Card`.
+- **Views are `LayoutView`.** All `discord.ui.View` subclasses are now `discord.ui.LayoutView`. Buttons / selects live in `ActionRow`s. `disable_all_buttons(view)` in `cogs/components_v2.py` disables every button via `walk_children()`.
+- **Never read a card back from a message.** `message.embeds[0]` is gone. `end_game_message(message, result_card, view)` in `cogs/sessions.py` disables the view, edits the message with the (disabled) view only, and posts the result as a separate V2 card. The same pattern is used in `cogs/games.py` timeouts (`RPSView`, `WYRView`, `TODView`) and `cogs/altdetect.py` (review cards are rebuilt from the review result, not copied from a message).
+- **Helpers in `cogs/components_v2.py`:** `layout_view()`, `action_row()`, `container_with_text()`, `merge_cards()`, `merge_card_and_view()`, `merge_content_and_card()`, `merge_content_into_layout()`, `iter_buttons()`, `disable_all_buttons()`.
+- **`cogs/sessions.py: clean_send_kwargs()`** converts any leftover `embed=` / `embeds=` / `content=` kwargs to a V2 `view=` so `send_dest()` is V2-safe even for callers that still pass an embed.
+- **Discord hard limits are unchanged:** title 256, description 4096, field name 256, field value 1024, total 6000 (`cogs/game_ui.py`). V2 `Container` text is built from title + author + description + fields + footer, so the same clamping applies.
 
-## Setup
+## What did NOT change
 
-### 1. Create the bot application
+- All commands, game rules, XP / leveling, moderation, premium, billing, dashboard, and database logic are unchanged. Only presentation (embed -> V2 card) changed.
+- `database.py`, `premium.py` (root), `stripe_billing.py`, `site_pages.py`, `dashboard/`, `assets/`, and `data/` are copied unchanged from V1 (they contain no embeds).
 
-1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and click **New Application**.
-2. Open the **Bot** tab and click **Add Bot** if needed.
-3. Under **Privileged Gateway Intents**, turn on:
-   - **Server Members Intent**
-   - **Message Content Intent**
-4. The bot also needs the **Voice States** intent, which is enabled in the code (it is not a privileged toggle).
-5. Click **Reset Token** and copy the token. Keep it private.
-
-### 2. Invite the bot
-
-In **OAuth2 → URL Generator**, tick scopes `bot` and `applications.commands`. Use these permissions, or this invite URL (replace `YOUR_CLIENT_ID` with the application ID from the General Information tab):
-
-```
-https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=1099945077846&scope=bot%20applications.commands
-```
-
-The permission set includes: View Channel, Send Messages, Embed Links, Attach Files, Read Message History, Add Reactions, Use External Emojis, Manage Channels, Manage Roles, Manage Messages, Connect, Move Members, Mute Members, Deafen Members, Manage Nicknames, Ban Members, Kick Members, and Moderate Members.
-
-Put the bot's role above any roles it should assign (self-roles and level roles).
-
-### 3. Run the bot
+## Run
 
 ```bash
-cd socialize-bot
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-# Paste the token into .env as DISCORD_TOKEN=...
+python -m pip install -r requirements.txt
 python main.py
 ```
 
-Slash commands can take a minute to appear the first time the bot starts. If they are missing, the bot owner can run `.sync`.
+Requires `discord.py>=2.6.0` (Components V2: `LayoutView`, `Container`, `TextDisplay`, `ActionRow`, `MediaGallery`, `Thumbnail`, `Section`).
 
-## Quick setup in a server
+## Tests
 
-| Goal | Command |
-| --- | --- |
-| Game menu | `.games` |
-| Counting channel | `.setcounting #counting` |
-| Self-role panel | `.selfrole add @Role` then `.selfrole panel` |
-| Welcome messages | `.setwelcome #welcome Welcome to {server}, {mention}!` |
-| Level-up channel | `.setlevelchannel #levels` |
-| Level roles | `.levelrole add 5 @Regular` |
-| Join to Create | `.setupjtc` |
-| Voice stats | `.vcstats` |
-
-Use `.help` or `/help` for the full list. Temporary voice owners can also use the control panel posted in their channel, or `.vc lock`, `.vc unlock`, `.vc limit`, `.vc rename`, `.vc kick`, `.vc permit`, and `.vc claim`.
-
-Voice XP and `.voicetime` only count time spent in a voice channel with at least one other person, and not while AFK or self-deafened.
-
-## Web dashboard
-
-The bot also serves a web dashboard from the same process (default port `8080`, or the `PORT` environment variable). Sign in with Discord (OAuth2 scopes `identify` and `guilds`). You only see servers where you have **Manage Server**, and the bot is already a member. Servers you can manage but the bot is missing show an **Invite** button.
-
-Panels: Overview, Channels, Levels, Self Roles, Alt Detection (including an Alt Detection Log of flagged joins with filters, search, and Kick / Ban / Timeout 1h / Mark Safe actions), Welcome, Games, Moderation, and Billing. Changes apply to the live bot immediately.
-
-To enable login, create an OAuth2 redirect in the [Discord Developer Portal](https://discord.com/developers/applications) for this application:
-
-1. Open the app → **OAuth2**.
-2. Copy the **Client Secret**.
-3. Add a redirect URL: `https://YOUR-DASHBOARD-HOST/callback` (locally: `http://127.0.0.1:8080/callback`).
-4. Put these in `.env` (see `.env.example`):
-
-```
-DISCORD_CLIENT_ID=1573391890227925002
-DISCORD_CLIENT_SECRET=your_client_secret
-DASHBOARD_URL=https://YOUR-DASHBOARD-HOST
-SESSION_SECRET=a-long-random-string
+```bash
+python tests/run_stub_tests.py   # no dependencies needed: stubs discord.py / aiosqlite / fastapi / aiohttp
+python -m pytest -q              # with dependencies installed (discord.py, aiosqlite, fastapi, ...)
 ```
 
-The bot still starts if `DISCORD_CLIENT_SECRET` is missing; dashboard login stays disabled.
+`tests/` were migrated to the V2 API: assertions check `card.image.url`, `card.footer.text`, `card.author_name`, and `card.fields[].name/value`, and fake channels capture `view=` (not `embed=`). `test_flag_game.py`, `test_game_ui.py`, and `test_end_game_message.py` run without a real Discord install (they stub `discord`); the other tests run under `tests/run_stub_tests.py`, which stubs `discord.py`, `aiosqlite`, `fastapi`, and `aiohttp`, so no dependencies need installing.
 
-## Deploying
+## Deploy
 
-The same process runs both the Discord bot and the dashboard, so you only start `python main.py` once. Set `PORT` if your host assigns one (Render and Railway do). Set `DASHBOARD_URL` to the public HTTPS origin, with no trailing slash, and register `DASHBOARD_URL/callback` as the OAuth2 redirect.
-
-### Render
-
-1. Push this repo to GitHub and create a new Web Service from it (the included `render.yaml` Blueprint also works).
-2. Add environment variables: `DISCORD_TOKEN`, `DISCORD_CLIENT_SECRET`, `DISCORD_CLIENT_ID` (default is already in the Blueprint), `DASHBOARD_URL` (your `https://….onrender.com` URL), and `SESSION_SECRET`.
-3. Attach a persistent disk and set `DATA_DIR` to the mount path (the Blueprint uses `/var/data`). SQLite lives in that folder as `bot.db`.
-4. After the first deploy, confirm the OAuth2 redirect is exactly `DASHBOARD_URL/callback`.
-
-Render’s free and starter filesystems are otherwise ephemeral: without a disk, the database (levels, settings, alt logs, warnings) is wiped on every deploy or restart.
-
-### Railway
-
-1. Create a new service from the repo. The `Procfile` starts `python main.py`. Railway injects `PORT`.
-2. Set the same environment variables as above. Point `DASHBOARD_URL` at the Railway public URL, and add `/callback` in the Developer Portal.
-3. Add a volume and set `DATA_DIR` to the volume mount so SQLite survives redeploys.
-
-A `Dockerfile` is included if you prefer a container build on either host.
-
-### Stripe (paid Premium subscriptions)
-
-Premium is billed **per server**. Plans are **$10 USD / month** and **$100 USD / year** (the yearly plan saves about 17%). Without `STRIPE_SECRET_KEY`, the bot and dashboard still run: the [pricing page](/pricing) shows both plans with “Payments coming soon”, and the bot owner can still grant Premium by hand from `/admin` or `.premium grant`.
-
-To take payments:
-
-1. Create a [Stripe](https://dashboard.stripe.com/) account and copy the **Secret key** (Developers → API keys) into `STRIPE_SECRET_KEY`.
-2. Optional: create subscription Prices yourself and set `STRIPE_PRICE_MONTHLY` and `STRIPE_PRICE_YEARLY`. If those are omitted, the bot creates Products/Prices at startup idempotently, using lookup keys `bot_monthly_usd` ($10 / month) and `bot_yearly_usd` ($100 / year).
-3. Add a webhook endpoint: `DASHBOARD_URL/stripe/webhook` (for example `https://your-host/stripe/webhook`). Listen for `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, and `invoice.payment_failed`.
-4. Copy the webhook **Signing secret** into `STRIPE_WEBHOOK_SECRET`.
-5. In Stripe settings, enable the **Customer Portal** so subscribers can manage or cancel from the dashboard Billing panel.
-6. Restart the bot once the env vars are set.
-
-`PREMIUM_REQUIRED` defaults to true. Set it to `false` to turn off command gating. The application owner's own servers always stay unlocked, and existing servers the bot is already in receive a lifetime manual grant (`note: initial`) on first start with this feature. Use `/admin` (or `.premium grant <guild_id> [days] [note]`) to grant or revoke Premium without a payment.
-
-### Important: only one running copy
-
-The bot token can only be connected to Discord once. After you deploy to Render or Railway, **stop the copy running on this box** (or any other machine). Two processes with the same token will disconnect each other.
-
-SQLite is fine for a single instance. If you later run more than one replica, you would need a shared database; do not point two hosts at copies of the same file.
-
+Same as V1: `Dockerfile`, `Procfile`, and `render.yaml` are unchanged.

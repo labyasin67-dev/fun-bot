@@ -30,7 +30,8 @@ import aiohttp
 import discord
 from discord.ext import commands
 
-from utils import COLOR, SUCCESS, embed as make_embed
+from utils import COLOR, SUCCESS, embed as make_embed, V2Card
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -393,24 +394,18 @@ class FunCommands(commands.Cog):
         assert ctx.guild is not None
         author = ctx.author
         if target is None:
-            await ctx.send(
-                embed=make_embed(
+            await ctx.send(view=(make_embed(
                     "Missing target",
                     f"Mention someone to {action}! Example: `.{action} @user`",
                     color=COLOR,
-                ),
-                ephemeral=True,
-            )
+                )).to_layout(), ephemeral=True)
             return
         if target.id == author.id:
-            await ctx.send(
-                embed=make_embed(
+            await ctx.send(view=(make_embed(
                     "Nice try",
                     f"You can't {action} yourself!",
                     color=COLOR,
-                ),
-                ephemeral=True,
-            )
+                )).to_layout(), ephemeral=True)
             return
 
         # Track action counts in the database for ALL actions
@@ -435,14 +430,11 @@ class FunCommands(commands.Cog):
         gif_url = self._random_gif(action)
         gif_bytes = await download_bytes(self.session, gif_url)
         if gif_bytes is None:
-            await ctx.send(
-                embed=make_embed(
+            await ctx.send(view=(make_embed(
                     "Error",
                     "Failed to load GIF. Try again later.",
                     color=COLOR,
-                ),
-                ephemeral=True,
-            )
+                )).to_layout(), ephemeral=True)
             return
 
         description = f"# <@{author.id}> {verb} <@{target.id}>\n\n{subtext}"
@@ -451,7 +443,7 @@ class FunCommands(commands.Cog):
         e.set_image(url="attachment://fun.gif")
         file = discord.File(io.BytesIO(gif_bytes), filename="fun.gif")
 
-        await ctx.send(embed=e, file=file)
+        await ctx.send(view=(e).to_layout(), file=file)
 
     # --- prefix commands ---
     # Only a few popular ones are hybrid (slash + prefix) to stay under
@@ -833,7 +825,8 @@ class FunCommands(commands.Cog):
 
     COMMANDS_PER_PAGE = 10
 
-    class FunCommandsPagination(discord.ui.View):
+    class FunCommandsPagination(discord.ui.LayoutView):
+        row = discord.ui.ActionRow()
         def __init__(self, command_list: list[tuple[str, str]], per_page: int = 10) -> None:
             super().__init__(timeout=180)
             self.command_list = command_list
@@ -847,7 +840,7 @@ class FunCommands(commands.Cog):
             self.next_button.disabled = self.page >= self.total_pages - 1
             self.page_button.label = f"Page {self.page + 1}/{self.total_pages}"
 
-        def _build_embed(self) -> discord.Embed:
+        def _build_embed(self) -> V2Card:
             start = self.page * self.per_page
             end = start + self.per_page
             page_items = self.command_list[start:end]
@@ -868,29 +861,29 @@ class FunCommands(commands.Cog):
             )
             return e
 
-        @discord.ui.button(label="<", style=discord.ButtonStyle.secondary)
+        @row.button(label="<", style=discord.ButtonStyle.secondary)
         async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
             if self.page > 0:
                 self.page -= 1
                 self._update_buttons()
-                await interaction.response.edit_message(embed=self._build_embed(), view=self)
+                await interaction.response.edit_message(view=merge_card_and_view(self._build_embed(), self))
 
-        @discord.ui.button(label="Page 1/1", style=discord.ButtonStyle.secondary, disabled=True)
+        @row.button(label="Page 1/1", style=discord.ButtonStyle.secondary, disabled=True)
         async def page_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
             pass
 
-        @discord.ui.button(label=">", style=discord.ButtonStyle.secondary)
+        @row.button(label=">", style=discord.ButtonStyle.secondary)
         async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
             if self.page < self.total_pages - 1:
                 self.page += 1
                 self._update_buttons()
-                await interaction.response.edit_message(embed=self._build_embed(), view=self)
+                await interaction.response.edit_message(view=merge_card_and_view(self._build_embed(), self))
 
     @commands.command(name="funcommands", description="List all fun interaction commands with pagination.")
     @commands.guild_only()
     async def funcommands(self, ctx: commands.Context) -> None:
         view = self.FunCommandsPagination(self.FUN_COMMAND_LIST, self.COMMANDS_PER_PAGE)
-        await ctx.send(embed=view._build_embed(), view=view)
+        await ctx.send(view=merge_card_and_view(view._build_embed(), view))
 
 
 async def setup(bot: SocializeBot) -> None:

@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Privacy Policy · Meowchi Bot{% endblock %}
+{% block body %}
+<div class="uk-card card">
+  <h1>Privacy Policy</h1>
+  <p class="faint">Last updated: November 26, 2026</p>
+
+  <h2>1. Information we collect</h2>
+  <p>Meowchi Bot ("we", "us", "our") is a Discord bot. We collect only the data needed to run the bot and its dashboard:</p>
+  <ul>
+    <li><strong>Discord user IDs</strong> — to identify users and servers the bot is in.</li>
+    <li><strong>Server IDs</strong> — to keep settings per server.</li>
+    <li><strong>Channel IDs</strong> — for features like welcome messages, reports tickets, and game announcements.</li>
+    <li><strong>Role IDs</strong> — for custom roles and self-roles.</li>
+    <li><strong>Message content</strong> — processed temporarily in memory for game responses and moderation; not stored permanently.</li>
+    <li><strong>Login tokens</strong> — Discord and YouTube login tokens stored encrypted to make API calls on your behalf.</li>
+  </ul>
+
+  <h2>2. How we use your data</h2>
+  <p>We use collected data only to run and improve the bot:</p>
+  <ul>
+    <li>Running in-channel games, leveling, and XP tracking.</li>
+    <li>Sending welcome messages, reports, and moderation actions.</li>
+    <li>Managing custom roles and self-roles.</li>
+    <li>Posting scheduled YouTube videos (when you authorize YouTube access).</li>
+    <li>Rendering the dashboard.</li>
+  </ul>
+
+  <h2>3. Data sharing</h2>
+  <p>We don't sell your data. We don't share your data with anyone except:</p>
+  <ul>
+    <li><strong>Discord</strong> — via the Discord API to operate the bot.</li>
+    <li><strong>Google/YouTube</strong> — only when you explicitly authorize via `/youtube auth`, solely to post videos on your behalf.</li>
+    <li><strong>Legal requirements</strong> — if required by law or to keep people safe.</li>
+  </ul>
+
+  <h2>4. Data retention</h2>
+  <ul>
+    <li>Game and XP data is kept while the bot is in your server; it's deleted when the bot leaves or is removed.</li>
+    <li>Login tokens are kept until you revoke them or remove the bot.</li>
+    <li>Report tickets and moderation logs are kept until server staff delete them.</li>
+  </ul>
+
+  <h2>5. Your rights</h2>
+  <p>You may:</p>
+  <ul>
+    <li>Ask us to delete your data by removing the bot from your server or contacting us.</li>
+    <li>Revoke login access at any time in your Discord or Google account settings.</li>
+    <li>Contact us with questions about your data.</li>
+  </ul>
+
+  <h2>6. Security</h2>
+  <p>We use standard security measures to protect data, including encrypted storage of login tokens and limited access to production systems.</p>
+
+  <h2>7. Changes to this policy</h2>
+  <p>We may update this policy from time to time. Continued use of the bot after changes means you accept the updated policy.</p>
+
+  <h2>8. Contact</h2>
+  <p>Questions about this policy? Contact the bot owner through the Discord server or support channel listed on the bot's profile.</p>
+</div>
+{% endblock %}

@@ -12,7 +12,8 @@ from discord.ext import commands
 
 from cogs.game_ui import game_embed, game_footer, result_embed
 from cogs.sessions import ChannelGame, award_xp, dest_user, launch_channel_game, send_dest
-from utils import WARNING, embed as make_embed
+from utils import WARNING, embed as make_embed, V2Card, text_layout
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -123,7 +124,7 @@ class UnoGame(ChannelGame):
         self.hands.setdefault(user_id, []).extend(taken)
         return taken
 
-    def lobby_embed(self) -> discord.Embed:
+    def lobby_embed(self) -> V2Card:
         names = "\n".join(f"• {self.mention(uid)}" + (" (host)" if uid == self.host_id else "") for uid in self.players)
         return game_embed(
             "UNO lobby",
@@ -136,7 +137,7 @@ class UnoGame(ChannelGame):
             fields=[("Players", names or "None yet", False)],
         )
 
-    def board_embed(self) -> discord.Embed:
+    def board_embed(self) -> V2Card:
         order = self.players if self.direction == 1 else list(reversed(self.players))
         # Show turn order starting at current.
         start = order.index(self.current_id)
@@ -175,22 +176,22 @@ class UnoGame(ChannelGame):
         use_view = view if view is not None else (self.play_view if self.started else self.lobby_view)
         try:
             if interaction is not None and not interaction.response.is_done():
-                await interaction.response.edit_message(embed=embed, view=use_view)
+                await interaction.response.edit_message(view=merge_card_and_view(embed, use_view))
             else:
-                await self.message.edit(embed=embed, view=use_view)
+                await self.message.edit(view=merge_card_and_view(embed, use_view))
         except discord.HTTPException:
             pass
 
     async def add_player(self, interaction: discord.Interaction) -> None:
         if self.started or self.finished:
-            await interaction.response.send_message("The game has already started.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("The game has already started."), ephemeral=True)
             return
         uid = interaction.user.id
         if uid in self.players:
-            await interaction.response.send_message("You're already in the lobby.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You're already in the lobby."), ephemeral=True)
             return
         if len(self.players) >= MAX_PLAYERS:
-            await interaction.response.send_message("The lobby is full (10 players).", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("The lobby is full (10 players)."), ephemeral=True)
             return
         self.players.append(uid)
         await self.refresh(interaction)
@@ -198,7 +199,7 @@ class UnoGame(ChannelGame):
     async def remove_player(self, interaction: discord.Interaction) -> None:
         uid = interaction.user.id
         if uid not in self.players:
-            await interaction.response.send_message("You're not in this game.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You're not in this game."), ephemeral=True)
             return
         if not self.started:
             if uid == self.host_id and len(self.players) > 1:
@@ -206,10 +207,7 @@ class UnoGame(ChannelGame):
                 self.players.remove(uid)
                 self.host_id = self.players[0]
             elif uid == self.host_id:
-                await interaction.response.edit_message(
-                    embed=make_embed("UNO lobby closed", "The host left before the game started.", color=WARNING),
-                    view=None,
-                )
+                await interaction.response.edit_message(view=(make_embed("UNO lobby closed", "The host left before the game started.", color=WARNING)).to_layout())
                 if self.lobby_view:
                     self.lobby_view.stop()
                 await self.finish(result="UNO lobby closed — the host left.")
@@ -231,10 +229,7 @@ class UnoGame(ChannelGame):
                     if isinstance(child, (discord.ui.Button, discord.ui.Select)):
                         child.disabled = True
                 self.play_view.stop()
-            await interaction.response.edit_message(
-                embed=make_embed("UNO ended", f"{interaction.user.mention} left, and there aren't enough players to continue.", color=WARNING),
-                view=self.play_view,
-            )
+            await interaction.response.edit_message(view=merge_card_and_view(make_embed("UNO ended", f"{interaction.user.mention} left, and there aren't enough players to continue.", color=WARNING), self.play_view))
             self._cancel_turn()
             await self.finish(result=f"UNO ended — {interaction.user.mention} left, and there aren't enough players to continue.")
             return
@@ -249,13 +244,13 @@ class UnoGame(ChannelGame):
 
     async def start_game(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.host_id:
-            await interaction.response.send_message("Only the host can start the game.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Only the host can start the game."), ephemeral=True)
             return
         if len(self.players) < 2:
-            await interaction.response.send_message("Need at least 2 players to start.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Need at least 2 players to start."), ephemeral=True)
             return
         if self.started:
-            await interaction.response.send_message("It's already started.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("It's already started."), ephemeral=True)
             return
         self.started = True
         if self.lobby_view:
@@ -323,34 +318,34 @@ class UnoGame(ChannelGame):
     async def call_uno(self, interaction: discord.Interaction) -> None:
         uid = interaction.user.id
         if not self.started or uid not in self.players:
-            await interaction.response.send_message("You're not in this game.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You're not in this game."), ephemeral=True)
             return
         if len(self.hands.get(uid, [])) != 1:
-            await interaction.response.send_message("You can only call UNO when you have exactly one card.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You can only call UNO when you have exactly one card."), ephemeral=True)
             return
         self.uno_pending = uid
         self.uno_called = True
-        await interaction.response.send_message("UNO!", ephemeral=True)
+        await interaction.response.send_message(view=text_layout("UNO!"), ephemeral=True)
         await self.refresh()
 
     async def catch_uno(self, interaction: discord.Interaction) -> None:
         uid = interaction.user.id
         if not self.started or uid not in self.players:
-            await interaction.response.send_message("You're not in this game.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You're not in this game."), ephemeral=True)
             return
         if not self.uno_pending or self.uno_called or self.uno_pending == uid:
-            await interaction.response.send_message("There's nobody to catch right now.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("There's nobody to catch right now."), ephemeral=True)
             return
         target = self.uno_pending
         self.draw_cards(target, 2)
         self._open_catch_window_clear()
-        await interaction.response.send_message(f"Caught {self.mention(target)} — they draw 2.", ephemeral=True)
+        await interaction.response.send_message(view=text_layout(f"Caught {self.mention(target)} — they draw 2."), ephemeral=True)
         await self.refresh()
 
     async def show_hand(self, interaction: discord.Interaction) -> None:
         uid = interaction.user.id
         if not self.started or uid not in self.players:
-            await interaction.response.send_message("You're not in this game.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You're not in this game."), ephemeral=True)
             return
         hand = self.hands.get(uid, [])
         playable = [c for c in hand if c.playable_on(self.top(), self.current_color, hand)]
@@ -366,18 +361,18 @@ class UnoGame(ChannelGame):
         )
         if uid != self.current_id:
             e.set_footer(text="It's not your turn — you can look, but you can't play yet.")
-            await interaction.response.send_message(embed=e, ephemeral=True)
+            await interaction.response.send_message(view=(e).to_layout(), ephemeral=True)
             return
-        await interaction.response.send_message(embed=e, view=HandView(self, uid, playable), ephemeral=True)
+        await interaction.response.send_message(view=merge_card_and_view(e, HandView(self, uid, playable)), ephemeral=True)
 
     async def play_card(self, interaction: discord.Interaction, card: Card) -> None:
         uid = interaction.user.id
         if not self.started or uid != self.current_id:
-            await interaction.response.send_message("It's not your turn.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("It's not your turn."), ephemeral=True)
             return
         hand = self.hands.get(uid, [])
         if card not in hand or not card.playable_on(self.top(), self.current_color, hand):
-            await interaction.response.send_message("You can't play that card.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You can't play that card."), ephemeral=True)
             return
         if card.kind in ("wild", "wild4"):
             await interaction.response.send_message(
@@ -391,7 +386,7 @@ class UnoGame(ChannelGame):
     async def play_wild(self, interaction: discord.Interaction, card: Card, color: str) -> None:
         uid = interaction.user.id
         if uid != self.current_id or card not in self.hands.get(uid, []):
-            await interaction.response.send_message("You can't play that now.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("You can't play that now."), ephemeral=True)
             return
         await self._apply_play(interaction, uid, card, color)
 
@@ -430,10 +425,10 @@ class UnoGame(ChannelGame):
                 host_avatar=self.host_avatar,
             )
             if not interaction.response.is_done():
-                await interaction.response.edit_message(content="You win!", embed=None, view=None)
+                await interaction.response.edit_message(view=text_layout("You win!"))
             if self.message:
                 try:
-                    await self.message.edit(embed=e, view=self.play_view)
+                    await self.message.edit(view=merge_card_and_view(e, self.play_view))
                 except discord.HTTPException:
                     pass
             await self.finish(result=f"🏆 {interaction.user.mention} won UNO! (+{UNO_XP} XP)")
@@ -458,10 +453,10 @@ class UnoGame(ChannelGame):
         else:
             self._advance(1)
         if not interaction.response.is_done():
-            await interaction.response.edit_message(content=f"Played {card.label()}.", embed=None, view=None)
+            await interaction.response.edit_message(view=text_layout(f"Played {card.label()}."))
         else:
             try:
-                await interaction.edit_original_response(content=f"Played {card.label()}.", embed=None, view=None)
+                await interaction.edit_original_response(view=text_layout(f"Played {card.label()}."))
             except discord.HTTPException:
                 pass
         await self.refresh()
@@ -470,7 +465,7 @@ class UnoGame(ChannelGame):
     async def draw_from_hand(self, interaction: discord.Interaction) -> None:
         uid = interaction.user.id
         if uid != self.current_id:
-            await interaction.response.send_message("It's not your turn.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("It's not your turn."), ephemeral=True)
             return
         taken = self.draw_cards(uid, 1)
         self._open_catch_window_clear()
@@ -483,13 +478,13 @@ class UnoGame(ChannelGame):
             return
         label = taken[0].label() if taken else "nothing"
         self._advance(1)
-        await interaction.response.send_message(f"You drew {label}. Your turn is over.", ephemeral=True)
+        await interaction.response.send_message(view=text_layout(f"You drew {label}. Your turn is over."), ephemeral=True)
         await self.refresh()
         self._arm_turn_timer()
 
     async def keep_drawn(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.current_id:
-            await interaction.response.send_message("It's not your turn.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("It's not your turn."), ephemeral=True)
             return
         self._advance(1)
         await interaction.response.edit_message(content="Kept the card. Turn passed.", view=None)
@@ -497,7 +492,8 @@ class UnoGame(ChannelGame):
         self._arm_turn_timer()
 
 
-class LobbyView(discord.ui.View):
+class LobbyView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, game: UnoGame):
         super().__init__(timeout=120)
         self.game = game
@@ -507,47 +503,49 @@ class LobbyView(discord.ui.View):
             return
         if self.game.message:
             try:
-                await self.game.message.edit(embed=make_embed("UNO lobby closed", "The lobby timed out.", color=WARNING), view=None)
+                await self.game.message.edit(view=(make_embed("UNO lobby closed", "The lobby timed out.", color=WARNING)).to_layout())
             except discord.HTTPException:
                 pass
         await self.game.finish(result="⏰ UNO lobby timed out.")
 
-    @discord.ui.button(label="➕ Join", style=discord.ButtonStyle.primary)
+    @row.button(label="➕ Join", style=discord.ButtonStyle.primary)
     async def join(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.add_player(interaction)
 
-    @discord.ui.button(label="▶️ Start", style=discord.ButtonStyle.success)
+    @row.button(label="▶️ Start", style=discord.ButtonStyle.success)
     async def start(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.start_game(interaction)
 
-    @discord.ui.button(label="🚪 Leave", style=discord.ButtonStyle.secondary)
+    @row.button(label="🚪 Leave", style=discord.ButtonStyle.secondary)
     async def leave(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.remove_player(interaction)
 
 
-class PlayView(discord.ui.View):
+class PlayView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, game: UnoGame):
         super().__init__(timeout=None)
         self.game = game
 
-    @discord.ui.button(label="🃏 View Hand", style=discord.ButtonStyle.primary)
+    @row.button(label="🃏 View Hand", style=discord.ButtonStyle.primary)
     async def hand(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.show_hand(interaction)
 
-    @discord.ui.button(label="📣 UNO!", style=discord.ButtonStyle.success)
+    @row.button(label="📣 UNO!", style=discord.ButtonStyle.success)
     async def uno(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.call_uno(interaction)
 
-    @discord.ui.button(label="🙋 Catch", style=discord.ButtonStyle.danger)
+    @row.button(label="🙋 Catch", style=discord.ButtonStyle.danger)
     async def catch(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.catch_uno(interaction)
 
-    @discord.ui.button(label="🚪 Leave", style=discord.ButtonStyle.secondary)
+    @row.button(label="🚪 Leave", style=discord.ButtonStyle.secondary)
     async def leave(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await self.game.remove_player(interaction)
 
 
-class HandView(discord.ui.View):
+class HandView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, game: UnoGame, user_id: int, playable: list[Card]):
         super().__init__(timeout=120)
         self.game = game
@@ -557,12 +555,12 @@ class HandView(discord.ui.View):
             options = []
             for i, card in enumerate(playable[:25]):
                 options.append(discord.SelectOption(label=card.label()[:100], value=str(i)))
-            self.add_item(PlaySelect(options))
+            self.add_item(discord.ui.ActionRow(PlaySelect(options)))
 
-    @discord.ui.button(label="🃏 Draw", style=discord.ButtonStyle.secondary)
+    @row.button(label="🃏 Draw", style=discord.ButtonStyle.secondary)
     async def draw(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your hand.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This isn't your hand."), ephemeral=True)
             return
         await self.game.draw_from_hand(interaction)
 
@@ -575,14 +573,14 @@ class PlaySelect(discord.ui.Select):
         view = self.view
         assert isinstance(view, HandView)
         if interaction.user.id != view.user_id:
-            await interaction.response.send_message("This isn't your hand.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This isn't your hand."), ephemeral=True)
             return
         idx = int(self.values[0])
         card = view.playable[idx]
         await view.game.play_card(interaction, card)
 
 
-class WildColorView(discord.ui.View):
+class WildColorView(discord.ui.LayoutView):
     def __init__(self, game: UnoGame, user_id: int, card: Card):
         super().__init__(timeout=120)
         self.game = game
@@ -594,7 +592,7 @@ class WildColorView(discord.ui.View):
             ("green", "🟢 Green", discord.ButtonStyle.success),
             ("blue", "🔵 Blue", discord.ButtonStyle.primary),
         ):
-            self.add_item(ColorButton(color, emoji, style))
+            self.add_item(discord.ui.ActionRow(ColorButton(color, emoji, style)))
 
 
 class ColorButton(discord.ui.Button):
@@ -606,29 +604,30 @@ class ColorButton(discord.ui.Button):
         view = self.view
         assert isinstance(view, WildColorView)
         if interaction.user.id != view.user_id:
-            await interaction.response.send_message("This isn't your play.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This isn't your play."), ephemeral=True)
             return
         await view.game.play_wild(interaction, view.card, self.color)
 
 
-class DrawnCardView(discord.ui.View):
+class DrawnCardView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
     def __init__(self, game: UnoGame, user_id: int, card: Card):
         super().__init__(timeout=120)
         self.game = game
         self.user_id = user_id
         self.card = card
 
-    @discord.ui.button(label="▶️ Play it", style=discord.ButtonStyle.success)
+    @row.button(label="▶️ Play it", style=discord.ButtonStyle.success)
     async def play(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your card.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This isn't your card."), ephemeral=True)
             return
         await self.game.play_card(interaction, self.card)
 
-    @discord.ui.button(label="✋ Keep it", style=discord.ButtonStyle.secondary)
+    @row.button(label="✋ Keep it", style=discord.ButtonStyle.secondary)
     async def keep(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if interaction.user.id != self.user_id:
-            await interaction.response.send_message("This isn't your card.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("This isn't your card."), ephemeral=True)
             return
         await self.game.keep_drawn(interaction)
 

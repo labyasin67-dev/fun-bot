@@ -63,10 +63,51 @@ if discord_stub is None:
     sys.modules["discord"] = discord_stub
 if not hasattr(discord_stub, "Embed"):
     discord_stub.Embed = FakeEmbed
+discord_stub.V2Card = FakeEmbed
 if not hasattr(discord_stub, "Interaction"):
     discord_stub.Interaction = type("Interaction", (), {})
 if not hasattr(discord_stub, "abc"):
     discord_stub.abc = types.SimpleNamespace(User=type("User", (), {}))
+if not hasattr(discord_stub, "AllowedMentions"):
+    class _AM:
+        def __init__(self, *a, **k):
+            self.everyone = k.get("everyone", True)
+            self.users = k.get("users", True)
+            self.roles = k.get("roles", True)
+        @classmethod
+        def none(cls):
+            return cls(everyone=False, users=False, roles=False)
+    discord_stub.AllowedMentions = _AM
+if not hasattr(discord_stub, "Colour"):
+    discord_stub.Colour = type("Colour", (), {"__init__": lambda self, v=0: setattr(self, "value", v)})
+if not hasattr(discord_stub, "ui"):
+    def _decorator(*a, **k):
+        def wrap(f):
+            return f
+        return wrap
+    class _ActionRow:
+        def __init__(self, *a, **k):
+            self.children = list(a)
+        def button(self, *a, **k):
+            return _decorator(*a, **k)
+        def select(self, *a, **k):
+            return _decorator(*a, **k)
+    discord_stub.ui = types.SimpleNamespace(
+        LayoutView=type("LayoutView", (), {"__init__": lambda self, *a, **k: setattr(self, "children", []) or setattr(self, "timeout", k.get("timeout")), "add_item": lambda self, item: self.children.append(item)}),
+        ActionRow=_ActionRow,
+        TextDisplay=type("TextDisplay", (), {"__init__": lambda self, content="": setattr(self, "content", content)}),
+        Container=type("Container", (), {"__init__": lambda self, *a, **k: setattr(self, "children", list(a)), "add_item": lambda self, item: self.children.append(item)}),
+        Separator=type("Separator", (), {}),
+        Thumbnail=type("Thumbnail", (), {"__init__": lambda self, url=None: setattr(self, "url", url)}),
+        MediaGallery=type("MediaGallery", (), {"__init__": lambda self, *a: setattr(self, "children", list(a))}),
+        MediaGalleryItem=type("MediaGalleryItem", (), {"__init__": lambda self, url=None: setattr(self, "url", url)}),
+        Section=type("Section", (), {"__init__": lambda self, *a, **k: setattr(self, "children", list(a))}),
+        Label=type("Label", (), {"__init__": lambda self, *a, **k: setattr(self, "component", k.get("component"))}),
+        TextInput=type("TextInput", (), {"__init__": lambda self, *a, **k: setattr(self, "value", "")}),
+        Modal=type("Modal", (), {"__init__": lambda self, *a, **k: None, "add_item": lambda self, item: None}),
+        Button=type("Button", (), {"__init__": lambda self, *a, **k: setattr(self, "disabled", False)}),
+        Select=type("Select", (), {"__init__": lambda self, *a, **k: setattr(self, "disabled", False)}),
+    )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -127,12 +168,13 @@ class GameEmbedTests(unittest.TestCase):
 
     def test_host_sets_footer_and_author(self):
         embed = game_embed("Trivia", host="Ann", host_avatar="https://x/a.png")
-        self.assertEqual(embed.footer, "Trivia • Started by Ann")
-        self.assertEqual(embed.author, ("Ann", "https://x/a.png"))
+        self.assertEqual(getattr(embed.footer, "text", embed.footer), "Trivia • Started by Ann")
+        self.assertEqual(embed.author_name, "Ann")
+        self.assertEqual(embed.author_icon_url, "https://x/a.png")
 
     def test_footer_override_wins(self):
         embed = game_embed("Trivia", host="Ann", footer="Trivia • 30s left")
-        self.assertEqual(embed.footer, "Trivia • 30s left")
+        self.assertEqual(getattr(embed.footer, "text", embed.footer), "Trivia • 30s left")
 
     def test_game_footer_joins_parts(self):
         self.assertEqual(game_footer("Trivia", "Ann", extra="30s left"), "Trivia • 30s left • Started by Ann")
@@ -157,8 +199,8 @@ class GameEmbedTests(unittest.TestCase):
 
     def test_image_and_thumbnail(self):
         embed = game_embed("Flag", thumbnail="https://x/t.png", image="https://x/i.png")
-        self.assertEqual(embed.thumbnail, "https://x/t.png")
-        self.assertEqual(embed.image, "https://x/i.png")
+        self.assertEqual(getattr(embed.thumbnail, "url", embed.thumbnail), "https://x/t.png")
+        self.assertEqual(getattr(embed.image, "url", embed.image), "https://x/i.png")
 
 
 class ResultEmbedTests(unittest.TestCase):
@@ -173,7 +215,7 @@ class ResultEmbedTests(unittest.TestCase):
         )
         self.assertIn("Canberra", embed.description)
         self.assertEqual(embed.color, SUCCESS)
-        self.assertEqual(embed.thumbnail, "https://x/w.png")
+        self.assertEqual(getattr(embed.thumbnail, "url", embed.thumbnail), "https://x/w.png")
         fields = dict((f.name, f.value) for f in embed.fields)
         self.assertEqual(fields["XP earned"], "+25 XP")
         self.assertEqual(fields["Play again"], "Run `.trivia` again.")
@@ -254,8 +296,8 @@ class GamesMenuEmbedTests(unittest.TestCase):
 
     def test_no_duration_or_footer_or_thumbnail(self):
         embed = self._build()
-        self.assertIsNone(embed.footer)
-        self.assertIsNone(embed.thumbnail)
+        self.assertIsNone(getattr(embed.footer, "text", embed.footer))
+        self.assertIsNone(getattr(embed.thumbnail, "url", embed.thumbnail))
         for f in embed.fields:
             self.assertNotIn("30s", f.value)
             self.assertNotIn("min", f.value)
@@ -369,6 +411,7 @@ class SmokeTest(unittest.TestCase):
                 self.embeds = []
 
         discord_stub.Embed = FakeEmbed
+        discord_stub.V2Card = FakeEmbed
         discord_stub.Message = FakeMessage
         discord_stub.HTTPException = Exception
         discord_stub.NotFound = Exception
@@ -382,11 +425,12 @@ class SmokeTest(unittest.TestCase):
             User=type("User", (), {}),
             Messageable=type("Messageable", (), {}),
         )
-        discord_stub.ui = types.SimpleNamespace(
-            View=type("View", (), {}),
-            Button=type("Button", (), {}),
-            Select=type("Select", (), {}),
-        )
+        # Preserve the V2 UI stub from module level; only add the legacy names SmokeTest expects.
+        if not hasattr(discord_stub.ui, "LayoutView"):
+            discord_stub.ui.LayoutView = type("LayoutView", (), {"__init__": lambda self, *a, **k: setattr(self, "children", []) or setattr(self, "timeout", k.get("timeout")), "add_item": lambda self, item: self.children.append(item)})
+        discord_stub.ui.View = discord_stub.ui.LayoutView
+        discord_stub.ui.Button = type("Button", (), {"__init__": lambda self, *a, **k: setattr(self, "disabled", False)})
+        discord_stub.ui.Select = type("Select", (), {"__init__": lambda self, *a, **k: setattr(self, "disabled", False), "options": []})
         discord_stub.ui.select = lambda **kw: (lambda f: f)
         discord_stub.ui.button = lambda **kw: (lambda f: f)
         discord_stub.ButtonStyle = type("ButtonStyle", (), {

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Billing · {{ guild.name }}{% endblock %}
+{% block body %}
+<div class="page-head">{{ ui.cat_icon('billing') }}<div><h1 class="page-title">Billing</h1>
+<p class="lede">Premium is billed per server.</p></div></div>
+<div class="uk-card card">
+  <p><strong>Status:</strong> {{ status_text }}</p>
+  <p><strong>Plan:</strong> {{ plan_text }}</p>
+  <p><strong>Renewal:</strong> {{ renewal_text }}</p>
+  {% if access.detail %}<p class="muted">{{ access.detail }}</p>{% endif %}
+  {% if payments_ready and customer_id %}
+    <form method="post" action="/servers/{{ guild.id }}/billing/portal">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="uk-btn uk-btn-primary btn" type="submit">Manage billing</button>
+    </form>
+    <p class="faint">Opens the Stripe customer portal to update payment details or cancel.</p>
+  {% elif not access.allowed %}
+    <p><a class="uk-btn uk-btn-primary btn" href="/pricing">Upgrade on the pricing page</a></p>
+  {% endif %}
+</div>
+{% endblock %}

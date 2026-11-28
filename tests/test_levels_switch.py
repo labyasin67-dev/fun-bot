@@ -16,12 +16,35 @@ from cogs.levels_switch import LevelsSwitch  # noqa: E402
 from database import Database  # noqa: E402
 
 
+def view_text(view) -> str:
+    """Extract TextDisplay content from a LayoutView (recursively)."""
+    parts: list[str] = []
+    def walk(item):
+        txt = getattr(item, "content", None)
+        if isinstance(txt, str):
+            parts.append(txt)
+        for child in getattr(item, "children", []) or []:
+            walk(child)
+        # LayoutView children may be Containers; their children are in .children too
+        for attr in ("children",):
+            pass
+        # Some containers store items in _children / items
+        for sub in getattr(item, "_children", []) or []:
+            walk(sub)
+    walk(view)
+    return "\n".join(parts)
+
 class Sent:
     def __init__(self):
-        self.embeds = []
+        self.views = []
+        self.embeds = []  # legacy alias: views are stored here too for old assertions
 
-    async def send(self, content=None, *, embed=None, **kw):
-        self.embeds.append(embed)
+    async def send(self, content=None, *, view=None, embed=None, **kw):
+        if view is not None:
+            self.views.append(view)
+            self.embeds.append(view)
+        elif embed is not None:
+            self.embeds.append(embed)
 
 
 def make_ctx(gid):
@@ -88,7 +111,7 @@ class LevelsSwitchTests(unittest.IsolatedAsyncioTestCase):
             ctx = make_ctx(1)
             await cmd.callback(self.lv, ctx)
             self.assertEqual(len(ctx.embeds), 1)
-            self.assertIn("off", ctx.embeds[0].title.lower())
+            self.assertIn("off", view_text(ctx.embeds[0]).lower())
 
     async def test_setting_persists_across_restart_and_back_on(self):
         await self.switch.set_enabled(3, False)

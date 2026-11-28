@@ -9,7 +9,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed
+from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, V2Card, text_layout
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout, modal_value, set_modal_default
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -23,36 +24,39 @@ def humans_in(channel: discord.VoiceChannel | discord.StageChannel) -> list[disc
 
 
 class RenameModal(discord.ui.Modal, title="Rename voice channel"):
-    name = discord.ui.TextInput(label="New name", min_length=1, max_length=100, placeholder="e.g. Movie night")
+    name = discord.ui.Label(text="New name", component=discord.ui.TextInput(min_length=1, max_length=100, placeholder="e.g. Movie night"))
 
     def __init__(self, cog: "Voice", channel: discord.VoiceChannel) -> None:
         super().__init__()
         self.cog = cog
         self.channel = channel
-        self.name.default = channel.name
+        set_modal_default(self.name, channel.name)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        await self.cog.rename_channel(interaction, self.channel, str(self.name.value).strip())
+        await self.cog.rename_channel(interaction, self.channel, str(modal_value(self.name)).strip())
 
 
 class LimitModal(discord.ui.Modal, title="Set a user limit"):
-    limit = discord.ui.TextInput(label="Limit (0 for unlimited)", min_length=1, max_length=2, placeholder="0–99")
+    limit = discord.ui.Label(text="Limit (0 for unlimited)", component=discord.ui.TextInput(min_length=1, max_length=2, placeholder="0–99"))
 
     def __init__(self, cog: "Voice", channel: discord.VoiceChannel) -> None:
         super().__init__()
         self.cog = cog
         self.channel = channel
-        self.limit.default = str(channel.user_limit or 0)
+        set_modal_default(self.limit, str(channel.user_limit or 0))
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        raw = str(self.limit.value).strip()
+        raw = str(modal_value(self.limit)).strip()
         if not raw.isdigit():
-            await interaction.response.send_message("Enter a number from 0 to 99.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Enter a number from 0 to 99."), ephemeral=True)
             return
         await self.cog.set_limit(interaction, self.channel, int(raw))
 
 
-class VoiceControlView(discord.ui.View):
+class VoiceControlView(discord.ui.LayoutView):
+    row = discord.ui.ActionRow()
+    row2 = discord.ui.ActionRow()
+    row3 = discord.ui.ActionRow()
     def __init__(self, cog: "Voice") -> None:
         super().__init__(timeout=None)
         self.cog = cog
@@ -61,77 +65,77 @@ class VoiceControlView(discord.ui.View):
         ch = interaction.channel
         return ch if isinstance(ch, discord.VoiceChannel) else None
 
-    @discord.ui.button(label="Lock", emoji="🔒", style=discord.ButtonStyle.secondary, custom_id="jtc:lock")
+    @row.button(label="Lock", emoji="🔒", style=discord.ButtonStyle.secondary, custom_id="jtc:lock")
     async def lock(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         channel = self._channel(interaction)
         if channel is None:
-            await interaction.response.send_message("Use this in the voice channel chat.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Use this in the voice channel chat."), ephemeral=True)
             return
         await self.cog.lock_channel(interaction, channel)
 
-    @discord.ui.button(label="Unlock", emoji="🔓", style=discord.ButtonStyle.secondary, custom_id="jtc:unlock")
+    @row.button(label="Unlock", emoji="🔓", style=discord.ButtonStyle.secondary, custom_id="jtc:unlock")
     async def unlock(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         channel = self._channel(interaction)
         if channel is None:
-            await interaction.response.send_message("Use this in the voice channel chat.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Use this in the voice channel chat."), ephemeral=True)
             return
         await self.cog.unlock_channel(interaction, channel)
 
-    @discord.ui.button(label="Limit", emoji="👥", style=discord.ButtonStyle.secondary, custom_id="jtc:limit")
+    @row.button(label="Limit", emoji="👥", style=discord.ButtonStyle.secondary, custom_id="jtc:limit")
     async def limit(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         channel = self._channel(interaction)
         if channel is None:
-            await interaction.response.send_message("Use this in the voice channel chat.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Use this in the voice channel chat."), ephemeral=True)
             return
         err = await self.cog.owner_error(interaction.user, channel)
         if err:
-            await interaction.response.send_message(err, ephemeral=True)
+            await interaction.response.send_message(view=text_layout(err), ephemeral=True)
             return
         await interaction.response.send_modal(LimitModal(self.cog, channel))
 
-    @discord.ui.button(label="Rename", emoji="✏️", style=discord.ButtonStyle.secondary, custom_id="jtc:rename")
+    @row.button(label="Rename", emoji="✏️", style=discord.ButtonStyle.secondary, custom_id="jtc:rename")
     async def rename(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         channel = self._channel(interaction)
         if channel is None:
-            await interaction.response.send_message("Use this in the voice channel chat.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Use this in the voice channel chat."), ephemeral=True)
             return
         err = await self.cog.owner_error(interaction.user, channel)
         if err:
-            await interaction.response.send_message(err, ephemeral=True)
+            await interaction.response.send_message(view=text_layout(err), ephemeral=True)
             return
         await interaction.response.send_modal(RenameModal(self.cog, channel))
 
-    @discord.ui.button(label="Claim", emoji="👑", style=discord.ButtonStyle.primary, custom_id="jtc:claim")
+    @row.button(label="Claim", emoji="👑", style=discord.ButtonStyle.primary, custom_id="jtc:claim")
     async def claim(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         channel = self._channel(interaction)
         if channel is None:
-            await interaction.response.send_message("Use this in the voice channel chat.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Use this in the voice channel chat."), ephemeral=True)
             return
         await self.cog.claim_channel(interaction, channel)
 
-    @discord.ui.select(cls=discord.ui.UserSelect, placeholder="Kick a member...", min_values=1, max_values=1, custom_id="jtc:kick", row=1)
+    @row2.select(cls=discord.ui.UserSelect, placeholder="Kick a member...", min_values=1, max_values=1, custom_id="jtc:kick")
     async def kick(self, interaction: discord.Interaction, select: discord.ui.UserSelect) -> None:
         channel = self._channel(interaction)
         if channel is None:
-            await interaction.response.send_message("Use this in the voice channel chat.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Use this in the voice channel chat."), ephemeral=True)
             return
         user = select.values[0]
         member = channel.guild.get_member(user.id)
         if member is None:
-            await interaction.response.send_message("I couldn't find that member.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("I couldn't find that member."), ephemeral=True)
             return
         await self.cog.kick_member(interaction, channel, member)
 
-    @discord.ui.select(cls=discord.ui.UserSelect, placeholder="Permit a member (when locked)...", min_values=1, max_values=1, custom_id="jtc:permit", row=2)
+    @row3.select(cls=discord.ui.UserSelect, placeholder="Permit a member (when locked)...", min_values=1, max_values=1, custom_id="jtc:permit")
     async def permit(self, interaction: discord.Interaction, select: discord.ui.UserSelect) -> None:
         channel = self._channel(interaction)
         if channel is None:
-            await interaction.response.send_message("Use this in the voice channel chat.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("Use this in the voice channel chat."), ephemeral=True)
             return
         user = select.values[0]
         member = channel.guild.get_member(user.id)
         if member is None:
-            await interaction.response.send_message("I couldn't find that member.", ephemeral=True)
+            await interaction.response.send_message(view=text_layout("I couldn't find that member."), ephemeral=True)
             return
         await self.cog.permit_member(interaction, channel, member)
 
@@ -187,7 +191,7 @@ class Voice(commands.Cog):
             return None
         return "Only the channel owner can do that."
 
-    def panel_embed(self, channel: discord.VoiceChannel, owner_id: int) -> discord.Embed:
+    def panel_embed(self, channel: discord.VoiceChannel, owner_id: int) -> V2Card:
         e = make_embed(
             "Voice channel controls",
             f"Owner: <@{owner_id}>\n\n"
@@ -200,14 +204,14 @@ class Voice(commands.Cog):
         e.add_field(name="Limit", value=limit, inline=True)
         return e
 
-    async def _reply(self, dest: commands.Context | discord.Interaction, *, embed: discord.Embed | None = None, content: str | None = None, ephemeral: bool = False) -> None:
+    async def _reply(self, dest: commands.Context | discord.Interaction, *, card: V2Card | None = None, content: str | None = None, ephemeral: bool = False) -> None:
         if isinstance(dest, discord.Interaction):
             if dest.response.is_done():
-                await dest.followup.send(content=content, embed=embed, ephemeral=ephemeral)
+                await dest.followup.send(view=merge_content_and_card(content, card), ephemeral=ephemeral)
             else:
-                await dest.response.send_message(content=content, embed=embed, ephemeral=ephemeral)
+                await dest.response.send_message(view=merge_content_and_card(content, card), ephemeral=ephemeral)
         else:
-            await dest.send(content=content, embed=embed, ephemeral=ephemeral)
+            await dest.send(view=merge_content_and_card(content, card), ephemeral=ephemeral)
 
     @commands.hybrid_command(name="setupjtc", description="Create or set a Join to Create voice channel and category.")
     @commands.guild_only()
@@ -249,14 +253,12 @@ class Voice(commands.Cog):
             jtc_channel_id=channel.id,
             jtc_category_id=category.id,
         )
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Join to Create is ready",
                 f"Members who join {channel.mention} will get their own temporary voice channel in **{category.name}**.\n"
                 "Owners can use `.vc` commands or the control panel posted in the channel chat.",
                 color=SUCCESS,
-            )
-        )
+            )).to_layout())
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState) -> None:
@@ -339,7 +341,7 @@ class Voice(commands.Cog):
             pass
 
         try:
-            msg = await channel.send(embed=self.panel_embed(channel, member.id), view=VoiceControlView(self))
+            msg = await channel.send(view=merge_card_and_view(self.panel_embed(channel, member.id), VoiceControlView(self)))
             await self.bot.db.set_panel_message(channel.id, msg.id)
         except discord.HTTPException:
             pass
@@ -369,7 +371,7 @@ class Voice(commands.Cog):
         user = dest.user if isinstance(dest, discord.Interaction) else dest.author
         guild = dest.guild
         if not isinstance(user, discord.Member) or guild is None:
-            await self._reply(dest, embed=make_embed("Server only", "Use this in a server.", color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Server only", "Use this in a server.", color=DANGER), ephemeral=True)
             return None, None
         channel = user.voice.channel if user.voice else None
         if isinstance(channel, discord.VoiceChannel):
@@ -383,7 +385,7 @@ class Voice(commands.Cog):
                 return user, found
         await self._reply(
             dest,
-            embed=make_embed(
+            card=make_embed(
                 "No temporary channel",
                 "Join the Join to Create voice channel first, then use this from your personal channel.",
                 color=DANGER,
@@ -411,10 +413,10 @@ class Voice(commands.Cog):
         try:
             await channel.edit(overwrites=overwrites, reason="Lock temporary voice channel")
         except discord.HTTPException as e:
-            await self._reply(dest, embed=make_embed("Couldn't lock", str(e), color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Couldn't lock", str(e), color=DANGER), ephemeral=True)
             return
         await self.bot.db.set_temp_locked(channel.id, True)
-        await self._reply(dest, embed=make_embed("Channel locked", f"{channel.mention} is locked. Use `.vc permit @user` to let someone in.", color=SUCCESS), ephemeral=True)
+        await self._reply(dest, card=make_embed("Channel locked", f"{channel.mention} is locked. Use `.vc permit @user` to let someone in.", color=SUCCESS), ephemeral=True)
 
     async def unlock_channel(self, dest: commands.Context | discord.Interaction, channel: discord.VoiceChannel) -> None:
         user = dest.user if isinstance(dest, discord.Interaction) else dest.author
@@ -427,10 +429,10 @@ class Voice(commands.Cog):
         try:
             await channel.edit(overwrites=overwrites, reason="Unlock temporary voice channel")
         except discord.HTTPException as e:
-            await self._reply(dest, embed=make_embed("Couldn't unlock", str(e), color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Couldn't unlock", str(e), color=DANGER), ephemeral=True)
             return
         await self.bot.db.set_temp_locked(channel.id, False)
-        await self._reply(dest, embed=make_embed("Channel unlocked", f"{channel.mention} is open again.", color=SUCCESS), ephemeral=True)
+        await self._reply(dest, card=make_embed("Channel unlocked", f"{channel.mention} is open again.", color=SUCCESS), ephemeral=True)
 
     async def set_limit(self, dest: commands.Context | discord.Interaction, channel: discord.VoiceChannel, limit: int) -> None:
         user = dest.user if isinstance(dest, discord.Interaction) else dest.author
@@ -439,15 +441,15 @@ class Voice(commands.Cog):
             await self._reply(dest, content=err, ephemeral=True)
             return
         if limit < 0 or limit > 99:
-            await self._reply(dest, embed=make_embed("Invalid limit", "Use a number from 0 to 99. 0 means unlimited.", color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Invalid limit", "Use a number from 0 to 99. 0 means unlimited.", color=DANGER), ephemeral=True)
             return
         try:
             await channel.edit(user_limit=limit, reason="Temporary voice channel limit")
         except discord.HTTPException as e:
-            await self._reply(dest, embed=make_embed("Couldn't set the limit", str(e), color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Couldn't set the limit", str(e), color=DANGER), ephemeral=True)
             return
         text = "Unlimited" if limit == 0 else str(limit)
-        await self._reply(dest, embed=make_embed("Limit updated", f"{channel.mention} now has a user limit of **{text}**.", color=SUCCESS), ephemeral=True)
+        await self._reply(dest, card=make_embed("Limit updated", f"{channel.mention} now has a user limit of **{text}**.", color=SUCCESS), ephemeral=True)
 
     async def rename_channel(self, dest: commands.Context | discord.Interaction, channel: discord.VoiceChannel, name: str) -> None:
         user = dest.user if isinstance(dest, discord.Interaction) else dest.author
@@ -457,14 +459,14 @@ class Voice(commands.Cog):
             return
         name = name.strip()[:100]
         if not name:
-            await self._reply(dest, embed=make_embed("Invalid name", "Give the channel a name.", color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Invalid name", "Give the channel a name.", color=DANGER), ephemeral=True)
             return
         try:
             await channel.edit(name=name, reason="Temporary voice channel rename")
         except discord.HTTPException as e:
-            await self._reply(dest, embed=make_embed("Couldn't rename", str(e), color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Couldn't rename", str(e), color=DANGER), ephemeral=True)
             return
-        await self._reply(dest, embed=make_embed("Renamed", f"The channel is now **{name}**.", color=SUCCESS), ephemeral=True)
+        await self._reply(dest, card=make_embed("Renamed", f"The channel is now **{name}**.", color=SUCCESS), ephemeral=True)
 
     async def kick_member(self, dest: commands.Context | discord.Interaction, channel: discord.VoiceChannel, target: discord.Member) -> None:
         user = dest.user if isinstance(dest, discord.Interaction) else dest.author
@@ -481,12 +483,12 @@ class Voice(commands.Cog):
         try:
             await target.move_to(None, reason=f"Kicked from temporary VC by {user}")
         except discord.Forbidden:
-            await self._reply(dest, embed=make_embed("Couldn't kick", "I need the **Move Members** permission.", color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Couldn't kick", "I need the **Move Members** permission.", color=DANGER), ephemeral=True)
             return
         except discord.HTTPException as e:
-            await self._reply(dest, embed=make_embed("Couldn't kick", str(e), color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Couldn't kick", str(e), color=DANGER), ephemeral=True)
             return
-        await self._reply(dest, embed=make_embed("Member kicked", f"{target.mention} was disconnected from {channel.mention}.", color=SUCCESS), ephemeral=True)
+        await self._reply(dest, card=make_embed("Member kicked", f"{target.mention} was disconnected from {channel.mention}.", color=SUCCESS), ephemeral=True)
 
     async def permit_member(self, dest: commands.Context | discord.Interaction, channel: discord.VoiceChannel, target: discord.Member) -> None:
         user = dest.user if isinstance(dest, discord.Interaction) else dest.author
@@ -502,9 +504,9 @@ class Voice(commands.Cog):
         try:
             await channel.edit(overwrites=overwrites, reason=f"Permit {target} in temporary VC")
         except discord.HTTPException as e:
-            await self._reply(dest, embed=make_embed("Couldn't permit", str(e), color=DANGER), ephemeral=True)
+            await self._reply(dest, card=make_embed("Couldn't permit", str(e), color=DANGER), ephemeral=True)
             return
-        await self._reply(dest, embed=make_embed("Member permitted", f"{target.mention} can join {channel.mention} even while it's locked.", color=SUCCESS), ephemeral=True)
+        await self._reply(dest, card=make_embed("Member permitted", f"{target.mention} can join {channel.mention} even while it's locked.", color=SUCCESS), ephemeral=True)
 
     async def claim_channel(self, dest: commands.Context | discord.Interaction, channel: discord.VoiceChannel) -> None:
         user = dest.user if isinstance(dest, discord.Interaction) else dest.author
@@ -545,13 +547,12 @@ class Voice(commands.Cog):
         except discord.HTTPException:
             pass
         await self.bot.db.set_temp_owner(channel.id, user.id)
-        await self._reply(dest, embed=make_embed("Channel claimed", f"{user.mention} is now the owner of {channel.mention}.", color=SUCCESS), ephemeral=True)
+        await self._reply(dest, card=make_embed("Channel claimed", f"{user.mention} is now the owner of {channel.mention}.", color=SUCCESS), ephemeral=True)
 
     @commands.hybrid_group(name="vc", description="Control your temporary voice channel.", invoke_without_command=True)
     @commands.guild_only()
     async def vc(self, ctx: commands.Context) -> None:
-        await ctx.send(
-            embed=make_embed(
+        await ctx.send(view=(make_embed(
                 "Voice controls",
                 "These work on the temporary channel you own:\n"
                 "• `.vc lock` / `/vc lock` — only permitted members can join\n"
@@ -562,8 +563,7 @@ class Voice(commands.Cog):
                 "• `.vc permit @user` / `/vc permit` — allow someone in while locked\n"
                 "• `.vc claim` / `/vc claim` — take ownership if the owner left\n\n"
                 "A control panel is also posted in the channel's chat when it's created.",
-            )
-        )
+            )).to_layout())
 
     @vc.command(name="lock", description="Lock your temporary voice channel.")
     @commands.guild_only()
@@ -616,7 +616,7 @@ class Voice(commands.Cog):
     async def vc_claim(self, ctx: commands.Context) -> None:
         user = ctx.author
         if not isinstance(user, discord.Member) or user.voice is None or not isinstance(user.voice.channel, discord.VoiceChannel):
-            await ctx.send(embed=make_embed("Join first", "Join the temporary voice channel you want to claim.", color=DANGER), ephemeral=True)
+            await ctx.send(view=(make_embed("Join first", "Join the temporary voice channel you want to claim.", color=DANGER)).to_layout(), ephemeral=True)
             return
         await self.claim_channel(ctx, user.voice.channel)
 
@@ -640,7 +640,7 @@ class Voice(commands.Cog):
             extra = f" + {len(bots)} bot{'s' if len(bots) != 1 else ''}" if bots else ""
             lines.append(f"• {ch.mention} — **{len(hum)}**{extra}")
         if not lines:
-            await ctx.send(embed=make_embed("Voice stats", "Nobody is in a voice channel right now."))
+            await ctx.send(view=(make_embed("Voice stats", "Nobody is in a voice channel right now.")).to_layout())
             return
         description = f"**{total_humans}** member{'s' if total_humans != 1 else ''} in voice right now"
         if total_bots:
@@ -648,7 +648,7 @@ class Voice(commands.Cog):
         description += ".\n\n" + "\n".join(lines[:20])
         if len(lines) > 20:
             description += f"\n…and {len(lines) - 20} more channels."
-        await ctx.send(embed=make_embed("Voice stats", description))
+        await ctx.send(view=(make_embed("Voice stats", description)).to_layout())
 
 
 async def setup(bot: SocializeBot) -> None:
