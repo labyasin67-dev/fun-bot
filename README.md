@@ -29,11 +29,10 @@ Requires `discord.py>=2.6.0` (Components V2: `LayoutView`, `Container`, `TextDis
 ## Tests
 
 ```bash
-python tests/run_stub_tests.py   # no dependencies needed: stubs discord.py / aiosqlite / fastapi / aiohttp
-python -m pytest -q              # with dependencies installed (discord.py, aiosqlite, fastapi, ...)
+python -m pytest -q
 ```
 
-`tests/` were migrated to the V2 API: assertions check `card.image.url`, `card.footer.text`, `card.author_name`, and `card.fields[].name/value`, and fake channels capture `view=` (not `embed=`). `test_flag_game.py`, `test_game_ui.py`, and `test_end_game_message.py` run without a real Discord install (they stub `discord`); the other tests run under `tests/run_stub_tests.py`, which stubs `discord.py`, `aiosqlite`, `fastapi`, and `aiohttp`, so no dependencies need installing.
+`tests/` were migrated to the V2 API: assertions check `card.image.url`, `card.footer.text`, `card.author_name`, and `card.fields[].name/value`, and fake channels capture `view=` (not `embed=`). `test_flag_game.py`, `test_game_ui.py`, and `test_end_game_message.py` run without a real Discord install (they stub `discord`); the other tests need `discord.py`, `aiosqlite`, and `fastapi` installed.
 
 ## Deploy
 

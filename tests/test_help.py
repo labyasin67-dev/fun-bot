@@ -49,7 +49,7 @@ class HelpEmbedTests(unittest.TestCase):
         huge = "x" * 2500
         leftover = []
         import discord
-        from utils import embed as make_embed, embed
+        from utils import embed as make_embed
         e = make_embed("Help", "intro", footer=CREDIT)
         leftover = add_help_field(e, "Big", huge)
         for field in e.fields:

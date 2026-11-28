@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import discord
 
 from cogs.game_ui import clear_countdown
+from utils import text_layout
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -222,14 +223,19 @@ def clean_send_kwargs(kwargs: dict) -> dict:
 
 
 async def send_dest(dest: discord.Interaction | Any, **kwargs) -> discord.Message | None:
+    # clean_send_kwargs already converted embed/embeds/content into kwargs["view"];
+    # send that view directly instead of wrapping it in text_layout() again
+    # (text_layout takes a single text string, so the old call raised TypeError).
     kwargs = clean_send_kwargs(kwargs)
+    view = kwargs.pop("view", None)
     if isinstance(dest, discord.Interaction):
         if dest.response.is_done():
-            msg = await dest.followup.send(view=text_layout(**kwargs))
+            msg = await dest.followup.send(view=view, **kwargs)
             return msg  # type: ignore[return-value]
-        await dest.response.send_message(view=text_layout(**kwargs))
+        await dest.response.send_message(view=view, **kwargs)
         return await dest.original_response()
-    return await dest.send(view=text_layout(**kwargs))
+    kwargs.pop("ephemeral", None)  # channel sends cannot be ephemeral
+    return await dest.send(view=view, **kwargs)
 
 
 async def launch_channel_game(dest: discord.Interaction | Any, bot: Any, factory) -> ChannelGame | None:

@@ -9,7 +9,7 @@ import types
 import unittest
 
 import discord
-from utils import V2Card, text_layout, embed
+from utils import V2Card, text_layout
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import aiosqlite
+import time
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS guild_settings (
