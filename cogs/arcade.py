@@ -33,6 +33,7 @@ from cogs.sessions import (
     launch_channel_game,
     normalize_answer,
     send_dest,
+    send_file_message,
 )
 from utils import DANGER, WARNING, embed as make_embed, V2Card, text_layout
 from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
@@ -226,6 +227,10 @@ class GamesDropMenu(discord.ui.LayoutView):
 class ChatGuessGame(ChannelGame):
     """A timed 'type the answer in chat' game with an optional mid-round hint."""
 
+    # Defaults for objects built via __new__ (tests bypass __init__).
+    v1 = False
+    image_file = None
+
     def __init__(
         self,
         bot: SocializeBot,
@@ -243,6 +248,7 @@ class ChatGuessGame(ChannelGame):
         hint_at: int | None = 15,
         xp: int = DEFAULT_WIN_XP,
         match: str = "fuzzy",
+        v1: bool = False,
     ) -> None:
         super().__init__(bot, channel, host_id)
         self.title = title
@@ -256,6 +262,9 @@ class ChatGuessGame(ChannelGame):
         self.hint_at = hint_at
         self.xp = xp
         self.match = match
+        # V1 rendering (real discord.Embed): only flag / landmark / celebrity.
+        # Every other ChatGuessGame stays on Components V2.
+        self.v1 = v1
         self.message: discord.Message | None = None
         self.hinted = False
         self._hint_shown = False
@@ -291,39 +300,26 @@ class ChatGuessGame(ChannelGame):
                 host_avatar=self.host_avatar,
             )
         else:
-            # Image games: TextDisplay (title/prompt/hint) -> MediaGallery (photo, once)
-            # -> TextDisplay (timer + who started). Timer + starter leave the main
-            # text so they sit below the photo. Text-only games keep the old
-            # single-TextDisplay layout.
-            image_file = getattr(self, "image_file", None)
-            image_url = getattr(self, "image_url", None)
-            has_image = image_file is not None or bool(image_url)
             fields = []
             if self.hinted and self.hint:
                 fields.append(("💡 Hint", self.hint, False))
-            if not has_image and self.end_ts is not None:
+            if self.end_ts is not None:
                 fields.append(("Time left", f"⏳ Ends <t:{self.end_ts}:R>", False))
             e = game_embed(
                 self.title,
                 self.prompt,
                 emoji=emoji,
                 phase="hint" if self.hinted else "play",
-                host=None if has_image else self.host_name,
-                host_avatar=None if has_image else self.host_avatar,
+                host=self.host_name,
+                host_avatar=self.host_avatar,
                 fields=fields,
             )
-            if image_file is not None:
-                e.set_image_file(image_file)
-            elif image_url:
-                e.set_image(url=image_url)
-            if has_image:
-                parts = []
-                if self.end_ts is not None:
-                    parts.append(f"⏳ Ends <t:{self.end_ts}:R>")
-                if self.host_name:
-                    parts.append(f"Started by {self.host_name}")
-                if parts:
-                    e.set_bottom_text(text="\n".join(parts))
+        if self.image_url and phase in ("play", "hint"):
+            e.set_image(url=self.image_url)
+        elif self.v1 and self.image_file is not None and phase in ("play", "hint"):
+            # V1: the flag PNG rides along in files=[...] on the same message.
+            name = getattr(self.image_file, "filename", None) or "game.png"
+            e.set_image(url=f"attachment://{name}")
         return e
 
     def is_correct(self, text: str) -> bool:
@@ -341,19 +337,29 @@ class ChatGuessGame(ChannelGame):
             return
         self._hint_shown = self.hinted
         try:
-            await self.message.edit(view=(self._embed(phase="play")).to_layout())
+            if self.v1:
+                await self.message.edit(embed=self._embed(phase="play").to_embed())
+            else:
+                await self.message.edit(view=(self._embed(phase="play")).to_layout())
         except discord.HTTPException:
             pass
 
     async def begin(self, dest: commands.Context | discord.Interaction) -> None:
         self.host_name, self.host_avatar = host_details(dest, self.host_id)
         self.end_ts, _ = countdown_field(self.timeout)
-        file = getattr(self, "image_file", None)
-        if file is not None:
-            # Canonical pattern: the gallery references attachment://<filename>
-            # and the same File goes out in files=[...].
-            self.message = await send_dest(dest, embed=self._embed(phase="play"), files=[file])
+        if self.v1:
+            # V1: single message, embed + file together.
+            emb = self._embed(phase="play").to_embed()
+            if self.image_file is not None:
+                self.message = await send_dest(dest, embed=emb, files=[self.image_file], v1=True)
+            else:
+                self.message = await send_dest(dest, embed=emb, v1=True)
         else:
+            if self.image_file is not None:
+                try:
+                    await send_file_message(dest, self.image_file)
+                except Exception:
+                    log.warning("Could not send game image for %s", self.title, exc_info=True)
             self.message = await send_dest(dest, embed=self._embed(phase="play"))
         self.task = asyncio.create_task(self._timer())
 
@@ -376,7 +382,7 @@ class ChatGuessGame(ChannelGame):
             if self.finished:
                 return
             if self.message:
-                await end_game_message(self.message, self._embed(phase="timeout"))
+                await end_game_message(self.message, self._embed(phase="timeout"), v1=self.v1)
             await self.finish(result=f"⏰ Time's up! The answer was **{self.reveal}**.")
         except asyncio.CancelledError:
             return
@@ -397,10 +403,13 @@ class ChatGuessGame(ChannelGame):
             pass
         await award_xp(self.bot, message.author, message.channel, self.xp)
         if self.message:
-            await end_game_message(self.message, self._embed(phase="win", winner=message.author))
+            await end_game_message(self.message, self._embed(phase="win", winner=message.author), v1=self.v1)
         else:
             try:
-                await message.channel.send(view=(self._embed(phase="win", winner=message.author)).to_layout())
+                if self.v1:
+                    await message.channel.send(embed=self._embed(phase="win", winner=message.author).to_embed())
+                else:
+                    await message.channel.send(view=(self._embed(phase="win", winner=message.author)).to_layout())
             except discord.HTTPException:
                 pass
         await self.finish(result=f"🏆 {message.author.mention} won {self.title}! Answer: **{self.reveal}** (+{self.xp} XP)")
@@ -1836,6 +1845,7 @@ class Arcade(commands.Cog):
                 reveal=item["name"],
                 hint=f"They're known as a **{item.get('hint') or 'famous person'}**.",
                 image_url=item["url"],
+                v1=True,
             )
         await self._launch(dest, factory)
 
@@ -1852,6 +1862,7 @@ class Arcade(commands.Cog):
                 reveal=f"{item['name']}\n{location}",
                 hint=f"This landmark is in **{item['country']}**.",
                 image_url=item["url"],
+                v1=True,
             )
         await self._launch(dest, factory)
 
@@ -1953,6 +1964,7 @@ class Arcade(commands.Cog):
                     reveal=reveal,
                     hint=f"The name starts with **{item['name'][0].upper()}**.",
                     image_file=file,
+                    v1=True,
                 )
             log.warning("Flag image missing for %s (%s); falling back to text-only prompt", item["name"], code)
             reveal = item["name"] + (f" {emoji}" if emoji else "")
@@ -1963,6 +1975,7 @@ class Arcade(commands.Cog):
                 answers=answers,
                 reveal=reveal,
                 hint=f"The name starts with **{item['name'][0].upper()}**.",
+                v1=True,
             )
 
         await self._launch(dest, factory)

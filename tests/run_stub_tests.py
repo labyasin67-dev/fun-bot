@@ -76,6 +76,62 @@ def _make_discord():
 
     d.File = File
 
+    class Embed:
+        """Minimal discord.Embed stand-in so V1 (to_embed) is testable."""
+        def __init__(self, title=None, description=None, *, colour=None, color=None, url=None, timestamp=None):
+            self.title = title
+            self.description = description
+            self.colour = colour if colour is not None else color
+            self.color = self.colour
+            self.url = url
+            self.timestamp = timestamp
+            self.fields = []
+            self.footer = types.SimpleNamespace(text=None, icon_url=None)
+            self.thumbnail = types.SimpleNamespace(url=None)
+            self.image = types.SimpleNamespace(url=None)
+            self.author = types.SimpleNamespace(name=None, icon_url=None, url=None)
+
+        def set_footer(self, *, text=None, icon_url=None):
+            self.footer = types.SimpleNamespace(text=text, icon_url=icon_url)
+            return self
+
+        def set_thumbnail(self, *, url=None):
+            self.thumbnail = types.SimpleNamespace(url=url)
+            return self
+
+        def set_image(self, *, url=None):
+            self.image = types.SimpleNamespace(url=url)
+            return self
+
+        def set_author(self, *, name=None, icon_url=None, url=None):
+            self.author = types.SimpleNamespace(name=name, icon_url=icon_url, url=url)
+            return self
+
+        def add_field(self, *, name, value, inline=False):
+            self.fields.append(types.SimpleNamespace(name=name, value=value, inline=inline))
+            return self
+
+        def set_field_at(self, index, *, name, value, inline=False):
+            if 0 <= index < len(self.fields):
+                self.fields[index] = types.SimpleNamespace(name=name, value=value, inline=inline)
+            return self
+
+        def remove_field(self, index):
+            if 0 <= index < len(self.fields):
+                del self.fields[index]
+            return self
+
+        def copy(self):
+            e = Embed(title=self.title, description=self.description, colour=self.colour, url=self.url)
+            e.fields = [types.SimpleNamespace(name=f.name, value=f.value, inline=f.inline) for f in self.fields]
+            e.footer = types.SimpleNamespace(text=self.footer.text, icon_url=self.footer.icon_url)
+            e.thumbnail = types.SimpleNamespace(url=self.thumbnail.url)
+            e.image = types.SimpleNamespace(url=self.image.url)
+            e.author = types.SimpleNamespace(name=self.author.name, icon_url=self.author.icon_url, url=self.author.url)
+            return e
+
+    d.Embed = Embed
+
     class Object(_Base):
         def __init__(self, id):
             self.id = int(id)

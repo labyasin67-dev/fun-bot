@@ -165,8 +165,12 @@ def dest_user(dest: discord.Interaction | Any) -> discord.abc.User:
     return dest.user if isinstance(dest, discord.Interaction) else dest.author
 
 
-async def end_game_message(message, result_card, view=None) -> None:
-    """Disable the game's controls, then post the result as a separate V2 card."""
+async def end_game_message(message, result_card, view=None, *, v1=False) -> None:
+    """Disable the game's controls, then post the result as a separate message.
+
+    V2 (default): result as a V2 card (view=...).
+    V1 (flag / landmark / celebrity): result as a real discord.Embed (embed=...).
+    """
     if view is not None:
         from cogs.components_v2 import disable_all_buttons
         disable_all_buttons(view)
@@ -177,8 +181,15 @@ async def end_game_message(message, result_card, view=None) -> None:
     try:
         image_url = getattr(getattr(result_card, "image", None), "url", None)
         if image_url and (image_url.startswith("attachment://") or "cdn.discordapp.com" in image_url):
-            result_card.set_image(url=None)
-        await message.channel.send(view=result_card.to_layout() if hasattr(result_card, "to_layout") else result_card)
+            try:
+                result_card.set_image(url=None)
+            except Exception:
+                pass
+        if v1:
+            embed = result_card.to_embed() if hasattr(result_card, "to_embed") else result_card
+            await message.channel.send(embed=embed)
+        else:
+            await message.channel.send(view=result_card.to_layout() if hasattr(result_card, "to_layout") else result_card)
     except Exception:
         pass
 
@@ -223,16 +234,39 @@ def clean_send_kwargs(kwargs: dict) -> dict:
 
 
 async def send_dest(dest: discord.Interaction | Any, **kwargs) -> discord.Message | None:
-    kwargs = clean_send_kwargs(kwargs)
+    v1 = kwargs.pop("v1", False)
+    if v1:
+        # V1: convert any V2Card to a real discord.Embed and pass
+        # embed / view / files through untouched (no V2 conversion).
+        embed_val = kwargs.pop("embed", None)
+        if embed_val is not None:
+            kwargs["embed"] = embed_val.to_embed() if hasattr(embed_val, "to_embed") else embed_val
+        embeds_val = kwargs.pop("embeds", None)
+        if embeds_val is not None:
+            kwargs["embeds"] = [e.to_embed() if hasattr(e, "to_embed") else e for e in embeds_val]
+        for key in ("file", "files", "attachments"):
+            if kwargs.get(key, ...) is None:
+                kwargs.pop(key, None)
+    else:
+        kwargs = clean_send_kwargs(kwargs)
     view = kwargs.pop("view", None)
+    embed = kwargs.pop("embed", None)
+    embeds = kwargs.pop("embeds", None)
+    send_kwargs = dict(kwargs)
+    if view is not None:
+        send_kwargs["view"] = view
+    if embed is not None:
+        send_kwargs["embed"] = embed
+    if embeds is not None:
+        send_kwargs["embeds"] = embeds
     if isinstance(dest, discord.Interaction):
         if dest.response.is_done():
-            msg = await dest.followup.send(view=view, **kwargs)
+            msg = await dest.followup.send(**send_kwargs)
             return msg  # type: ignore[return-value]
-        await dest.response.send_message(view=view, **kwargs)
+        await dest.response.send_message(**send_kwargs)
         return await dest.original_response()
-    kwargs.pop("ephemeral", None)
-    return await dest.send(view=view, **kwargs)
+    send_kwargs.pop("ephemeral", None)
+    return await dest.send(**send_kwargs)
 
 
 async def send_file_message(dest, file):
@@ -243,17 +277,6 @@ async def send_file_message(dest, file):
         await dest.response.send_message(file=file)
         return await dest.original_response()
     return await dest.send(file=file)
-
-
-async def send_text_message(dest, content):
-    """Send a plain-text-only message."""
-    if isinstance(dest, discord.Interaction):
-        if dest.response.is_done():
-            m = await dest.followup.send(content=content)
-            return m
-        await dest.response.send_message(content=content)
-        return await dest.original_response()
-    return await dest.send(content=content)
 
 
 async def launch_channel_game(dest: discord.Interaction | Any, bot: Any, factory) -> ChannelGame | None:

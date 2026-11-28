@@ -180,5 +180,70 @@ class SendFileMessageTests(unittest.IsolatedAsyncioTestCase):
         await sessions.send_file_message(dest, marker)
         self.assertIs(dest.followup.sent[0].get("file"), marker)
 
+
+class ToEmbedTests(unittest.TestCase):
+    def test_to_embed_copies_content(self):
+        card = V2Card(title="Flag", description="Which country?", color=0x123456)
+        card.set_footer(text="Started by Host")
+        card.set_image(url="attachment://bd.png")
+        card.add_field(name="Hint", value="Starts with B.", inline=False)
+        card.set_author(name="Host", icon_url="https://example.com/a.png")
+        emb = card.to_embed()
+        self.assertEqual(emb.title, "Flag")
+        self.assertEqual(emb.description, "Which country?")
+        self.assertEqual(emb.footer.text, "Started by Host")
+        self.assertEqual(emb.image.url, "attachment://bd.png")
+        self.assertEqual(len(emb.fields), 1)
+        self.assertEqual(emb.fields[0].name, "Hint")
+        self.assertEqual(emb.author.name, "Host")
+
+
+class SendDestV1Tests(unittest.IsolatedAsyncioTestCase):
+    async def test_v1_sends_embed_not_view(self):
+        dest = FakeDest()
+        card = V2Card(title="Flag", description="Which country?")
+        await sessions.send_dest(dest, embed=card, v1=True)
+        self.assertEqual(len(dest.sent), 1)
+        self.assertIn("embed", dest.sent[0])
+        self.assertNotIn("view", dest.sent[0])
+        self.assertEqual(dest.sent[0]["embed"].title, "Flag")
+
+    async def test_v1_passes_files_through(self):
+        dest = FakeDest()
+        card = V2Card(title="Flag", description="Which country?")
+        marker = object()
+        await sessions.send_dest(dest, embed=card, files=[marker], v1=True)
+        self.assertIs(dest.sent[0].get("files")[0], marker)
+        self.assertIn("embed", dest.sent[0])
+
+    async def test_v2_still_sends_view(self):
+        dest = FakeDest()
+        card = V2Card(title="Games", description="Pick a game")
+        await sessions.send_dest(dest, embed=card)
+        self.assertIn("view", dest.sent[0])
+        self.assertNotIn("embed", dest.sent[0])
+
+
+class EndGameMessageV1Tests(unittest.IsolatedAsyncioTestCase):
+    async def test_v1_posts_result_as_embed(self):
+        class FakeChannel:
+            def __init__(self):
+                self.sent = []
+            async def send(self, *a, **k):
+                self.sent.append(k)
+        class FakeMessage:
+            def __init__(self, channel):
+                self.channel = channel
+            async def edit(self, *a, **k):
+                pass
+        channel = FakeChannel()
+        message = FakeMessage(channel)
+        card = V2Card(title="Flag", description="Nobody got it.")
+        await sessions.end_game_message(message, card, v1=True)
+        self.assertEqual(len(channel.sent), 1)
+        self.assertIn("embed", channel.sent[0])
+        self.assertNotIn("view", channel.sent[0])
+        self.assertEqual(channel.sent[0]["embed"].title, "Flag")
+
 if __name__ == "__main__":
     unittest.main()

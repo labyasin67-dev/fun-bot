@@ -52,16 +52,16 @@ class FunGifTests(unittest.IsolatedAsyncioTestCase):
         await cog._do_action(ctx,"slap",FakeMember(20,"Target")); self.assertEqual(len(ctx.sent),1); return ctx.sent[0]
     async def test_retry_after_404(self):
         cog=self._cog([(404,b""),(200,GIF_BYTES)]); ctx=FakeCtx(); sent=await self._run(cog,ctx)
-        self.assertGreaterEqual(cog._session.calls,2); s=collect_strings(sent.get("view"))
-        self.assertTrue(any(x.startswith("http") for x in s)); self.assertNotIn("file",sent)
+        self.assertGreaterEqual(cog._session.calls,2); s=collect_strings(sent.get("embed"))
+        self.assertTrue(any(x.startswith("http") for x in s)); self.assertNotIn("file",sent); self.assertNotIn("view",sent); self.assertIn("embed",sent)
         self.assertFalse(any("attachment://" in x for x in s))
     async def test_non_gif_rejected_then_retries(self):
         cog=self._cog([(200,HTML_BYTES),(200,LFS_BYTES),(200,GIF_BYTES)]); ctx=FakeCtx(); sent=await self._run(cog,ctx)
-        self.assertGreaterEqual(cog._session.calls,3); s=collect_strings(sent.get("view"))
+        self.assertGreaterEqual(cog._session.calls,3); s=collect_strings(sent.get("embed")); self.assertNotIn("view",sent); self.assertIn("embed",sent)
         self.assertTrue(any(x.startswith("http") for x in s))
     async def test_all_fail_still_sends_url(self):
         cog=self._cog([(404,b"")]); ctx=FakeCtx(); sent=await self._run(cog,ctx)
-        s=collect_strings(sent.get("view")); self.assertTrue(any(x.startswith("http") for x in s))
+        s=collect_strings(sent.get("embed")); self.assertTrue(any(x.startswith("http") for x in s)); self.assertNotIn("view",sent); self.assertIn("embed",sent)
         self.assertFalse(any("Failed to load" in x for x in s))
     async def test_prefix_no_ephemeral(self):
         cog=self._cog([]); ctx=FakeCtx(interaction=None); await cog._do_action(ctx,"slap",None)

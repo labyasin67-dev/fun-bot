@@ -48,8 +48,6 @@ class V2Card:
         self.footer = _Footer(text=footer) if footer else _Footer()
         self.thumbnail = _Media()
         self.image = _Media()
-        self.image_file = None
-        self.bottom_text = None
         self.author_name = None
         self.author_icon_url = None
         self.author_url = None
@@ -64,17 +62,6 @@ class V2Card:
 
     def set_image(self, *, url=None):
         self.image = _Media(url=url)
-        return self
-
-    def set_image_file(self, file):
-        """Local image: keep the discord.File; to_layout() references it by
-        attachment://<filename> and the caller sends the same File in files=[...]."""
-        self.image_file = file
-        return self
-
-    def set_bottom_text(self, *, text=None):
-        """Second TextDisplay rendered AFTER the image (image games: timer + who started)."""
-        self.bottom_text = text
         return self
 
     def set_author(self, *, name=None, icon_url=None, url=None):
@@ -103,12 +90,40 @@ class V2Card:
         c.footer = _Footer(text=self.footer.text, icon_url=self.footer.icon_url)
         c.thumbnail = _Media(url=self.thumbnail.url)
         c.image = _Media(url=self.image.url)
-        c.image_file = self.image_file
-        c.bottom_text = self.bottom_text
         c.author_name = self.author_name
         c.author_icon_url = self.author_icon_url
         c.author_url = self.author_url
         return c
+
+    def to_embed(self):
+        """V1: convert this card to a real discord.Embed with the same content.
+
+        Used only by the commands that went back to V1 (flag, landmark,
+        celebrity, fun). Everything else keeps rendering via to_layout().
+        """
+        colour = self.color
+        if colour is not None and not isinstance(colour, discord.Colour):
+            try:
+                colour = discord.Colour(colour)
+            except Exception:
+                colour = None
+        e = discord.Embed(
+            title=self.title,
+            description=self.description,
+            colour=colour,
+            url=self.url,
+        )
+        if self.author_name or self.author_icon_url or self.author_url:
+            e.set_author(name=self.author_name, icon_url=self.author_icon_url, url=self.author_url)
+        if self.thumbnail.url:
+            e.set_thumbnail(url=self.thumbnail.url)
+        if self.image.url:
+            e.set_image(url=self.image.url)
+        for f in self.fields:
+            e.add_field(name=f.name, value=f.value, inline=f.inline)
+        if self.footer.text or self.footer.icon_url:
+            e.set_footer(text=self.footer.text, icon_url=self.footer.icon_url)
+        return e
 
     def _text(self):
         parts = []
@@ -160,27 +175,9 @@ class V2Card:
         else:
             if text:
                 container_children.append(TextDisplay(text))
-        # MediaGalleryItem is exported top-level as discord.MediaGalleryItem
-        # (from discord.components), NOT as discord.ui.MediaGalleryItem.
-        # Resolving from discord.ui returns None in real discord.py and the
-        # gallery was silently skipped (tests masked it: the stub defines it
-        # under discord.ui). Prefer top-level, fall back to discord.ui.
-        if MediaGalleryItem is None:
-            MediaGalleryItem = getattr(discord, "MediaGalleryItem", None)
-        if self.image_file is not None and MediaGallery is not None and MediaGalleryItem is not None:
-            try:
-                name = getattr(self.image_file, "filename", None) or "game.png"
-                container_children.append(MediaGallery(MediaGalleryItem(f"attachment://{name}")))
-            except Exception:
-                pass
-        elif self.image.url and MediaGallery is not None and MediaGalleryItem is not None:
+        if self.image.url and MediaGallery is not None and MediaGalleryItem is not None:
             try:
                 container_children.append(MediaGallery(MediaGalleryItem(self.image.url)))
-            except Exception:
-                pass
-        if self.bottom_text:
-            try:
-                container_children.append(TextDisplay(self.bottom_text))
             except Exception:
                 pass
         # Accent colour: Container(accent_colour=...)
