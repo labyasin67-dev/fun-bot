@@ -62,6 +62,8 @@ EXTENSIONS = (
     "cogs.levels_switch",
     "cogs.audit_logs",
     "cogs.afk",
+    "cogs.packages",
+    "cogs.anonymous",
 )
 
 

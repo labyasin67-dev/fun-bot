@@ -894,3 +894,37 @@ class FunCommands(commands.Cog):
 
 async def setup(bot: SocializeBot) -> None:
     await bot.add_cog(FunCommands(bot))
+
+# --- Minimal retaliate view (merged final) ---
+try:
+    import discord as _discord
+    class FunRetaliateView(_discord.ui.View):
+        def __init__(self, target_id, callback):
+            super().__init__(timeout=300)
+            self.target_id=target_id; self._cb=callback; self.used=False
+            btn=_discord.ui.Button(label="↩️ Slap back", style=_discord.ButtonStyle.secondary, row=0)
+            async def _on(interaction):
+                if interaction.user.id!=self.target_id:
+                    await interaction.response.send_message("Only the tagged person can use this.", ephemeral=True); return
+                if self.used:
+                    await interaction.response.send_message("Already used.", ephemeral=True); return
+                self.used=True; btn.disabled=True; btn.label="Used"
+                try: await interaction.response.edit_message(view=self)
+                except Exception: pass
+                try: await self._cb(interaction)
+                except Exception: pass
+            btn.callback=_on
+            self.add_item(btn)
+    def resolve_reply_target(ctx):
+        try:
+            ref=getattr(getattr(ctx, "message", None), "reference", None)
+            if ref and getattr(ref, "resolved", None) is not None:
+                return getattr(ref.resolved, "author", None)
+            if ref and getattr(ref, "message_id", None):
+                import asyncio as _a
+                # sync fallback not possible here - return None, caller will fetch if async
+                return None
+        except Exception: return None
+        return None
+except Exception:
+    pass

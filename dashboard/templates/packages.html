@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Packages · {{ guild.name }}{% endblock %}
+{% block body %}
+<div class="page-head">{{ ui.cat_icon('packages') }}<div><h1 class="page-title">Packages</h1>
+<p class="lede">One package per server. The same status shows in Discord (<code>.package</code>) and here — cross-platform, one source of truth.</p></div></div>
+
+<div class="uk-card card">
+  <h2>Current package</h2>
+  {% if status.has_package %}
+    <p><strong>{{ status.emoji }} {{ status.name }}</strong></p>
+    <p>{{ status.bar }} {{ status.time_left }}</p>
+    {% if status.ends_at %}
+      <p class="faint">Ends <span data-ts="{{ status.ends_at }}">{{ status.ends_at }}</span> · Started <span data-ts="{{ status.starts_at }}">{{ status.starts_at }}</span></p>
+    {% else %}
+      <p class="faint">Never expires.</p>
+    {% endif %}
+    {% if status.is_trial %}<p class="faint">🧪 Trial — one per server, can't be chained.</p>{% endif %}
+    {% if status.note %}<p class="faint">Note: {{ status.note }}</p>{% endif %}
+  {% else %}
+    <p><strong>🆓 Free</strong> — no package on this server.</p>
+    <p class="faint">Ask the bot owner for a trial, or if you manage this server, claim your one trial in Discord with <code>.package trial 7</code>.</p>
+  {% endif %}
+</div>
+
+{% if is_owner %}
+<div class="uk-card card" style="margin-top:16px;">
+  <h2>Owner — grant / revoke</h2>
+  <p class="faint">Only the bot owner can do this. Granting replaces the current package (old one is kept in history as “replaced”). Trials are one-per-server and are enforced — if this server already used a trial, grant a paid package instead.</p>
+  <form method="post" style="display:flex; gap:8px; flex-wrap:wrap; align-items:end;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="grant">
+    <label>Package
+      <select name="package">
+        {% for key, d in package_defs.items() %}
+          <option value="{{ key }}">{{ d.emoji }} {{ d.name }} — {% if d.days is none %}Lifetime{% else %}{{ d.days }} days{% endif %}{% if d.is_trial %} (trial){% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Grant package</button>
+  </form>
+  {% if status.has_package %}
+  <form method="post" style="margin-top:10px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="revoke">
+    <button class="uk-btn uk-btn-danger btn" type="submit">Revoke current package</button>
+  </form>
+  {% endif %}
+</div>
+{% else %}
+<div class="uk-card card" style="margin-top:16px;">
+  <h2>All packages</h2>
+  <p class="faint">Only the bot owner can grant from here. Server admins can claim their one trial in Discord.</p>
+  <ul>
+    {% for key, d in package_defs.items() %}
+      <li>{{ d.emoji }} <strong>{{ d.name }}</strong> — {% if d.days is none %}Lifetime{% else %}{{ d.days }} days{% endif %} — {{ d.tagline }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="uk-card card" style="margin-top:16px;">
+  <h2>History</h2>
+  {% if history %}
+    <ul>
+      {% for r in history %}
+        <li><strong>{{ r["action"]|capitalize }}</strong> {{ package_defs.get(r["package_key"]).name if package_defs.get(r["package_key"]) else r["package_key"] }} — <span data-ts="{{ r["created_at"] }}">{{ r["created_at"] }}</span>{% if r["by_id"] %} (by {{ r["by_id"] }}){% endif %}{% if r["note"] %} — {{ r["note"] }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="faint">No package history for this server yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -15,6 +15,14 @@ from discord import app_commands
 from discord.ext import commands
 
 from cogs import banks
+try:
+    from cogs.wordbank import answers_for as _word_answers, validate_word as _validate_word, random_rule_with_answers as _random_word_rule
+    from cogs.wordbank import WORD_RULES as _WORDBANK_RULES
+except Exception:
+    _word_answers = None
+    _validate_word = None
+    _random_word_rule = None
+    _WORDBANK_RULES = None
 from cogs.game_ui import (
     DEFAULT_PLAYERS,
     countdown_field,
@@ -57,7 +65,22 @@ def host_details(dest: Any, host_id: int) -> tuple[str | None, str | None]:
 
 
 def flag_emoji(code: str) -> str | None:
-    """Convert an ISO 3166-1 alpha-2 code to its regional-indicator flag emoji."""
+    """Convert a country code to its flag emoji. Handles ISO 2-letter codes plus subdivisions."""
+    _extra = {
+        "gb-eng": "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F",
+        "gb-sct": "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F",
+        "gb-wls": "\U0001F3F4\U000E0067\U000E0062\U000E0077\U000E006C\U000E0073\U000E007F",
+        "gb-nir": "\U0001F1EC\U0001F1E7",
+        "eu": "\U0001F1EA\U0001F1FA",
+        "xk": "\U0001F1FD\U0001F1F0",
+        "ac": "\U0001F1E6\U0001F1E8",
+        "ta": "\U0001F1F9\U0001F1E6",
+        "dg": "\U0001F1E9\U0001F1EC",
+        "cat": "\U0001F1EA\U0001F1F8",
+        "eus": "\U0001F1EA\U0001F1F8",
+    }
+    if code in _extra:
+        return _extra[code]
     if len(code) != 2 or not code.isalpha():
         return None
     offset = 0x1F1E6 - ord("A")
@@ -430,8 +453,18 @@ class WordRuleGame(ChannelGame):
         self.host_avatar: str | None = None
 
     def valid(self, text: str) -> bool:
+        # Exhaustive word-bank validation: word must be in the bank AND
+        # satisfy the rule. answers_for(kind, payload) is the full answer set.
         word = normalize_answer(text)
-        if not word or " " in word or word not in self.words:
+        if not word or " " in word:
+            return False
+        # Prefer the indexed wordbank (covers all kinds, incl. has_double etc.)
+        if _validate_word is not None:
+            try:
+                return _validate_word(word, self.kind, self.payload, self.words)
+            except Exception:
+                pass
+        if word not in self.words:
             return False
         if self.kind == "startswith":
             return word.startswith(self.payload)
@@ -447,7 +480,27 @@ class WordRuleGame(ChannelGame):
         if self.kind == "startlen":
             start, length = self.payload.split("|")
             return word.startswith(start) and len(word) == int(length)
+        if self.kind == "has_double":
+            return self.payload in word
+        if self.kind == "vowel_count":
+            try:
+                return sum(1 for c in word if c in "aeiou") == int(self.payload)
+            except ValueError:
+                return False
+        if self.kind == "starts_vowel":
+            return (word[0] in "aeiou") if self.payload == "vowel" else (word[0] not in "aeiou")
+        if self.kind == "ends_vowel":
+            return (word[-1] in "aeiou") if self.payload == "vowel" else (word[-1] not in "aeiou")
         return False
+
+    def all_answers(self) -> list[str]:
+        """Every valid answer for this round (exhaustive, not random)."""
+        if _word_answers is not None:
+            try:
+                return _word_answers(self.kind, self.payload, self.words)
+            except Exception:
+                pass
+        return []
 
     async def begin(self, dest) -> None:
         self.host_name, self.host_avatar = host_details(dest, self.host_id)
@@ -459,7 +512,7 @@ class WordRuleGame(ChannelGame):
     def _play_embed(self) -> V2Card:
         return game_embed(
             "Word",
-            f"{self.prompt}\n\nFirst valid English word wins.",
+            f"{self.prompt}\nFirst valid English word wins.",
             emoji="<:word_blocks:1576260021572862112>",
             phase="play",
             host=self.host_name,
@@ -748,7 +801,7 @@ class DiceDuelGame(ChannelGame):
         await award_xp(self.bot, winner, self.channel, DEFAULT_WIN_XP)
         e = result_embed(
             "Dice Roll Duel",
-            f"{a.mention} rolled **{ra}**.\n{b.mention} rolled **{rb}**.\n\n{winner.mention} wins!",
+            f"{a.mention} rolled **{ra}**.\n{b.mention} rolled **{rb}**.\n{winner.mention} wins!",
             emoji="<:two_dices:1576260018741842052>",
             phase="win",
             xp=DEFAULT_WIN_XP,
@@ -1153,7 +1206,7 @@ class SequenceHuntGame(ChannelGame):
             count = len(self.failed)
             fields.append(("Out", f"{count} player{'s' if count != 1 else ''} out", True))
         if show_sequence:
-            description = f"Remember this order:\n\n# {self._seq_text()}"
+            description = f"Remember this order:\n# {self._seq_text()}"
         else:
             description = "Repeat the sequence by pressing the buttons in order. First to finish wins."
             if self.end_ts is not None:
@@ -1332,7 +1385,7 @@ class HiLoGame(ChannelGame):
         if over:
             body = f"The next number was **{self.next_number}** (current was {self.current}).\nStreak: **{self.streak}**."
             if wrong:
-                body = f"{wrong}\n\n" + body
+                body = f"{wrong}\n" + body
             return game_embed(
                 title or "HILO over",
                 body,
@@ -1347,7 +1400,7 @@ class HiLoGame(ChannelGame):
             fields.append(("Time left", f"⏳ Ends <t:{self.end_ts}:R>", False))
         return game_embed(
             "HILO",
-            f"The number is **{self.current}**.\nWill the next number (1–100) be higher or lower?\n\nStreak: **{self.streak}**",
+            f"The number is **{self.current}**.\nWill the next number (1–100) be higher or lower?\nStreak: **{self.streak}**",
             emoji="<:hilo_cards:1576259981890818109>",
             phase="play",
             host=self.host_name,
@@ -1588,7 +1641,7 @@ class RedLightGame(ChannelGame):
             lines.append(f"• {self.names.get(uid, uid)} — **{score}**{mark}")
         body = light
         if lines:
-            body += "\n\n" + "\n".join(lines)
+            body += "\n" + "\n".join(lines)
         fields = []
         if self.end_ts is not None:
             fields.append(("Time left", f"⏳ Ends <t:{self.end_ts}:R>", False))
@@ -1889,7 +1942,7 @@ class Arcade(commands.Cog):
             return ChatGuessGame(
                 bot, channel, host_id,
                 title="Capital Scramble",
-                prompt=f"Unscramble this capital city:\n# {mixed}\n\nHint: it's the capital of **{country}**.",
+                prompt=f"Unscramble this capital city:\n# {mixed}\nHint: it's the capital of **{country}**.",
                 answers=answers,
                 reveal=f"{capital}, {country}",
                 hint=None,
@@ -1911,7 +1964,7 @@ class Arcade(commands.Cog):
             return ChatGuessGame(
                 bot, channel, host_id,
                 title="Missing Emoji",
-                prompt=f"Full set:\n{' '.join(seq)}\n\nOne is missing here:\n{' '.join(shown)}\n\nType the missing emoji.",
+                prompt=f"Full set:\n{' '.join(seq)}\nOne is missing here:\n{' '.join(shown)}\nType the missing emoji.",
                 answers=[missing],
                 reveal=missing,
                 hint=None,
@@ -1932,7 +1985,7 @@ class Arcade(commands.Cog):
             return ChatGuessGame(
                 bot, channel, host_id,
                 title="Emoji Equation",
-                prompt=f"{prompt}\n\nType the number.",
+                prompt=f"{prompt}\nType the number.",
                 answers=answers,
                 reveal=f"{answers[0]}\n{explanation}",
                 hint=None,
@@ -1989,7 +2042,7 @@ class Arcade(commands.Cog):
             return ChatGuessGame(
                 bot, channel, host_id,
                 title="Language",
-                prompt=f"Which language is this?\n\n**{phrase}**",
+                prompt=f"Which language is this?\n**{phrase}**",
                 answers=answers,
                 reveal=reveal,
                 hint=f"It starts with **{reveal[0].upper()}**.",
@@ -1997,7 +2050,13 @@ class Arcade(commands.Cog):
         await self._launch(dest, factory)
 
     async def _start_word(self, dest) -> None:
-        prompt, kind, payload = random.choice(banks.WORD_RULES)
+        # Word bank: pick a rule that is guaranteed to have many answers.
+        # _random_word_rule() draws from WORD_RULES (generated from the index),
+        # so every question has >=15 valid answers — never a random dead-end.
+        if _random_word_rule is not None:
+            prompt, kind, payload = _random_word_rule()
+        else:
+            prompt, kind, payload = random.choice(banks.WORD_RULES)
         def factory(bot, channel, host_id):
             return WordRuleGame(bot, channel, host_id, prompt, kind, payload, self._words)
         await self._launch(dest, factory)

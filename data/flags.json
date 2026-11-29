@@ -46,7 +46,7 @@
   {
     "name": "Spain",
     "aliases": [
-      "España",
+      "Espa\u00f1a",
       "Espana"
     ],
     "code": "es",
@@ -101,7 +101,7 @@
   {
     "name": "Mexico",
     "aliases": [
-      "México",
+      "M\u00e9xico",
       "Mexico"
     ],
     "code": "mx",
@@ -211,7 +211,7 @@
   {
     "name": "Turkey",
     "aliases": [
-      "Türkiye",
+      "T\u00fcrkiye",
       "Turkiye"
     ],
     "code": "tr",
@@ -305,12 +305,6 @@
     ],
     "code": "ae",
     "url": "http://flags.ox3.in/svg/ae.svg"
-  },
-  {
-    "name": "Israel",
-    "aliases": [],
-    "code": "il",
-    "url": "http://flags.ox3.in/svg/il.svg"
   },
   {
     "name": "Thailand",
@@ -436,5 +430,1096 @@
     ],
     "code": "va",
     "url": "http://flags.ox3.in/svg/va.svg"
+  },
+  {
+    "name": "Andorra",
+    "aliases": [
+      "AD"
+    ],
+    "code": "ad",
+    "url": "http://flags.ox3.in/svg/ad.svg"
+  },
+  {
+    "name": "Afghanistan",
+    "aliases": [
+      "AF"
+    ],
+    "code": "af",
+    "url": "http://flags.ox3.in/svg/af.svg"
+  },
+  {
+    "name": "Antigua and Barbuda",
+    "aliases": [
+      "AG",
+      "Antigua"
+    ],
+    "code": "ag",
+    "url": "http://flags.ox3.in/svg/ag.svg"
+  },
+  {
+    "name": "Albania",
+    "aliases": [
+      "AL"
+    ],
+    "code": "al",
+    "url": "http://flags.ox3.in/svg/al.svg"
+  },
+  {
+    "name": "Armenia",
+    "aliases": [
+      "AM"
+    ],
+    "code": "am",
+    "url": "http://flags.ox3.in/svg/am.svg"
+  },
+  {
+    "name": "Angola",
+    "aliases": [
+      "AO"
+    ],
+    "code": "ao",
+    "url": "http://flags.ox3.in/svg/ao.svg"
+  },
+  {
+    "name": "Azerbaijan",
+    "aliases": [
+      "AZ"
+    ],
+    "code": "az",
+    "url": "http://flags.ox3.in/svg/az.svg"
+  },
+  {
+    "name": "Bosnia and Herzegovina",
+    "aliases": [
+      "BA",
+      "Bosnia"
+    ],
+    "code": "ba",
+    "url": "http://flags.ox3.in/svg/ba.svg"
+  },
+  {
+    "name": "Barbados",
+    "aliases": [
+      "BB"
+    ],
+    "code": "bb",
+    "url": "http://flags.ox3.in/svg/bb.svg"
+  },
+  {
+    "name": "Burkina Faso",
+    "aliases": [
+      "BF"
+    ],
+    "code": "bf",
+    "url": "http://flags.ox3.in/svg/bf.svg"
+  },
+  {
+    "name": "Bulgaria",
+    "aliases": [
+      "BG"
+    ],
+    "code": "bg",
+    "url": "http://flags.ox3.in/svg/bg.svg"
+  },
+  {
+    "name": "Bahrain",
+    "aliases": [
+      "BH"
+    ],
+    "code": "bh",
+    "url": "http://flags.ox3.in/svg/bh.svg"
+  },
+  {
+    "name": "Burundi",
+    "aliases": [
+      "BI"
+    ],
+    "code": "bi",
+    "url": "http://flags.ox3.in/svg/bi.svg"
+  },
+  {
+    "name": "Benin",
+    "aliases": [
+      "BJ"
+    ],
+    "code": "bj",
+    "url": "http://flags.ox3.in/svg/bj.svg"
+  },
+  {
+    "name": "Brunei",
+    "aliases": [
+      "BN",
+      "Brunei Darussalam"
+    ],
+    "code": "bn",
+    "url": "http://flags.ox3.in/svg/bn.svg"
+  },
+  {
+    "name": "Bolivia",
+    "aliases": [
+      "BO"
+    ],
+    "code": "bo",
+    "url": "http://flags.ox3.in/svg/bo.svg"
+  },
+  {
+    "name": "Bahamas",
+    "aliases": [
+      "BS"
+    ],
+    "code": "bs",
+    "url": "http://flags.ox3.in/svg/bs.svg"
+  },
+  {
+    "name": "Bhutan",
+    "aliases": [
+      "BT"
+    ],
+    "code": "bt",
+    "url": "http://flags.ox3.in/svg/bt.svg"
+  },
+  {
+    "name": "Botswana",
+    "aliases": [
+      "BW"
+    ],
+    "code": "bw",
+    "url": "http://flags.ox3.in/svg/bw.svg"
+  },
+  {
+    "name": "Belarus",
+    "aliases": [
+      "BY"
+    ],
+    "code": "by",
+    "url": "http://flags.ox3.in/svg/by.svg"
+  },
+  {
+    "name": "Belize",
+    "aliases": [
+      "BZ"
+    ],
+    "code": "bz",
+    "url": "http://flags.ox3.in/svg/bz.svg"
+  },
+  {
+    "name": "Democratic Republic of the Congo",
+    "aliases": [
+      "CD",
+      "Congo-Kinshasa",
+      "DR Congo"
+    ],
+    "code": "cd",
+    "url": "http://flags.ox3.in/svg/cd.svg"
+  },
+  {
+    "name": "Central African Republic",
+    "aliases": [
+      "CF"
+    ],
+    "code": "cf",
+    "url": "http://flags.ox3.in/svg/cf.svg"
+  },
+  {
+    "name": "Republic of the Congo",
+    "aliases": [
+      "CG",
+      "Congo-Brazzaville",
+      "Congo"
+    ],
+    "code": "cg",
+    "url": "http://flags.ox3.in/svg/cg.svg"
+  },
+  {
+    "name": "Cameroon",
+    "aliases": [
+      "CM"
+    ],
+    "code": "cm",
+    "url": "http://flags.ox3.in/svg/cm.svg"
+  },
+  {
+    "name": "Costa Rica",
+    "aliases": [
+      "CR"
+    ],
+    "code": "cr",
+    "url": "http://flags.ox3.in/svg/cr.svg"
+  },
+  {
+    "name": "Cape Verde",
+    "aliases": [
+      "CV",
+      "Cabo Verde"
+    ],
+    "code": "cv",
+    "url": "http://flags.ox3.in/svg/cv.svg"
+  },
+  {
+    "name": "Cyprus",
+    "aliases": [
+      "CY"
+    ],
+    "code": "cy",
+    "url": "http://flags.ox3.in/svg/cy.svg"
+  },
+  {
+    "name": "Djibouti",
+    "aliases": [
+      "DJ"
+    ],
+    "code": "dj",
+    "url": "http://flags.ox3.in/svg/dj.svg"
+  },
+  {
+    "name": "Dominica",
+    "aliases": [
+      "DM"
+    ],
+    "code": "dm",
+    "url": "http://flags.ox3.in/svg/dm.svg"
+  },
+  {
+    "name": "Dominican Republic",
+    "aliases": [
+      "DO"
+    ],
+    "code": "do",
+    "url": "http://flags.ox3.in/svg/do.svg"
+  },
+  {
+    "name": "Algeria",
+    "aliases": [
+      "DZ"
+    ],
+    "code": "dz",
+    "url": "http://flags.ox3.in/svg/dz.svg"
+  },
+  {
+    "name": "Ecuador",
+    "aliases": [
+      "EC"
+    ],
+    "code": "ec",
+    "url": "http://flags.ox3.in/svg/ec.svg"
+  },
+  {
+    "name": "Estonia",
+    "aliases": [
+      "EE"
+    ],
+    "code": "ee",
+    "url": "http://flags.ox3.in/svg/ee.svg"
+  },
+  {
+    "name": "Eritrea",
+    "aliases": [
+      "ER"
+    ],
+    "code": "er",
+    "url": "http://flags.ox3.in/svg/er.svg"
+  },
+  {
+    "name": "Fiji",
+    "aliases": [
+      "FJ"
+    ],
+    "code": "fj",
+    "url": "http://flags.ox3.in/svg/fj.svg"
+  },
+  {
+    "name": "Micronesia",
+    "aliases": [
+      "FM"
+    ],
+    "code": "fm",
+    "url": "http://flags.ox3.in/svg/fm.svg"
+  },
+  {
+    "name": "Gabon",
+    "aliases": [
+      "GA"
+    ],
+    "code": "ga",
+    "url": "http://flags.ox3.in/svg/ga.svg"
+  },
+  {
+    "name": "Grenada",
+    "aliases": [
+      "GD"
+    ],
+    "code": "gd",
+    "url": "http://flags.ox3.in/svg/gd.svg"
+  },
+  {
+    "name": "Georgia",
+    "aliases": [
+      "GE"
+    ],
+    "code": "ge",
+    "url": "http://flags.ox3.in/svg/ge.svg"
+  },
+  {
+    "name": "Gambia",
+    "aliases": [
+      "GM"
+    ],
+    "code": "gm",
+    "url": "http://flags.ox3.in/svg/gm.svg"
+  },
+  {
+    "name": "Guinea",
+    "aliases": [
+      "GN"
+    ],
+    "code": "gn",
+    "url": "http://flags.ox3.in/svg/gn.svg"
+  },
+  {
+    "name": "Equatorial Guinea",
+    "aliases": [
+      "GQ"
+    ],
+    "code": "gq",
+    "url": "http://flags.ox3.in/svg/gq.svg"
+  },
+  {
+    "name": "Guatemala",
+    "aliases": [
+      "GT"
+    ],
+    "code": "gt",
+    "url": "http://flags.ox3.in/svg/gt.svg"
+  },
+  {
+    "name": "Guinea-Bissau",
+    "aliases": [
+      "GW"
+    ],
+    "code": "gw",
+    "url": "http://flags.ox3.in/svg/gw.svg"
+  },
+  {
+    "name": "Guyana",
+    "aliases": [
+      "GY"
+    ],
+    "code": "gy",
+    "url": "http://flags.ox3.in/svg/gy.svg"
+  },
+  {
+    "name": "Honduras",
+    "aliases": [
+      "HN"
+    ],
+    "code": "hn",
+    "url": "http://flags.ox3.in/svg/hn.svg"
+  },
+  {
+    "name": "Haiti",
+    "aliases": [
+      "HT"
+    ],
+    "code": "ht",
+    "url": "http://flags.ox3.in/svg/ht.svg"
+  },
+  {
+    "name": "Iraq",
+    "aliases": [
+      "IQ"
+    ],
+    "code": "iq",
+    "url": "http://flags.ox3.in/svg/iq.svg"
+  },
+  {
+    "name": "Iran",
+    "aliases": [
+      "IR"
+    ],
+    "code": "ir",
+    "url": "http://flags.ox3.in/svg/ir.svg"
+  },
+  {
+    "name": "Jordan",
+    "aliases": [
+      "JO"
+    ],
+    "code": "jo",
+    "url": "http://flags.ox3.in/svg/jo.svg"
+  },
+  {
+    "name": "Kyrgyzstan",
+    "aliases": [
+      "KG"
+    ],
+    "code": "kg",
+    "url": "http://flags.ox3.in/svg/kg.svg"
+  },
+  {
+    "name": "Cambodia",
+    "aliases": [
+      "KH"
+    ],
+    "code": "kh",
+    "url": "http://flags.ox3.in/svg/kh.svg"
+  },
+  {
+    "name": "Kiribati",
+    "aliases": [
+      "KI"
+    ],
+    "code": "ki",
+    "url": "http://flags.ox3.in/svg/ki.svg"
+  },
+  {
+    "name": "Comoros",
+    "aliases": [
+      "KM"
+    ],
+    "code": "km",
+    "url": "http://flags.ox3.in/svg/km.svg"
+  },
+  {
+    "name": "Saint Kitts and Nevis",
+    "aliases": [
+      "KN",
+      "Saint Kitts"
+    ],
+    "code": "kn",
+    "url": "http://flags.ox3.in/svg/kn.svg"
+  },
+  {
+    "name": "Kuwait",
+    "aliases": [
+      "KW"
+    ],
+    "code": "kw",
+    "url": "http://flags.ox3.in/svg/kw.svg"
+  },
+  {
+    "name": "Kazakhstan",
+    "aliases": [
+      "KZ"
+    ],
+    "code": "kz",
+    "url": "http://flags.ox3.in/svg/kz.svg"
+  },
+  {
+    "name": "Laos",
+    "aliases": [
+      "LA"
+    ],
+    "code": "la",
+    "url": "http://flags.ox3.in/svg/la.svg"
+  },
+  {
+    "name": "Lebanon",
+    "aliases": [
+      "LB"
+    ],
+    "code": "lb",
+    "url": "http://flags.ox3.in/svg/lb.svg"
+  },
+  {
+    "name": "Saint Lucia",
+    "aliases": [
+      "LC"
+    ],
+    "code": "lc",
+    "url": "http://flags.ox3.in/svg/lc.svg"
+  },
+  {
+    "name": "Liechtenstein",
+    "aliases": [
+      "LI"
+    ],
+    "code": "li",
+    "url": "http://flags.ox3.in/svg/li.svg"
+  },
+  {
+    "name": "Sri Lanka",
+    "aliases": [
+      "LK"
+    ],
+    "code": "lk",
+    "url": "http://flags.ox3.in/svg/lk.svg"
+  },
+  {
+    "name": "Liberia",
+    "aliases": [
+      "LR"
+    ],
+    "code": "lr",
+    "url": "http://flags.ox3.in/svg/lr.svg"
+  },
+  {
+    "name": "Lesotho",
+    "aliases": [
+      "LS"
+    ],
+    "code": "ls",
+    "url": "http://flags.ox3.in/svg/ls.svg"
+  },
+  {
+    "name": "Lithuania",
+    "aliases": [
+      "LT"
+    ],
+    "code": "lt",
+    "url": "http://flags.ox3.in/svg/lt.svg"
+  },
+  {
+    "name": "Luxembourg",
+    "aliases": [
+      "LU"
+    ],
+    "code": "lu",
+    "url": "http://flags.ox3.in/svg/lu.svg"
+  },
+  {
+    "name": "Latvia",
+    "aliases": [
+      "LV"
+    ],
+    "code": "lv",
+    "url": "http://flags.ox3.in/svg/lv.svg"
+  },
+  {
+    "name": "Libya",
+    "aliases": [
+      "LY"
+    ],
+    "code": "ly",
+    "url": "http://flags.ox3.in/svg/ly.svg"
+  },
+  {
+    "name": "Monaco",
+    "aliases": [
+      "MC"
+    ],
+    "code": "mc",
+    "url": "http://flags.ox3.in/svg/mc.svg"
+  },
+  {
+    "name": "Moldova",
+    "aliases": [
+      "MD"
+    ],
+    "code": "md",
+    "url": "http://flags.ox3.in/svg/md.svg"
+  },
+  {
+    "name": "Montenegro",
+    "aliases": [
+      "ME"
+    ],
+    "code": "me",
+    "url": "http://flags.ox3.in/svg/me.svg"
+  },
+  {
+    "name": "Madagascar",
+    "aliases": [
+      "MG"
+    ],
+    "code": "mg",
+    "url": "http://flags.ox3.in/svg/mg.svg"
+  },
+  {
+    "name": "Marshall Islands",
+    "aliases": [
+      "MH"
+    ],
+    "code": "mh",
+    "url": "http://flags.ox3.in/svg/mh.svg"
+  },
+  {
+    "name": "North Macedonia",
+    "aliases": [
+      "MK",
+      "Macedonia"
+    ],
+    "code": "mk",
+    "url": "http://flags.ox3.in/svg/mk.svg"
+  },
+  {
+    "name": "Mali",
+    "aliases": [
+      "ML"
+    ],
+    "code": "ml",
+    "url": "http://flags.ox3.in/svg/ml.svg"
+  },
+  {
+    "name": "Myanmar",
+    "aliases": [
+      "MM",
+      "Burma"
+    ],
+    "code": "mm",
+    "url": "http://flags.ox3.in/svg/mm.svg"
+  },
+  {
+    "name": "Mongolia",
+    "aliases": [
+      "MN"
+    ],
+    "code": "mn",
+    "url": "http://flags.ox3.in/svg/mn.svg"
+  },
+  {
+    "name": "Mauritania",
+    "aliases": [
+      "MR"
+    ],
+    "code": "mr",
+    "url": "http://flags.ox3.in/svg/mr.svg"
+  },
+  {
+    "name": "Malta",
+    "aliases": [
+      "MT"
+    ],
+    "code": "mt",
+    "url": "http://flags.ox3.in/svg/mt.svg"
+  },
+  {
+    "name": "Mauritius",
+    "aliases": [
+      "MU"
+    ],
+    "code": "mu",
+    "url": "http://flags.ox3.in/svg/mu.svg"
+  },
+  {
+    "name": "Maldives",
+    "aliases": [
+      "MV"
+    ],
+    "code": "mv",
+    "url": "http://flags.ox3.in/svg/mv.svg"
+  },
+  {
+    "name": "Malawi",
+    "aliases": [
+      "MW"
+    ],
+    "code": "mw",
+    "url": "http://flags.ox3.in/svg/mw.svg"
+  },
+  {
+    "name": "Mozambique",
+    "aliases": [
+      "MZ"
+    ],
+    "code": "mz",
+    "url": "http://flags.ox3.in/svg/mz.svg"
+  },
+  {
+    "name": "Namibia",
+    "aliases": [
+      "NA"
+    ],
+    "code": "na",
+    "url": "http://flags.ox3.in/svg/na.svg"
+  },
+  {
+    "name": "Niger",
+    "aliases": [
+      "NE"
+    ],
+    "code": "ne",
+    "url": "http://flags.ox3.in/svg/ne.svg"
+  },
+  {
+    "name": "Nicaragua",
+    "aliases": [
+      "NI"
+    ],
+    "code": "ni",
+    "url": "http://flags.ox3.in/svg/ni.svg"
+  },
+  {
+    "name": "Nepal",
+    "aliases": [
+      "NP"
+    ],
+    "code": "np",
+    "url": "http://flags.ox3.in/svg/np.svg"
+  },
+  {
+    "name": "Nauru",
+    "aliases": [
+      "NR"
+    ],
+    "code": "nr",
+    "url": "http://flags.ox3.in/svg/nr.svg"
+  },
+  {
+    "name": "Oman",
+    "aliases": [
+      "OM"
+    ],
+    "code": "om",
+    "url": "http://flags.ox3.in/svg/om.svg"
+  },
+  {
+    "name": "Panama",
+    "aliases": [
+      "PA"
+    ],
+    "code": "pa",
+    "url": "http://flags.ox3.in/svg/pa.svg"
+  },
+  {
+    "name": "Papua New Guinea",
+    "aliases": [
+      "PG",
+      "PNG"
+    ],
+    "code": "pg",
+    "url": "http://flags.ox3.in/svg/pg.svg"
+  },
+  {
+    "name": "Palestine",
+    "aliases": [
+      "PS",
+      "Palestina"
+    ],
+    "code": "ps",
+    "url": "http://flags.ox3.in/svg/ps.svg"
+  },
+  {
+    "name": "Palau",
+    "aliases": [
+      "PW"
+    ],
+    "code": "pw",
+    "url": "http://flags.ox3.in/svg/pw.svg"
+  },
+  {
+    "name": "Paraguay",
+    "aliases": [
+      "PY"
+    ],
+    "code": "py",
+    "url": "http://flags.ox3.in/svg/py.svg"
+  },
+  {
+    "name": "Qatar",
+    "aliases": [
+      "QA"
+    ],
+    "code": "qa",
+    "url": "http://flags.ox3.in/svg/qa.svg"
+  },
+  {
+    "name": "Serbia",
+    "aliases": [
+      "RS"
+    ],
+    "code": "rs",
+    "url": "http://flags.ox3.in/svg/rs.svg"
+  },
+  {
+    "name": "Rwanda",
+    "aliases": [
+      "RW"
+    ],
+    "code": "rw",
+    "url": "http://flags.ox3.in/svg/rw.svg"
+  },
+  {
+    "name": "Solomon Islands",
+    "aliases": [
+      "SB",
+      "Solomon"
+    ],
+    "code": "sb",
+    "url": "http://flags.ox3.in/svg/sb.svg"
+  },
+  {
+    "name": "Seychelles",
+    "aliases": [
+      "SC"
+    ],
+    "code": "sc",
+    "url": "http://flags.ox3.in/svg/sc.svg"
+  },
+  {
+    "name": "Sudan",
+    "aliases": [
+      "SD"
+    ],
+    "code": "sd",
+    "url": "http://flags.ox3.in/svg/sd.svg"
+  },
+  {
+    "name": "Slovenia",
+    "aliases": [
+      "SI"
+    ],
+    "code": "si",
+    "url": "http://flags.ox3.in/svg/si.svg"
+  },
+  {
+    "name": "Slovakia",
+    "aliases": [
+      "SK"
+    ],
+    "code": "sk",
+    "url": "http://flags.ox3.in/svg/sk.svg"
+  },
+  {
+    "name": "Sierra Leone",
+    "aliases": [
+      "SL"
+    ],
+    "code": "sl",
+    "url": "http://flags.ox3.in/svg/sl.svg"
+  },
+  {
+    "name": "San Marino",
+    "aliases": [
+      "SM"
+    ],
+    "code": "sm",
+    "url": "http://flags.ox3.in/svg/sm.svg"
+  },
+  {
+    "name": "Senegal",
+    "aliases": [
+      "SN"
+    ],
+    "code": "sn",
+    "url": "http://flags.ox3.in/svg/sn.svg"
+  },
+  {
+    "name": "Somalia",
+    "aliases": [
+      "SO"
+    ],
+    "code": "so",
+    "url": "http://flags.ox3.in/svg/so.svg"
+  },
+  {
+    "name": "Suriname",
+    "aliases": [
+      "SR"
+    ],
+    "code": "sr",
+    "url": "http://flags.ox3.in/svg/sr.svg"
+  },
+  {
+    "name": "South Sudan",
+    "aliases": [
+      "SS"
+    ],
+    "code": "ss",
+    "url": "http://flags.ox3.in/svg/ss.svg"
+  },
+  {
+    "name": "Sao Tome and Principe",
+    "aliases": [
+      "ST",
+      "Sao Tome"
+    ],
+    "code": "st",
+    "url": "http://flags.ox3.in/svg/st.svg"
+  },
+  {
+    "name": "El Salvador",
+    "aliases": [
+      "SV"
+    ],
+    "code": "sv",
+    "url": "http://flags.ox3.in/svg/sv.svg"
+  },
+  {
+    "name": "Syria",
+    "aliases": [
+      "SY"
+    ],
+    "code": "sy",
+    "url": "http://flags.ox3.in/svg/sy.svg"
+  },
+  {
+    "name": "Eswatini",
+    "aliases": [
+      "SZ",
+      "Swaziland"
+    ],
+    "code": "sz",
+    "url": "http://flags.ox3.in/svg/sz.svg"
+  },
+  {
+    "name": "Chad",
+    "aliases": [
+      "TD"
+    ],
+    "code": "td",
+    "url": "http://flags.ox3.in/svg/td.svg"
+  },
+  {
+    "name": "Togo",
+    "aliases": [
+      "TG"
+    ],
+    "code": "tg",
+    "url": "http://flags.ox3.in/svg/tg.svg"
+  },
+  {
+    "name": "Tajikistan",
+    "aliases": [
+      "TJ"
+    ],
+    "code": "tj",
+    "url": "http://flags.ox3.in/svg/tj.svg"
+  },
+  {
+    "name": "Timor-Leste",
+    "aliases": [
+      "TL",
+      "East Timor"
+    ],
+    "code": "tl",
+    "url": "http://flags.ox3.in/svg/tl.svg"
+  },
+  {
+    "name": "Turkmenistan",
+    "aliases": [
+      "TM"
+    ],
+    "code": "tm",
+    "url": "http://flags.ox3.in/svg/tm.svg"
+  },
+  {
+    "name": "Tunisia",
+    "aliases": [
+      "TN"
+    ],
+    "code": "tn",
+    "url": "http://flags.ox3.in/svg/tn.svg"
+  },
+  {
+    "name": "Tonga",
+    "aliases": [
+      "TO"
+    ],
+    "code": "to",
+    "url": "http://flags.ox3.in/svg/to.svg"
+  },
+  {
+    "name": "Trinidad and Tobago",
+    "aliases": [
+      "TT",
+      "Trinidad"
+    ],
+    "code": "tt",
+    "url": "http://flags.ox3.in/svg/tt.svg"
+  },
+  {
+    "name": "Tuvalu",
+    "aliases": [
+      "TV"
+    ],
+    "code": "tv",
+    "url": "http://flags.ox3.in/svg/tv.svg"
+  },
+  {
+    "name": "Taiwan",
+    "aliases": [
+      "TW"
+    ],
+    "code": "tw",
+    "url": "http://flags.ox3.in/svg/tw.svg"
+  },
+  {
+    "name": "Tanzania",
+    "aliases": [
+      "TZ"
+    ],
+    "code": "tz",
+    "url": "http://flags.ox3.in/svg/tz.svg"
+  },
+  {
+    "name": "Uganda",
+    "aliases": [
+      "UG"
+    ],
+    "code": "ug",
+    "url": "http://flags.ox3.in/svg/ug.svg"
+  },
+  {
+    "name": "Uruguay",
+    "aliases": [
+      "UY"
+    ],
+    "code": "uy",
+    "url": "http://flags.ox3.in/svg/uy.svg"
+  },
+  {
+    "name": "Uzbekistan",
+    "aliases": [
+      "UZ"
+    ],
+    "code": "uz",
+    "url": "http://flags.ox3.in/svg/uz.svg"
+  },
+  {
+    "name": "Saint Vincent and the Grenadines",
+    "aliases": [
+      "VC",
+      "Saint Vincent"
+    ],
+    "code": "vc",
+    "url": "http://flags.ox3.in/svg/vc.svg"
+  },
+  {
+    "name": "Venezuela",
+    "aliases": [
+      "VE"
+    ],
+    "code": "ve",
+    "url": "http://flags.ox3.in/svg/ve.svg"
+  },
+  {
+    "name": "Vanuatu",
+    "aliases": [
+      "VU"
+    ],
+    "code": "vu",
+    "url": "http://flags.ox3.in/svg/vu.svg"
+  },
+  {
+    "name": "Samoa",
+    "aliases": [
+      "WS"
+    ],
+    "code": "ws",
+    "url": "http://flags.ox3.in/svg/ws.svg"
+  },
+  {
+    "name": "Yemen",
+    "aliases": [
+      "YE"
+    ],
+    "code": "ye",
+    "url": "http://flags.ox3.in/svg/ye.svg"
+  },
+  {
+    "name": "Zambia",
+    "aliases": [
+      "ZM"
+    ],
+    "code": "zm",
+    "url": "http://flags.ox3.in/svg/zm.svg"
+  },
+  {
+    "name": "Zimbabwe",
+    "aliases": [
+      "ZW"
+    ],
+    "code": "zw",
+    "url": "http://flags.ox3.in/svg/zw.svg"
   }
 ]

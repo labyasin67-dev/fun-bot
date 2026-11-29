@@ -12,6 +12,22 @@ SUCCESS = 0x3BA55D
 DANGER = 0xED4245
 WARNING = 0xFEE75C
 
+def tighten_v2_text(text) -> str:
+    """Collapse V2 text to only needed linebreaks: no blank lines, no extra spaces."""
+    import re as _re
+    if text is None:
+        return ""
+    s = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    out = []
+    for raw in s.split("\n"):
+        line = _re.sub(r"[ \t]{2,}", " ", raw.strip())
+        if not line:
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+
 
 class _Field:
     def __init__(self, name, value, inline=False):
@@ -140,8 +156,10 @@ class V2Card:
                 parts.append(f.value)
         if self.footer.text:
             parts.append(f"-# {self.footer.text}")
-        # Filter empty
-        return "\n\n".join([p for p in parts if p])
+        # Tight V2: single linebreaks only, no blank lines, no extra spaces.
+        cleaned = [tighten_v2_text(p) for p in parts if p]
+        cleaned = [c for c in cleaned if c]
+        return "\n".join(cleaned)
 
     def to_layout(self):
         """Render as a LayoutView: Container(TextDisplay, [Thumbnail/Section], [MediaGallery])."""
@@ -235,7 +253,7 @@ def text_layout(text: str):
         return _Stub(text)
     view = LayoutView(timeout=None)
     try:
-        view.add_item(Container(TextDisplay(text or "")))
+        view.add_item(Container(TextDisplay(tighten_v2_text(text) or "")))
     except Exception:
         pass
     return view

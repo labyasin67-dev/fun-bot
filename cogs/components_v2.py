@@ -227,7 +227,7 @@ def merge_content_and_card(content, card):
     c = card.copy() if hasattr(card, "copy") else card
     prefix = str(content) if content is not None else ""
     if prefix:
-        c.description = f"{prefix}\n\n{c.description}" if c.description else prefix
+        c.description = f"{prefix}\n{c.description}" if c.description else prefix
     return c.to_layout() if hasattr(c, "to_layout") else c
 
 

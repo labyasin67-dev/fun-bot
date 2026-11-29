@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 import discord
 
-from utils import COLOR, DANGER, SUCCESS, WARNING, V2Card
+from utils import COLOR, DANGER, SUCCESS, WARNING, V2Card, tighten_v2_text
 
 from cogs.emoji_assets import emoji_discord, emoji_path
 
@@ -112,11 +112,11 @@ def game_embed(
 
     embed = V2Card(
         title=_clip(_styled_title(title, emoji), MAX_TITLE) or None,
-        description=_clip(description, MAX_DESCRIPTION) or None,
+        description=_clip(tighten_v2_text(description) if description else None, MAX_DESCRIPTION) or None,
         color=resolved_color,
     )
     if footer is not None:
-        embed.set_footer(text=_clip(footer, 2048))
+        embed.set_footer(text=_clip(tighten_v2_text(footer), 2048))
     if host is not None:
         if host_avatar:
             embed.set_author(name=host, icon_url=host_avatar)
@@ -127,7 +127,7 @@ def game_embed(
     if image and phase not in ("win", "timeout"):
         embed.set_image(url=image)
     for name, value, inline in fields or []:
-        embed.add_field(name=_clip(name, MAX_FIELD_NAME), value=_clip(value, MAX_FIELD_VALUE), inline=inline)
+        embed.add_field(name=_clip(tighten_v2_text(name), MAX_FIELD_NAME), value=_clip(tighten_v2_text(value), MAX_FIELD_VALUE), inline=inline)
     return embed
 
 
