@@ -285,7 +285,23 @@ class Anonymous(commands.Cog):
             text = f"**{name}**: {send_content}"
             try:
                 target = thread or channel
-                msg = await target.send(text, allowed_mentions=mentions)
+                # Files: only if allowed (see below — never pass files=None).
+                files = []
+                if attachments:
+                    for a in attachments[:3]:
+                        if a.content_type and a.content_type.startswith("image/") and not settings["allow_images"]:
+                            continue
+                        try:
+                            data = await a.read()
+                            if len(data) > 8_000_000:
+                                continue
+                            files.append(discord.File(fp=io.BytesIO(data), filename=a.filename))
+                        except Exception:
+                            continue
+                send_kwargs: dict = {"allowed_mentions": mentions}
+                if files:
+                    send_kwargs["files"] = files
+                msg = await target.send(text, **send_kwargs)
             except Exception as e:
                 return False, str(e)
             await db.log_anon_message(guild.id, channel.id, msg.id, author.id, anon_number, content)
@@ -308,8 +324,18 @@ class Anonymous(commands.Cog):
                 except Exception:
                     continue
         try:
+            # NEVER pass files=None (or attachments=None) to webhook.send /
+            # channel.send. discord.py >= 2.4's handle_message_parameters does
+            # `attachments = files` when attachments is missing, then iterates
+            # `attachments` — so files=None becomes `for x in None` and raises
+            # TypeError: 'NoneType' object is not iterable, which surfaced as
+            # "Couldn't post: 'NoneType' object is not iterable" on every
+            # plain-text anonymous message. Omit the kwarg when there are no
+            # files instead (same rule as sessions.clean_send_kwargs).
             kwargs: dict = {"content": send_content, "username": name, "avatar_url": avatar_url,
-                            "files": files or None, "wait": True, "allowed_mentions": mentions}
+                            "wait": True, "allowed_mentions": mentions}
+            if files:
+                kwargs["files"] = files
             if thread is not None:
                 kwargs["thread"] = thread
             msg = await webhook.send(**kwargs)
