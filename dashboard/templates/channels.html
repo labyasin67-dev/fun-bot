@@ -3,7 +3,7 @@
 {% block title %}Channels · {{ guild.name }}{% endblock %}
 {% block body %}
 <div class="page-head">{{ ui.cat_icon('channels') }}<div><h1 class="page-title">Channels</h1>
-<p class="lede">Point each feature at a channel. Games can use more than one. Changes apply immediately, without a restart.</p></div></div>
+<p class="lede">Point each feature at a channel. Games and Anonymous can use more than one. Changes apply immediately, without a restart.</p></div></div>
 <form method="post" class="uk-card card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% for key, label in features.items() %}
@@ -12,11 +12,41 @@
       {% if key == 'games' %}
         {{ chansel('games', grouped, selected=assigned.get('games') or [], allow_none=False, multiple=True) }}
         <span class="faint">Hold to select multiple. Leave empty to allow games in every channel.</span>
+      {% elif key == 'anonymous' %}
+        {{ chansel('anonymous', grouped, selected=assigned.get('anonymous') or [], allow_none=False, multiple=True) }}
+        <span class="faint">Hold to select multiple. Every message in these channels is deleted and re-posted as a locked <strong>Anonymous User #XXXX</strong> with a random default Discord avatar — real name, roles and badges never show, and the message text itself is not changed.</span>
+        <div class="anon-box">
+          <strong>👻 How the locked fake profile works</strong>
+          <ul class="muted">
+            <li>One <strong>locked</strong> identity per person per channel: same number + avatar for 24h, then it rotates. Nobody can change it, and nobody else can claim the same number while it is active.</li>
+            <li>The post comes from a webhook, so there is <strong>no clickable real profile</strong> — you cannot DM the fake profile, because there is nobody behind it.</li>
+            <li><strong>Typing privacy:</strong> Discord cannot hide the native “X is typing…” indicator, so the bot pins a <strong>Send anonymously</strong> button in each anonymous channel. Typing in that pop-up never shows a typing indicator. Turn on <strong>Modal only</strong> below to block direct typing entirely.</li>
+            <li>Mods can reveal an author only by reacting 🔍 or with <code>.anonreveal</code> — the reveal goes by DM, never in the channel.</li>
+          </ul>
+        </div>
       {% else %}
         {{ chansel(key, grouped, selected=(assigned.get(key) or [None])[0] if assigned.get(key) else None) }}
       {% endif %}
     </div>
   {% endfor %}
+  {% set anon_ids = assigned.get('anonymous') or [] %}
+  {% if anon_ids %}
+  <h2>Anonymous settings</h2>
+  <p class="faint">Per anonymous channel. Pick channels above, save, then come back here to tweak a newly added channel.</p>
+  {% for cid in anon_ids %}
+    {% set ch = guild.get_channel(cid) %}
+    {% set st = anon_settings.get(cid) or {'allow_images': 1, 'allow_links': 1, 'slowmode_seconds': 5, 'modal_only': 0} %}
+    <div class="anon-channel-settings">
+      <strong>#{{ ch.name if ch else cid }}</strong>
+      <div class="row" style="margin-top:8px">
+        <label class="check"><input class="uk-checkbox" type="checkbox" name="anon_allow_images_{{ cid }}" {% if st.allow_images %}checked{% endif %}> Allow images</label>
+        <label class="check"><input class="uk-checkbox" type="checkbox" name="anon_allow_links_{{ cid }}" {% if st.allow_links %}checked{% endif %}> Allow links</label>
+        <label class="check"><input class="uk-checkbox" type="checkbox" name="anon_modal_only_{{ cid }}" {% if st.modal_only %}checked{% endif %}> Modal only (block direct typing)</label>
+        <label class="check">Slowmode (seconds per identity) <input class="uk-input" type="number" name="anon_slowmode_{{ cid }}" value="{{ st.slowmode_seconds }}" min="0" max="120" style="width:80px"></label>
+      </div>
+    </div>
+  {% endfor %}
+  {% endif %}
   <button class="uk-btn uk-btn-primary btn" type="submit">Save assignments</button>
 </form>
 {% endblock %}

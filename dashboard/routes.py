@@ -514,12 +514,23 @@ def register_routes(app: FastAPI) -> None:
             return redir
         assert guild
         assigned = await _bot(request).db.list_feature_channels(guild.id)
+        anon_rows = await _bot(request).db.get_all_anon_settings(guild.id)
+        anon_settings = {
+            int(cid): {
+                "allow_images": int(row["allow_images"]),
+                "allow_links": int(row["allow_links"]),
+                "slowmode_seconds": int(row["slowmode_seconds"]),
+                "modal_only": int(row["modal_only"]),
+            }
+            for cid, row in anon_rows.items()
+        }
         return render(
             request,
             "channels.html",
             **_nav(guild, "channels"),
             features=FEATURE_LABELS,
             assigned=assigned,
+            anon_settings=anon_settings,
             grouped=_grouped_channels(guild),
         )
 
@@ -537,6 +548,39 @@ def register_routes(app: FastAPI) -> None:
                 raw = form.getlist("games")
                 ids = [int(v) for v in raw if str(v).isdigit() and int(v) in valid]
                 await db.set_feature_channels(guild.id, "games", ids)
+                continue
+            if key == "anonymous":
+                raw = form.getlist("anonymous")
+                ids = [int(v) for v in raw if str(v).isdigit() and int(v) in valid]
+                old_ids = set(await db.get_feature_channels(guild.id, "anonymous"))
+                await db.set_feature_channels(guild.id, "anonymous", ids)
+                # Per-channel anonymous settings (only rendered for channels
+                # that were already selected when the page loaded).
+                for cid in ids:
+                    try:
+                        slow = int(str(form.get(f"anon_slowmode_{cid}") or "5"))
+                    except ValueError:
+                        slow = 5
+                    await db.set_anon_settings(
+                        guild.id,
+                        cid,
+                        allow_images=_form_flag(form, f"anon_allow_images_{cid}"),
+                        allow_links=_form_flag(form, f"anon_allow_links_{cid}"),
+                        modal_only=_form_flag(form, f"anon_modal_only_{cid}"),
+                        slowmode_seconds=max(0, min(120, slow)),
+                    )
+                # Newly added channels: post the pinned "Send anonymously"
+                # control message immediately, so the button exists at once.
+                cog = _bot(request).get_cog("Anonymous")
+                for cid in ids:
+                    if cid in old_ids or cog is None:
+                        continue
+                    ch = guild.get_channel(cid)
+                    if isinstance(ch, discord.TextChannel):
+                        try:
+                            await cog._ensure_control_message(ch)
+                        except Exception:
+                            pass
                 continue
             value = str(form.get(key) or "").strip()
             channel_id = int(value) if value.isdigit() and int(value) in valid else None

@@ -20,6 +20,7 @@ FEATURES: dict[str, str] = {
     "welcome": "Welcome messages",
     "games": "Games (commands only work in these channels once set)",
     "counting": "Counting",
+    "anonymous": "Anonymous — messages re-posted as Anonymous User #XXXX (locked fake profile)",
 }
 
 ALIASES = {
@@ -37,9 +38,14 @@ ALIASES = {
     "levels": "levelups",
     "game": "games",
     "count": "counting",
+    "anon": "anonymous",
+    "anons": "anonymous",
+    "anonchannel": "anonymous",
+    "anonymouschannel": "anonymous",
+    "anonymouschannels": "anonymous",
 }
 
-MULTI_FEATURES = {"games"}
+MULTI_FEATURES = {"games", "anonymous"}
 
 GAME_COMMANDS = {
     "games",
@@ -184,11 +190,28 @@ class ChannelAssignments(commands.Cog):
                     )).to_layout(), ephemeral=True)
                 return
             all_ids = await self.bot.db.get_feature_channels(ctx.guild.id, key)
+            extra = ""
+            if key == "anonymous":
+                # Post the pinned control message right away, so the
+                # typing-private "Send anonymously" button exists the
+                # moment the channel goes anonymous.
+                try:
+                    cog = self.bot.get_cog("Anonymous")
+                    if cog is not None:
+                        await cog._ensure_control_message(target)
+                except Exception:
+                    pass
+                extra = (
+                    "\n\n👻 This channel is now anonymous. Everyone posts as a locked "
+                    "**Anonymous User #XXXX** with a random default avatar — their real "
+                    "name, roles and badges never show. Click **Send anonymously** in the "
+                    "pinned message to type in a pop-up (no typing indicator in the channel)."
+                )
             await ctx.send(view=(make_embed(
                     "Channel added",
                     f"Added {target.mention} as a **{key}** channel.\n"
                     f"Current: {format_channel_list(ctx.guild, all_ids)}\n"
-                    f"Use `.removechannel {key} {target.mention}` to remove one.",
+                    f"Use `.removechannel {key} {target.mention}` to remove one.{extra}",
                     color=SUCCESS,
                 )).to_layout())
             return
@@ -269,7 +292,8 @@ class ChannelAssignments(commands.Cog):
             "Feature channels",
             "\n".join(lines)
             + "\n\nUse `.setchannel <feature> #channel` to assign, or `.setchannel <feature> none` to clear. "
-            "`.setwelcome`, `.setlevelchannel`, `.setcounting` and `.altconfig channel` stay in sync.",
+            "`.setwelcome`, `.setlevelchannel`, `.setcounting` and `.altconfig channel` stay in sync. "
+            "Anonymous channels re-post every message via a locked webhook profile — see the Channels page on the dashboard.",
         )
         await ctx.send(view=(e).to_layout())
 

@@ -659,3 +659,10 @@ body.site .cat-heading { margin-top: 0; }
   body.site .crumb-sep, body.site .crumb-guild { display: none; }
 }
 body.site .content > .card + .card, body.site .content > .uk-card + .uk-card { margin-top: 14px; }
+
+/* ---------- anonymous channels ---------- */
+.anon-box { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: hsl(var(--card) / 0.5); margin-top: 10px; }
+.anon-box ul { margin-bottom: 0; }
+.anon-channel-settings { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+.anon-channel-settings .row { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+.anon-channel-settings .check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 500; }

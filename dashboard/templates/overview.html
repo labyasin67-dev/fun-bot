@@ -58,7 +58,7 @@
 <div class="uk-card card" style="margin-top:14px">
   <h2>Assigned channels</h2>
   {% for key, label in {
-    'alts':'Alt alerts','modlog':'Mod log','levelups':'Level-ups','welcome':'Welcome','games':'Games','counting':'Counting'
+    'alts':'Alt alerts','modlog':'Mod log','levelups':'Level-ups','welcome':'Welcome','games':'Games','counting':'Counting','anonymous':'Anonymous'
   }.items() %}
     <p><strong>{{ label }}:</strong>
       {% set ids = assigned.get(key) or [] %}

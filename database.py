@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import aiosqlite
+import random
 import time
 
 SCHEMA = """
@@ -364,6 +365,42 @@ CREATE TABLE IF NOT EXISTS youtube_tokens (
     PRIMARY KEY (user_id, guild_id)
 );
 CREATE INDEX IF NOT EXISTS idx_youtube_tokens_user ON youtube_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS anon_settings (
+    guild_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    allow_images INTEGER NOT NULL DEFAULT 1,
+    allow_links INTEGER NOT NULL DEFAULT 1,
+    slowmode_seconds INTEGER NOT NULL DEFAULT 5,
+    modal_only INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, channel_id)
+);
+
+CREATE TABLE IF NOT EXISTS anon_identities (
+    guild_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    anon_number INTEGER NOT NULL,
+    avatar_idx INTEGER NOT NULL DEFAULT 0,
+    expires_at REAL NOT NULL,
+    created_at REAL NOT NULL,
+    last_posted_at REAL,
+    PRIMARY KEY (guild_id, channel_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_anon_identities_number ON anon_identities(guild_id, channel_id, anon_number);
+
+CREATE TABLE IF NOT EXISTS anonymous_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    anon_message_id INTEGER NOT NULL,
+    real_user_id INTEGER NOT NULL,
+    anon_number INTEGER NOT NULL,
+    content_preview TEXT,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_anonymous_messages_lookup ON anonymous_messages(guild_id, channel_id, anon_message_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_anonymous_messages_unique ON anonymous_messages(guild_id, channel_id, anon_message_id);
 """
 
 FEATURE_SETTINGS_COLUMN = {
@@ -372,7 +409,7 @@ FEATURE_SETTINGS_COLUMN = {
     "counting": "counting_channel_id",
 }
 
-KNOWN_FEATURES = ("alts", "modlog", "levelups", "welcome", "games", "counting")
+KNOWN_FEATURES = ("alts", "modlog", "levelups", "welcome", "games", "counting", "anonymous")
 
 
 class Database:
@@ -1011,6 +1048,153 @@ class Database:
                 log_channel_id=remaining[0] if remaining else None,
             )
         return removed
+
+    # --- anonymous channels ---
+
+    async def get_anon_settings(self, guild_id: int, channel_id: int) -> aiosqlite.Row | None:
+        cur = await self.db.execute(
+            "SELECT * FROM anon_settings WHERE guild_id = ? AND channel_id = ?",
+            (guild_id, channel_id),
+        )
+        return await cur.fetchone()
+
+    async def set_anon_settings(self, guild_id: int, channel_id: int, **fields) -> aiosqlite.Row:
+        allowed = {"allow_images", "allow_links", "slowmode_seconds", "modal_only"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Unknown anonymous settings: {unknown}")
+        await self.db.execute(
+            "INSERT OR IGNORE INTO anon_settings (guild_id, channel_id) VALUES (?, ?)",
+            (guild_id, channel_id),
+        )
+        if fields:
+            clean: dict = {}
+            for key, value in fields.items():
+                if key in {"allow_images", "allow_links", "modal_only"}:
+                    clean[key] = 1 if value else 0
+                elif key == "slowmode_seconds":
+                    clean[key] = max(0, min(120, int(value)))
+            cols = ", ".join(f"{k} = ?" for k in clean)
+            values = list(clean.values()) + [guild_id, channel_id]
+            await self.db.execute(
+                f"UPDATE anon_settings SET {cols} WHERE guild_id = ? AND channel_id = ?",
+                values,
+            )
+            await self.db.commit()
+        cur = await self.db.execute(
+            "SELECT * FROM anon_settings WHERE guild_id = ? AND channel_id = ?",
+            (guild_id, channel_id),
+        )
+        row = await cur.fetchone()
+        assert row is not None
+        return row
+
+    async def get_all_anon_settings(self, guild_id: int) -> dict[int, aiosqlite.Row]:
+        cur = await self.db.execute(
+            "SELECT * FROM anon_settings WHERE guild_id = ?",
+            (guild_id,),
+        )
+        return {int(row["channel_id"]): row for row in await cur.fetchall()}
+
+    async def get_or_create_anon_identity(
+        self, guild_id: int, channel_id: int, user_id: int, *, now: float | None = None
+    ) -> tuple[int, int, float]:
+        """Locked fake profile for one user in one channel.
+
+        Returns (anon_number, avatar_idx, expires_at). Stable for 24h from
+        first use, then rotates to a fresh number + avatar. The number is
+        unique among currently-active identities in this channel, so two
+        users can never share the same ``Anonymous User #XXXX`` at once.
+        """
+        now = time.time() if now is None else float(now)
+        cur = await self.db.execute(
+            "SELECT * FROM anon_identities WHERE guild_id = ? AND channel_id = ? AND user_id = ?",
+            (guild_id, channel_id, user_id),
+        )
+        row = await cur.fetchone()
+        if row is not None and float(row["expires_at"]) > now:
+            return int(row["anon_number"]), int(row["avatar_idx"]), float(row["expires_at"])
+        cur = await self.db.execute(
+            "SELECT anon_number FROM anon_identities WHERE guild_id = ? AND channel_id = ? AND expires_at > ?",
+            (guild_id, channel_id, now),
+        )
+        taken = {int(r["anon_number"]) for r in await cur.fetchall()}
+        # Don't count our own (expired) number as taken.
+        if row is not None:
+            taken.discard(int(row["anon_number"]))
+        candidate: int | None = None
+        for _ in range(30):
+            n = random.randint(1000, 9999)
+            if n not in taken:
+                candidate = n
+                break
+        if candidate is None:
+            free = [n for n in range(1000, 10000) if n not in taken]
+            candidate = free[0] if free else random.randint(1000, 9999)
+        avatar_idx = random.randint(0, 4)
+        expires_at = now + 86400
+        await self.db.execute(
+            """
+            INSERT OR REPLACE INTO anon_identities
+                (guild_id, channel_id, user_id, anon_number, avatar_idx, expires_at, created_at, last_posted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+            """,
+            (guild_id, channel_id, user_id, candidate, avatar_idx, expires_at, now),
+        )
+        await self.db.commit()
+        return candidate, avatar_idx, expires_at
+
+    async def anon_slowmode_remaining(
+        self, guild_id: int, channel_id: int, user_id: int, *, now: float | None = None
+    ) -> float:
+        settings = await self.get_anon_settings(guild_id, channel_id)
+        slow = int(settings["slowmode_seconds"]) if settings is not None else 5
+        if slow <= 0:
+            return 0.0
+        now = time.time() if now is None else float(now)
+        cur = await self.db.execute(
+            "SELECT last_posted_at FROM anon_identities WHERE guild_id = ? AND channel_id = ? AND user_id = ?",
+            (guild_id, channel_id, user_id),
+        )
+        row = await cur.fetchone()
+        if row is None or row["last_posted_at"] is None:
+            return 0.0
+        return max(0.0, slow - (now - float(row["last_posted_at"])))
+
+    async def mark_anon_posted(
+        self, guild_id: int, channel_id: int, user_id: int, *, now: float | None = None
+    ) -> None:
+        now = time.time() if now is None else float(now)
+        await self.db.execute(
+            "UPDATE anon_identities SET last_posted_at = ? WHERE guild_id = ? AND channel_id = ? AND user_id = ?",
+            (now, guild_id, channel_id, user_id),
+        )
+        await self.db.commit()
+
+    async def log_anon_message(
+        self, guild_id: int, channel_id: int, anon_message_id: int, real_user_id: int, anon_number: int, content: str | None
+    ) -> None:
+        if not anon_message_id:
+            return
+        preview = (content or "")[:500]
+        await self.db.execute(
+            """
+            INSERT OR IGNORE INTO anonymous_messages
+                (guild_id, channel_id, anon_message_id, real_user_id, anon_number, content_preview, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (guild_id, channel_id, int(anon_message_id), int(real_user_id), int(anon_number), preview, time.time()),
+        )
+        await self.db.commit()
+
+    async def get_anon_message_owner(
+        self, guild_id: int, channel_id: int, anon_message_id: int
+    ) -> aiosqlite.Row | None:
+        cur = await self.db.execute(
+            "SELECT * FROM anonymous_messages WHERE guild_id = ? AND channel_id = ? AND anon_message_id = ?",
+            (guild_id, channel_id, int(anon_message_id)),
+        )
+        return await cur.fetchone()
 
     # --- alt detection ---
 
