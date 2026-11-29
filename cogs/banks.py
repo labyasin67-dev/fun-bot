@@ -26,12 +26,7 @@ def flags() -> list[dict]:
 
 def word_list() -> set[str]:
     path = ROOT / "data" / "words.txt"
-    raw = {line.strip().lower() for line in path.read_text().splitlines() if line.strip()}
-    try:
-        from cogs.wordbank import filter_words as _filter_words
-        return set(_filter_words(raw))
-    except Exception:
-        return raw
+    return {line.strip().lower() for line in path.read_text().splitlines() if line.strip()}
 
 
 SCRAMBLE_WORDS = [
@@ -365,7 +360,7 @@ MISSING_EMOJI: list[tuple[list[str], str]] = [
 
 # (prompt, checker kind, payload)
 # kinds: startswith, endswith, contains, length
-_WORD_RULES_FALLBACK: list[tuple[str, str, str]] = [
+WORD_RULES: list[tuple[str, str, str]] = [
     ("Type a word that starts with STR", "startswith", "str"),
     ("Type a word that starts with PRE", "startswith", "pre"),
     ("Type a word that starts with UN", "startswith", "un"),
@@ -526,12 +521,6 @@ _WORD_RULES_FALLBACK: list[tuple[str, str, str]] = [
     ("Type a word that starts with T and ends with E", "startend", "t|e"),
     ("Type a word that starts with W and ends with E", "startend", "w|e"),
 ]
-
-try:
-    from cogs.wordbank import WORD_RULES as _WB_WORD_RULES
-    WORD_RULES = _WB_WORD_RULES
-except Exception:
-    WORD_RULES = _WORD_RULES_FALLBACK
 
 EIGHTBALL = [
     "It is certain.",

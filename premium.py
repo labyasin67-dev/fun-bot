@@ -190,20 +190,3 @@ def format_renewal(ts: float | None) -> str:
     if not ts:
         return "Lifetime"
     return time.strftime("%Y-%m-%d", time.localtime(float(ts)))
-
-def is_bot_owner(bot, user_id):
-    try:
-        ids=set()
-        if getattr(bot, 'owner_id', None): ids.add(int(bot.owner_id))
-        for x in getattr(bot, 'owner_ids', []) or []:
-            try: ids.add(int(x))
-            except: pass
-        for x in getattr(bot, 'app_owner_ids', []) or []:
-            try: ids.add(int(x))
-            except: pass
-        import os as _os
-        for x in _os.environ.get('OWNER_IDS','').replace(',',' ').split():
-            try: ids.add(int(x))
-            except: pass
-        return int(user_id) in ids
-    except Exception: return False

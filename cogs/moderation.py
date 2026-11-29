@@ -671,11 +671,3 @@ class Moderation(commands.Cog):
 
 async def setup(bot: SocializeBot) -> None:
     await bot.add_cog(Moderation(bot))
-
-def resolve_reply_target(ctx):
-    try:
-        ref=getattr(getattr(ctx, "message", None), "reference", None)
-        if ref and getattr(ref, "resolved", None) is not None:
-            return getattr(ref.resolved, "author", None)
-    except Exception: pass
-    return None

@@ -15,14 +15,6 @@ from discord import app_commands
 from discord.ext import commands
 
 from cogs import banks
-try:
-    from cogs.wordbank import answers_for as _word_answers, validate_word as _validate_word, random_rule_with_answers as _random_word_rule
-    from cogs.wordbank import WORD_RULES as _WORDBANK_RULES
-except Exception:
-    _word_answers = None
-    _validate_word = None
-    _random_word_rule = None
-    _WORDBANK_RULES = None
 from cogs.game_ui import (
     DEFAULT_PLAYERS,
     countdown_field,
@@ -453,18 +445,8 @@ class WordRuleGame(ChannelGame):
         self.host_avatar: str | None = None
 
     def valid(self, text: str) -> bool:
-        # Exhaustive word-bank validation: word must be in the bank AND
-        # satisfy the rule. answers_for(kind, payload) is the full answer set.
         word = normalize_answer(text)
-        if not word or " " in word:
-            return False
-        # Prefer the indexed wordbank (covers all kinds, incl. has_double etc.)
-        if _validate_word is not None:
-            try:
-                return _validate_word(word, self.kind, self.payload, self.words)
-            except Exception:
-                pass
-        if word not in self.words:
+        if not word or " " in word or word not in self.words:
             return False
         if self.kind == "startswith":
             return word.startswith(self.payload)
@@ -480,27 +462,7 @@ class WordRuleGame(ChannelGame):
         if self.kind == "startlen":
             start, length = self.payload.split("|")
             return word.startswith(start) and len(word) == int(length)
-        if self.kind == "has_double":
-            return self.payload in word
-        if self.kind == "vowel_count":
-            try:
-                return sum(1 for c in word if c in "aeiou") == int(self.payload)
-            except ValueError:
-                return False
-        if self.kind == "starts_vowel":
-            return (word[0] in "aeiou") if self.payload == "vowel" else (word[0] not in "aeiou")
-        if self.kind == "ends_vowel":
-            return (word[-1] in "aeiou") if self.payload == "vowel" else (word[-1] not in "aeiou")
         return False
-
-    def all_answers(self) -> list[str]:
-        """Every valid answer for this round (exhaustive, not random)."""
-        if _word_answers is not None:
-            try:
-                return _word_answers(self.kind, self.payload, self.words)
-            except Exception:
-                pass
-        return []
 
     async def begin(self, dest) -> None:
         self.host_name, self.host_avatar = host_details(dest, self.host_id)
@@ -2050,13 +2012,7 @@ class Arcade(commands.Cog):
         await self._launch(dest, factory)
 
     async def _start_word(self, dest) -> None:
-        # Word bank: pick a rule that is guaranteed to have many answers.
-        # _random_word_rule() draws from WORD_RULES (generated from the index),
-        # so every question has >=15 valid answers — never a random dead-end.
-        if _random_word_rule is not None:
-            prompt, kind, payload = _random_word_rule()
-        else:
-            prompt, kind, payload = random.choice(banks.WORD_RULES)
+        prompt, kind, payload = random.choice(banks.WORD_RULES)
         def factory(bot, channel, host_id):
             return WordRuleGame(bot, channel, host_id, prompt, kind, payload, self._words)
         await self._launch(dest, factory)

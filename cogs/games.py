@@ -1,10 +1,6 @@
 """Fun games: trivia, RPS, would you rather, truth or dare, and counting."""
 
 from __future__ import annotations
-try:
-    from cogs import wordbank as _wordbank
-except Exception:
-    _wordbank = None
 
 import html
 import random

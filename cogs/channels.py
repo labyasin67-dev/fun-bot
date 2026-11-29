@@ -39,7 +39,7 @@ ALIASES = {
     "count": "counting",
 }
 
-MULTI_FEATURES = {"games", "anonymous"}
+MULTI_FEATURES = {"games"}
 
 GAME_COMMANDS = {
     "games",

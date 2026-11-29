@@ -274,7 +274,7 @@ class Packages(commands.Cog):
             return
         d = PACKAGE_DEFS[key]
         # Trial guard: owner can re-grant a trial only if the server never used one (unless they explicitly want to override — owner can, but we warn).
-        if d.is_trial and await self.bot.db.has_used_any_trial(target_gid, key):
+        if d.is_trial and await self.bot.db.has_used_trial(target_gid, key):
             await ctx.send(embed=make_embed("Trial already used", f"Server {target_gid} already used {d.name}. Grant a paid package instead, or revoke history via Dashboard.", color=DANGER).to_embed(), ephemeral=True)
             return
         now = time.time()
