@@ -67,9 +67,6 @@ HELP_SECTIONS = [
 "• `.setlevelchannel #channel` — where to announce level-ups (manage server)\n"
 "• `.levelrole add/remove/list` — auto roles at a level (manage roles)\n"
 "• `.addxp @member <amount>`, `.removexp`, `.setxp` — staff XP (manage server)"
-        "• `.dangerlvloff` / `.dangerlvlon` — pause / resume levelling (with confirmation). "
-        "Pausing stops all XP earning but keeps everyone's XP and levels.\n"
-        "• `.dangerlvlreset` — permanently delete all XP and levels in this server (with confirmation)"
     ),
     (
         "Voice",

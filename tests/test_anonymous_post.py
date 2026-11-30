@@ -204,7 +204,7 @@ utils_stub.embed = lambda *a, **k: _Embed()
 sys.modules["utils"] = utils_stub
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from cogs.anonymous import Anonymous, AnonymousModal  # noqa: E402
+from cogs.anonymous import Anonymous, AnonymousAgainView, AnonymousModal  # noqa: E402
 
 
 # --------------------------------------------------------------------------
@@ -245,6 +245,9 @@ class FakeDB:
 
     async def get_anon_settings(self, guild_id, channel_id):
         return self.settings
+
+    async def get_feature_channels(self, guild_id, feature):
+        return [22] if feature == "anonymous" else []
 
     async def anon_slowmode_remaining(self, guild_id, channel_id, user_id, now=None):
         return 0.0
@@ -325,31 +328,54 @@ class FakeAttachment:
 class FakeInteractionResponse:
     def __init__(self):
         self.sent = []
+        self.sent_kwargs = []
 
     async def send_message(self, content, **kwargs):
-        # Keep kwargs: the modal confirmation carries view= + ephemeral=,
-        # and the test asserts the Send-another button is attached.
-        self.sent.append((content, kwargs))
+        self.sent.append(content)
+        self.sent_kwargs.append(kwargs)
 
     async def send_modal(self, modal):
         self.sent.append(("modal", modal))
 
 
 class FakeInteraction:
-    def __init__(self, guild, channel, user):
+    def __init__(self, guild, channel, user, client=None):
         self.guild = guild
         self.channel = channel
         self.user = user
         self.response = FakeInteractionResponse()
+        self.client = client
+
+
+class FakeMessageObj:
+    async def delete(self):
+        pass
+
+
+class FakeCtx:
+    def __init__(self, guild, channel, author):
+        self.guild = guild
+        self.channel = channel
+        self.author = author
+        self.message = FakeMessageObj()
+        self.sent = []
+        self.sent_kwargs = []
+
+    async def send(self, content=None, **kwargs):
+        self.sent.append(content)
+        self.sent_kwargs.append(kwargs)
+        return None
 
 
 class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
     def _make_cog(self, webhook):
         bot = SimpleNamespace(db=FakeDB(), user=FakeAuthor(999))
         cog = Anonymous(bot)
-        async def _fake_webhook(channel, _w=webhook):
-            return _w
-        cog._webhook_for = _fake_webhook  # type: ignore[assignment]
+
+        async def _fake_webhook_for(channel, _webhook=webhook):
+            return _webhook
+
+        cog._webhook_for = _fake_webhook_for  # type: ignore[assignment]
         return cog
 
     async def test_plain_text_no_attachments_typing_path(self):
@@ -363,8 +389,10 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(why)
         self.assertEqual(len(webhook.sent), 1)
         self.assertEqual(webhook.sent[0]["content"], "hello world")
-        # FakeWebhook always records a "files" key; omitted means MISSING, never None.
-        self.assertIs(webhook.sent[0]["files"], MISSING, "files must be omitted, never None")
+        # Omitted in the real call: the fake webhook records the MISSING
+        # sentinel for an omitted kwarg, never None (which discord.py 2.4+
+        # would iterate and crash on).
+        self.assertIs(webhook.sent[0].get("files"), MISSING, "files must be omitted, never None")
 
     async def test_plain_text_attachments_none_dot_anon_path(self):
         """.anon path: attachments defaults to None -> must post."""
@@ -412,12 +440,7 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Anonymous User #4821", channel.sent[0]["text"])
 
     async def test_modal_button_path(self):
-        """Button -> modal submit: must reply 'Sent anonymously', not 'Couldn't post'.
-
-        The confirmation must also carry a Send-another button (as its view),
-        so the user can send another anonymous message without hunting for
-        the pinned control message.
-        """
+        """Button -> modal submit: must reply 'Sent anonymously', not 'Couldn't post'."""
         webhook = FakeWebhook()
         cog = self._make_cog(webhook)
         guild = FakeGuild()
@@ -428,14 +451,85 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         modal.message_input.value = "hello from modal"
         interaction = FakeInteraction(guild, channel, FakeAuthor())
         await modal.on_submit(interaction)
-        self.assertEqual(len(interaction.response.sent), 1)
-        content, kwargs = interaction.response.sent[0]
-        self.assertTrue(content.startswith("Sent anonymously ✅"), content)
-        self.assertIn("nobody can see who sent it", content)
-        view = kwargs.get("view")
-        self.assertIsNotNone(view, "confirmation must carry a Send-another view")
-        self.assertTrue(kwargs.get("ephemeral"))
+        self.assertEqual(interaction.response.sent, ["Sent anonymously. ✅"])
         self.assertEqual(len(webhook.sent), 1)
+        # The ephemeral reply must carry the "Send another anonymously" view.
+        view = interaction.response.sent_kwargs[0].get("view")
+        self.assertIsInstance(view, AnonymousAgainView)
+        self.assertEqual(view.timeout, 300)
+        self.assertEqual((view.guild_id, view.channel_id), (guild.id, channel.id))
+        self.assertTrue(interaction.response.sent_kwargs[0].get("ephemeral"))
+
+    async def test_modal_failure_path_has_no_button(self):
+        cog = self._make_cog(None)
+        # Force _post_anonymous to fail by using a channel with no webhook
+        # and a broken fallback: simplest is modal-only via settings.
+        cog.bot.db.settings = {"allow_links": 1, "allow_images": 1, "slowmode_seconds": 5, "modal_only": 0}
+        guild = FakeGuild()
+        channel = FakeChannel()
+        guild.add_channel(channel)
+        modal = AnonymousModal(cog, guild_id=guild.id, channel_id=channel.id)
+        modal.message_input = TextInput(label="Message")
+        modal.message_input.value = "hello"
+        # Break posting by making _post_anonymous return failure.
+        async def _fail(*a, **k):
+            return False, "boom"
+        cog._post_anonymous = _fail  # type: ignore[assignment]
+        interaction = FakeInteraction(guild, channel, FakeAuthor())
+        await modal.on_submit(interaction)
+        self.assertEqual(interaction.response.sent, ["Couldn't post: boom"])
+        self.assertNotIn("view", interaction.response.sent_kwargs[0])
+
+    async def test_dot_anon_path_has_send_another_button(self):
+        webhook = FakeWebhook()
+        cog = self._make_cog(webhook)
+        guild = FakeGuild()
+        channel = FakeChannel()
+        guild.add_channel(channel)
+        ctx = FakeCtx(guild, channel, FakeAuthor())
+        # In the stub, .anon is the plain function (hybrid_command is a no-op decorator).
+        await cog.anon(ctx, text="hello from .anon")
+        self.assertEqual(ctx.sent, ["Sent anonymously. ✅"])
+        self.assertEqual(len(webhook.sent), 1)
+        view = ctx.sent_kwargs[0].get("view")
+        self.assertIsInstance(view, AnonymousAgainView)
+        self.assertEqual(view.timeout, 300)
+        self.assertEqual((view.guild_id, view.channel_id), (guild.id, channel.id))
+        self.assertTrue(ctx.sent_kwargs[0].get("ephemeral"))
+
+    async def test_dot_anon_failure_path_has_no_button(self):
+        cog = self._make_cog(None)
+        guild = FakeGuild()
+        channel = FakeChannel()
+        guild.add_channel(channel)
+        ctx = FakeCtx(guild, channel, FakeAuthor())
+        async def _fail(*a, **k):
+            return False, "boom"
+        cog._post_anonymous = _fail  # type: ignore[assignment]
+        await cog.anon(ctx, text="hello")
+        self.assertEqual(ctx.sent, ["Couldn't post: boom"])
+        self.assertNotIn("view", ctx.sent_kwargs[0])
+
+    async def test_again_view_opens_fresh_modal(self):
+        cog = self._make_cog(FakeWebhook())
+        view = AnonymousAgainView(cog, guild_id=11, channel_id=22)
+        self.assertEqual(view.timeout, 300)
+        sent = []
+
+        class _Resp:
+            async def send_modal(self, modal):
+                sent.append(modal)
+
+            async def send_message(self, *a, **k):
+                pass
+
+        interaction = FakeInteraction(FakeGuild(), FakeChannel(), FakeAuthor())
+        interaction.response = _Resp()
+        # Under the stub, the @button decorator is a no-op, so call the method directly.
+        await view.send_another(interaction, None)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((sent[0].guild_id, sent[0].channel_id), (11, 22))
+        self.assertIs(sent[0].cog, cog)
 
 
 if __name__ == "__main__":
