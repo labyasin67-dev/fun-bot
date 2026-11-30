@@ -851,99 +851,6 @@ class Anonymous(commands.Cog):
         except Exception:
             pass
 
-    async def _route_reaction(
-        self, reaction: discord.Reaction, user: discord.User, added: bool
-    ) -> None:
-        """Route reactions on anonymous messages to the reactor's anonymous
-        identity instead of their real account.
-
-        Discord does not let bots/webhooks add reactions as another user, so
-        the real reaction is removed and re-posted as an anonymous webhook
-        message: "Anonymous User #XXXX reacted with 😂". This keeps the
-        reactor's real name from leaking in the reaction list.
-        """
-        if user.bot or reaction.message.guild is None:
-            return
-        guild = reaction.message.guild
-        channel, _thread = _resolve_anon_target(reaction.message.channel)
-        if channel is None:
-            return
-        if not await self._is_anon_channel(guild.id, channel.id):
-            return
-        # Only route reactions on anonymous webhook messages.
-        owner = await self.bot.db.get_anon_message_owner(
-            guild.id, channel.id, reaction.message.id
-        )
-        if owner is None:
-            return
-        # Look up the reactor's anon identity.
-        db = self.bot.db
-        try:
-            ident = await db.get_anon_identity(guild.id, channel.id, user.id)
-        except Exception:
-            ident = None
-        if ident is None:
-            # No anon identity yet — try to remove the real reaction so it can't leak.
-            try:
-                await reaction.remove(user)
-            except Exception as e:
-                try:
-                    await user.send(
-                        f"⚠️ Anonymous reaction failed: couldn't remove your reaction "
-                        f"(bot needs **Manage Messages** in #{channel.name}): {type(e).__name__}"
-                    )
-                except Exception:
-                    pass
-            return
-        anon_number, avatar_idx, _exp = ident
-        anon_name = _anon_name(anon_number)
-
-        # Remove the real user's reaction so Discord doesn't show their name.
-        me = guild.me
-        try:
-            await reaction.remove(user)
-        except Exception as e:
-            # Report why we couldn't remove it.
-            perms = channel.permissions_for(me)
-            detail = []
-            if not perms.manage_messages:
-                detail.append("manage_messages=False")
-            detail_str = "; ".join(detail) if detail else type(e).__name__
-            try:
-                await user.send(
-                    f"⚠️ Anonymous reaction failed: couldn't remove your reaction "
-                    f"(bot needs **Manage Messages** in #{channel.name}): {detail_str}"
-                )
-            except Exception:
-                pass
-            return
-
-        # Log to DB for mod tracking.
-        try:
-            await db.log_anon_reaction(
-                guild.id, channel.id, reaction.message.id,
-                user.id, anon_number, str(reaction.emoji), added,
-            )
-        except Exception:
-            pass
-
-        # Re-post as an anonymous webhook message so the reactor stays hidden.
-        webhook = await self._webhook_for(channel)
-        if webhook is None:
-            return
-        mentions = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
-        verb = "reacted with" if added else "removed reaction"
-        try:
-            await webhook.send(
-                f"{anon_name} {verb} {reaction.emoji}",
-                username=anon_name,
-                avatar_url=DEFAULT_AVATARS[anon_number % len(DEFAULT_AVATARS)] if anon_number < len(DEFAULT_AVATARS) else DEFAULT_AVATARS[0],
-                wait=True,
-                allowed_mentions=mentions,
-            )
-        except Exception:
-            pass
-
     @commands.Cog.listener()
     async def on_reaction_add(self, reaction: discord.Reaction, user: discord.User) -> None:
         # 🔍 mod reveal: only in anon channels, only mods, DM only.
@@ -986,14 +893,6 @@ class Anonymous(commands.Cog):
             except Exception:
                 pass
             return
-        # General reaction: route to the reactor's anonymous identity.
-        await self._route_reaction(reaction, user, added=True)
-
-    @commands.Cog.listener()
-    async def on_reaction_remove(self, reaction: discord.Reaction, user: discord.User) -> None:
-        """Route reaction removals on anonymous messages to the reactor's
-        anonymous identity."""
-        await self._route_reaction(reaction, user, added=False)
 
     # --- commands ---
 
