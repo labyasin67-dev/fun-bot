@@ -522,9 +522,9 @@ class Anonymous(commands.Cog):
                 e_dict = embed.to_dict()
                 if e_dict.get("description"):
                     e_dict["description"] = await _swap_mentions(e_dict["description"], db, guild.id, channel.id)
-                footer = e_dict.get("footer")
-                if footer and footer.get("text"):
-                    footer["text"] = await _swap_mentions(footer["text"], db, guild.id, channel.id)
+                # Drop the footer entirely — it leaks real names/counts.
+                if "footer" in e_dict:
+                    del e_dict["footer"]
                 for field in e_dict.get("fields", []):
                     if field.get("value"):
                         field["value"] = await _swap_mentions(field["value"], db, guild.id, channel.id)
