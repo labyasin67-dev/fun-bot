@@ -28,8 +28,8 @@ PLANS: dict[str, dict] = {
         "lookup_key": "bot_monthly_usd",
         "product_name": "Meowchi Cafe Premium (Monthly)",
         "period_label": "USD / month",
-        "tagline": "Flexible. Cancel any time.",
-        "saving": "Cancel any time",
+        "tagline": "Try it for a month. Cancel anytime.",
+        "saving": "Cancel anytime",
         "renewal_note": "Renews automatically each month. Cancel any time in the billing portal.",
     },
     "yearly": {
@@ -43,8 +43,8 @@ PLANS: dict[str, dict] = {
         "lookup_key": "bot_yearly_usd",
         "product_name": "Meowchi Cafe Premium (Yearly)",
         "period_label": "USD / year",
-        "tagline": "Best value for active servers.",
-        "saving": "Save $260 / year vs monthly",
+        "tagline": "Pay once a year. Save more.",
+        "saving": "Save vs monthly",
         "renewal_note": "Renews automatically each year. Cancel any time in the billing portal.",
     },
     "lifetime": {
@@ -58,8 +58,8 @@ PLANS: dict[str, dict] = {
         "lookup_key": "bot_lifetime_usd",
         "product_name": "Meowchi Cafe Premium (Lifetime)",
         "period_label": "USD once",
-        "tagline": "Pay once. Never renews.",
-        "saving": "Pays for itself in 5 months vs monthly",
+        "tagline": "Pay once. Own it forever.",
+        "saving": "Best value overall",
         "renewal_note": "One-time payment. No renewal, no further charges for this server.",
     },
 }
