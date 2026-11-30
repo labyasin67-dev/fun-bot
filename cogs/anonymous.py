@@ -855,7 +855,13 @@ class Anonymous(commands.Cog):
         self, reaction: discord.Reaction, user: discord.User, added: bool
     ) -> None:
         """Route reactions on anonymous messages to the reactor's anonymous
-        identity instead of their real account."""
+        identity instead of their real account.
+
+        Discord does not let bots/webhooks add reactions as another user, so
+        the real reaction is removed and re-posted as an anonymous webhook
+        message: "Anonymous User #XXXX reacted with 😂". This keeps the
+        reactor's real name from leaking in the reaction list.
+        """
         if user.bot or reaction.message.guild is None:
             return
         guild = reaction.message.guild
@@ -877,12 +883,43 @@ class Anonymous(commands.Cog):
         except Exception:
             ident = None
         if ident is None:
+            # No anon identity yet — remove the real reaction so it can't leak.
+            try:
+                await reaction.remove(user)
+            except Exception:
+                pass
             return
-        anon_number = ident[0]
+        anon_number, avatar_idx, _exp = ident
+        anon_name = _anon_name(anon_number)
+
+        # Remove the real user's reaction so Discord doesn't show their name.
+        try:
+            await reaction.remove(user)
+        except Exception:
+            pass
+
+        # Log to DB for mod tracking.
         try:
             await db.log_anon_reaction(
                 guild.id, channel.id, reaction.message.id,
                 user.id, anon_number, str(reaction.emoji), added,
+            )
+        except Exception:
+            pass
+
+        # Re-post as an anonymous webhook message so the reactor stays hidden.
+        webhook = await self._webhook_for(channel)
+        if webhook is None:
+            return
+        mentions = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
+        verb = "reacted with" if added else "removed reaction"
+        try:
+            await webhook.send(
+                f"{anon_name} {verb} {reaction.emoji}",
+                username=anon_name,
+                avatar_url=DEFAULT_AVATARS[anon_number % len(DEFAULT_AVATARS)] if anon_number < len(DEFAULT_AVATARS) else DEFAULT_AVATARS[0],
+                wait=True,
+                allowed_mentions=mentions,
             )
         except Exception:
             pass
