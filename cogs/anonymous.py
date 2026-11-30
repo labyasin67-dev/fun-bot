@@ -497,7 +497,7 @@ class Anonymous(commands.Cog):
         # (guild_id, user_id) -> asyncio.Task that reverts the nick
         self._typing_timers: dict[tuple[int, int], asyncio.Task] = {}
         # Seconds after last keystroke before the nick reverts.
-        self._typing_revert_seconds = 3
+        self._typing_revert_seconds = 10
 
     async def _revert_typing_nick(self, guild_id: int, user_id: int) -> None:
         """Revert a user's server nickname to its original value."""
@@ -540,14 +540,6 @@ class Anonymous(commands.Cog):
         """When a user types in an anonymous channel, temporarily change their
         server nickname to their anonymous name so the "X is typing…"
         indicator shows the fake profile instead of their real name.
-
-        NOTE: Discord nicknames are server-wide — there is no per-channel
-        nickname feature. The nickname is changed globally for all channels
-        while the user is actively typing in this anonymous channel, then
-        reverted to their original nickname 3 seconds after they stop typing.
-        This keeps the anonymous name visible only during the brief typing
-        window in this channel.
-
         Reverts after a short idle delay."""
         try:
             if member is None or member.bot:
@@ -601,50 +593,11 @@ class Anonymous(commands.Cog):
                 self._typing_nicks[key] = member.nick
             # Change nick to anonymous name (if different).
             if member.nick != anon_name:
-                me = guild.me
-                # Discord requires bot's top role to be strictly above target's
-                # to change nicknames — Administrator does NOT bypass this.
-                # Also can't change the server owner's nickname.
-                if member.id == guild.owner_id:
-                    self._typing_nicks.pop(key, None)
-                    self._typing_timers.pop(key, None)
-                    try:
-                        await member.send(
-                            "⚠️ Anonymous typing protection skipped: you're the server "
-                            "owner — Discord doesn't allow bots to change the owner's "
-                            "nickname. Use the modal button instead."
-                        )
-                    except Exception:
-                        pass
-                    return
-                if me.top_role.position <= member.top_role.position:
-                    # Can't change nick due to role hierarchy. Skip nickname
-                    # protection; webhook anonymity still protects message content.
-                    self._typing_nicks.pop(key, None)
-                    self._typing_timers.pop(key, None)
-                    try:
-                        await member.send(
-                            "⚠️ Anonymous typing protection skipped: your server role "
-                            "is above the bot's highest role, so the bot can't change "
-                            "your nickname. Move the bot's role above yours in "
-                            "Server Settings → Roles, or use the modal button instead."
-                        )
-                    except Exception:
-                        pass
-                    return
                 try:
                     await member.edit(nick=anon_name, reason="Anonymous typing protection")
                 except Exception as e:
-                    detail = []
-                    perms = channel.permissions_for(me)
-                    if not perms.manage_nicknames and not perms.administrator:
-                        detail.append(f"manage_nicknames={perms.manage_nicknames}, administrator={perms.administrator}")
-                    detail_str = "; ".join(detail) if detail else "unknown"
                     try:
-                        await member.send(
-                            f"⚠️ Anonymous typing protection failed: couldn't change nickname "
-                            f"({type(e).__name__}: {e}). Debug: {detail_str}"
-                        )
+                        await member.send(f"⚠️ Anonymous typing protection failed: couldn't change nickname ({type(e).__name__}: {e})")
                     except Exception:
                         pass
                     return
