@@ -492,6 +492,7 @@ class Anonymous(commands.Cog):
         self, message: discord.Message, channel: discord.TextChannel,
         thread: discord.Thread | None, author: discord.Member,
         anon_number: int, avatar_url: str, captured: list[discord.Message],
+        name_map: dict[str, str],
     ) -> None:
         """Delete captured command responses and re-post them anonymously via webhook.
 
@@ -504,6 +505,15 @@ class Anonymous(commands.Cog):
         mentions = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
         webhook = await self._webhook_for(channel)
 
+        async def _swap_names_in_text(text: str) -> str:
+            """Replace known user display names with anonymous nicknames."""
+            if not name_map:
+                return text
+            result = text
+            for display_name, anon_name in name_map.items():
+                result = result.replace(display_name, anon_name)
+            return result
+
         for msg in captured:
             # Delete the command's original response (leaks real usernames / mentions).
             try:
@@ -515,19 +525,26 @@ class Anonymous(commands.Cog):
 
             # Swap mentions in text content.
             content = await _swap_mentions(msg.content or "", db, guild.id, channel.id)
+            content = await _swap_names_in_text(content)
 
             # Swap mentions inside embeds.
             embeds = []
             for embed in msg.embeds:
                 e_dict = embed.to_dict()
                 if e_dict.get("description"):
-                    e_dict["description"] = await _swap_mentions(e_dict["description"], db, guild.id, channel.id)
+                    e_dict["description"] = await _swap_names_in_text(
+                        await _swap_mentions(e_dict["description"], db, guild.id, channel.id)
+                    )
                 footer = e_dict.get("footer")
                 if footer and footer.get("text"):
-                    footer["text"] = await _swap_mentions(footer["text"], db, guild.id, channel.id)
+                    footer["text"] = await _swap_names_in_text(
+                        await _swap_mentions(footer["text"], db, guild.id, channel.id)
+                    )
                 for field in e_dict.get("fields", []):
                     if field.get("value"):
-                        field["value"] = await _swap_mentions(field["value"], db, guild.id, channel.id)
+                        field["value"] = await _swap_names_in_text(
+                            await _swap_mentions(field["value"], db, guild.id, channel.id)
+                        )
                 embeds.append(discord.Embed.from_dict(e_dict))
 
             # Gather attachments.
@@ -614,10 +631,19 @@ class Anonymous(commands.Cog):
             return msg
 
         ctx.send = intercept_send
+        # Build name_map: mentioned user display_name -> anon nickname.
+        name_map: dict[str, str] = {}
+        for m in ctx.message.mentions:
+            try:
+                ident = await db.get_anon_identity(ctx.guild.id, channel.id, m.id)
+                if ident is not None:
+                    name_map[m.display_name] = _anon_name(ident[0])
+            except Exception:
+                pass
         self._command_intercepts[ctx.message.id] = {
             "message": ctx.message, "channel": channel, "thread": thread,
             "author": ctx.author, "anon_number": anon_number,
-            "avatar_url": avatar_url, "captured": captured,
+            "avatar_url": avatar_url, "captured": captured, "name_map": name_map,
         }
 
     @commands.Cog.listener()
@@ -631,7 +657,7 @@ class Anonymous(commands.Cog):
         await self._repost_command_output(
             intercept["message"], intercept["channel"], intercept["thread"],
             intercept["author"], intercept["anon_number"], intercept["avatar_url"],
-            intercept["captured"],
+            intercept["captured"], intercept["name_map"],
         )
 
     @commands.Cog.listener()
