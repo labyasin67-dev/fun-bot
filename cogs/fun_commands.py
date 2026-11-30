@@ -427,18 +427,14 @@ class FunCommands(commands.Cog):
                 ).to_embed(), **self._ephemeral_kwargs(ctx))
             return
 
-        # Don't count interactions in anonymous channels — keep them anonymous.
-        anon_cog = self.bot.get_cog("Anonymous")
-        is_anon_channel = (
-            anon_cog is not None
-            and await anon_cog._is_anon_channel(ctx.guild.id, ctx.channel.id)
-        )
-
-        count = None
-        if not is_anon_channel:
+        # Don't count actions performed in anonymous channels.
+        anon_settings = await self.bot.db.get_anon_settings(ctx.guild.id, ctx.channel.id)
+        if not anon_settings:
             # Track action counts in the database for ALL actions
             await self.bot.db.add_fun_slap(ctx.guild.id, author.id, target.id, action)
             count = await self.bot.db.count_fun_slaps(ctx.guild.id, target.id, action)
+        else:
+            count = 0
 
         verb = ACTION_VERBS[action]
 
@@ -446,15 +442,17 @@ class FunCommands(commands.Cog):
         subtext_template = ACTION_SUBTEXT_TEMPLATE.get(action, action)
         subtext = subtext_template.format(target=target.mention, author=author.mention)
 
-        # Footer: tracks how many times this has happened
+        # Footer: tracks how many times this has happened (hidden in anon channels).
         verb_past = ACTION_VERB_PAST_FOOTER.get(action, action)
-        footer_text = f"{target.display_name} got {verb_past} {ordinal(count)} time." if count is not None else ""
+        if anon_settings:
+            footer_text = f"{target.display_name} got {verb_past} {ordinal(count)} time."
+        else:
+            footer_text = f"{target.display_name} got {verb_past} {ordinal(count)} time."
 
         gif_url = await self._pick_gif_url(action)
         description = f"# <@{author.id}> {verb} <@{target.id}>\n\n{subtext}"
         e = make_embed(description=description, color=SUCCESS)
-        if footer_text:
-            e.set_footer(text=footer_text)
+        e.set_footer(text=footer_text)
         e.set_image(url=gif_url)
         await ctx.send(embed=e.to_embed())
 
