@@ -488,20 +488,18 @@ class Anonymous(commands.Cog):
         # Tracks in-flight command interceptions: message_id -> intercept state
         self._command_intercepts: dict[int, dict] = {}
 
-    async def _repost_command_output(self, intercept: dict) -> None:
+    async def _repost_command_output(
+        self, message: discord.Message, channel: discord.TextChannel,
+        thread: discord.Thread | None, author: discord.Member,
+        anon_number: int, avatar_url: str, captured: list[discord.Message],
+    ) -> None:
         """Delete captured command responses and re-post them anonymously via webhook.
 
         Always deletes the captured messages first (so real usernames / mentions
         never stay visible), then re-posts via webhook if possible.
         """
         db = self.bot.db
-        guild = intercept["guild"]
-        channel = intercept["channel"]
-        thread = intercept["thread"]
-        author = intercept["author"]
-        anon_number = intercept["anon_number"]
-        avatar_url = intercept["avatar_url"]
-        captured = intercept["captured"]
+        guild = message.guild
 
         mentions = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
         webhook = await self._webhook_for(channel)
@@ -580,7 +578,11 @@ class Anonymous(commands.Cog):
 
     @commands.Cog.listener()
     async def on_command(self, ctx: commands.Context) -> None:
-        """Delete command invocations in anonymous channels and intercept their output."""
+        """Delete command invocations in anonymous channels and intercept their output.
+
+        Fires before the command callback runs, so we can replace ctx.send and
+        capture everything the command posts without double-executing it.
+        """
         if ctx.guild is None or ctx.message is None:
             return
         channel, thread = _resolve_anon_target(ctx.channel)
@@ -613,7 +615,7 @@ class Anonymous(commands.Cog):
 
         ctx.send = intercept_send
         self._command_intercepts[ctx.message.id] = {
-            "guild": ctx.guild, "channel": channel, "thread": thread,
+            "message": ctx.message, "channel": channel, "thread": thread,
             "author": ctx.author, "anon_number": anon_number,
             "avatar_url": avatar_url, "captured": captured,
         }
@@ -626,7 +628,11 @@ class Anonymous(commands.Cog):
         intercept = self._command_intercepts.pop(ctx.message.id, None)
         if intercept is None:
             return
-        await self._repost_command_output(intercept)
+        await self._repost_command_output(
+            intercept["message"], intercept["channel"], intercept["thread"],
+            intercept["author"], intercept["anon_number"], intercept["avatar_url"],
+            intercept["captured"],
+        )
 
     @commands.Cog.listener()
     async def on_command_error(self, ctx: commands.Context, error: Exception) -> None:
@@ -637,7 +643,6 @@ class Anonymous(commands.Cog):
         if intercept is None:
             return
         # On error, just delete captured messages (don't re-post error output).
-        db = self.bot.db
         channel = intercept["channel"]
         for msg in intercept["captured"]:
             try:
