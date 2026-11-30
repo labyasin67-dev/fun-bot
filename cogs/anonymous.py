@@ -25,7 +25,9 @@ Typing privacy — the honest part + the real fix:
   If you type directly in the channel, your name *will* flash in the typing
   bar for a second. The bot cannot hide that, and no bot can.
 * So every anonymous channel gets a pinned control message with a
-  "✉️ Send anonymously" button. Clicking it opens a modal — you type in the
+  "✉️ Send anonymously" button -- exactly ONE such message per channel,
+  kept at the bottom (see `_ensure_control_message` / `_bump_control_message`).
+  Clicking it opens a modal — you type in the
   modal, not in the channel, so NO typing indicator ever appears in the
   channel. This is the typing-private path. Direct typing still works
   (deleted + reposted) for convenience, but the button is the private way.
@@ -136,9 +138,37 @@ class AnonymousModal(discord.ui.Modal, title="Send anonymously"):
             guild, channel, interaction.user, content, attachments=[], via_modal=True
         )
         if ok:
-            await interaction.response.send_message("Posted anonymously. ✅", ephemeral=True)
+            # The button MUST show up below this "Sent anonymously" message,
+            # so the user can send another one without hunting for the pinned
+            # control message. (Ephemeral, so it is per-user, not a duplicate
+            # control message in the channel.)
+            await interaction.response.send_message(
+                "Sent anonymously ✅\n"
+                "Your message is now posted as an Anonymous User -- nobody can see who sent it.",
+                view=_SendAnotherView(cog=self.cog, guild_id=self.guild_id, channel_id=self.channel_id),
+                ephemeral=True,
+            )
         else:
             await interaction.response.send_message(f"Couldn't post: {why}", ephemeral=True)
+
+
+class _SendAnotherView(discord.ui.View):
+    """One button under the "Sent anonymously" confirmation: send another."""
+
+    def __init__(self, *, cog, guild_id: int, channel_id: int) -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.channel_id = channel_id
+
+    @discord.ui.button(label="✉️ Send another anonymously", style=discord.ButtonStyle.primary, custom_id="anon:send-another")
+    async def send_another(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.guild is None or interaction.channel is None:
+            await interaction.response.send_message("This only works in a server.", ephemeral=True)
+            return
+        await interaction.response.send_modal(
+            AnonymousModal(cog=self.cog, guild_id=interaction.guild.id, channel_id=interaction.channel.id)
+        )
 
 
 class AnonymousControlView(discord.ui.View):
@@ -220,12 +250,17 @@ class Anonymous(commands.Cog):
         except Exception:
             row = None
         if row is None:
-            return {"allow_links": 1, "allow_images": 1, "slowmode_seconds": 5, "modal_only": 0}
+            return {"allow_links": 1, "allow_images": 1, "slowmode_seconds": 5, "modal_only": 0, "bump_control": 1}
+        try:
+            bump = int(row["bump_control"])
+        except Exception:
+            bump = 1
         return {
             "allow_links": int(row["allow_links"]),
             "allow_images": int(row["allow_images"]),
             "slowmode_seconds": int(row["slowmode_seconds"]),
             "modal_only": int(row["modal_only"]),
+            "bump_control": bump,
         }
 
     async def _webhook_for(self, channel: discord.TextChannel) -> discord.Webhook | None:
@@ -309,6 +344,7 @@ class Anonymous(commands.Cog):
                 await db.mark_anon_posted(guild.id, channel.id, author.id)
             except Exception:
                 pass
+            await self._bump_control_message(guild, channel, thread=thread)
             return True, None
         # Files: only if allowed.
         files = []
@@ -350,32 +386,153 @@ class Anonymous(commands.Cog):
             await db.mark_anon_posted(guild.id, channel.id, author.id)
         except Exception:
             pass
+        await self._bump_control_message(guild, channel, thread=thread)
         return True, None
 
-    async def _ensure_control_message(self, channel: discord.TextChannel) -> None:
-        """Post the pinned control message if the channel doesn't have one yet."""
+    # --- control message: exactly one, with a working button, at the bottom ---
+
+    def _is_control_message(self, msg) -> bool:
+        """True for our own pinned control message (not any lookalike)."""
+        bot_id = getattr(getattr(self.bot, "user", None), "id", None)
+        if bot_id is not None and getattr(getattr(msg, "author", None), "id", None) != bot_id:
+            return False
+        for e in getattr(msg, "embeds", None) or []:
+            if "Anonymous channel" in (getattr(e, "title", None) or ""):
+                return True
+        return "Send anonymously" in (getattr(msg, "content", None) or "")
+
+    def _control_message_has_button(self, msg) -> bool:
+        """True only if the message actually carries the Send button.
+
+        The old code only checked for a message with the right title --
+        a control message whose button was lost (view expired, message
+        edited, button never attached) still counted as "found", so no
+        new message with a button was ever posted and the button simply
+        never showed up.
+        """
+        stack = list(getattr(msg, "components", None) or [])
+        while stack:
+            item = stack.pop()
+            stack.extend(getattr(item, "children", None) or [])
+            label = getattr(item, "label", None) or ""
+            custom_id = getattr(item, "custom_id", None) or ""
+            if "send anonymously" in str(label).lower() or str(custom_id).startswith("anon:"):
+                return True
+        return False
+
+    async def _find_control_messages(self, channel):
+        """All existing control messages, oldest first.
+
+        Pins first (reliable -- not limited to recent history), then recent
+        history as a fallback in case the message was unpinned.
+        """
+        candidates: list = []
         try:
-            async for m in channel.history(limit=30):
-                if m.author.id == self.bot.user.id:
-                    for e in m.embeds:
-                        if "Anonymous channel" in (e.title or ""):
-                            return
-                    if "Send anonymously" in (m.content or ""):
-                        return
+            pins = await channel.pins()
+            candidates.extend(pins or [])
         except Exception:
             pass
+        try:
+            async for m in channel.history(limit=50):
+                candidates.append(m)
+        except Exception:
+            pass
+        found: dict = {}
+        for m in candidates:
+            try:
+                if m.id in found:
+                    continue
+                if self._is_control_message(m):
+                    found[m.id] = m
+            except Exception:
+                continue
+        return sorted(found.values(), key=lambda m: getattr(m, "id", 0))
+
+    async def _post_control_message(self, channel):
+        """Post exactly one fresh control message (with button) and pin it."""
         view = AnonymousControlView(self, guild_id=channel.guild.id, channel_id=channel.id)
         e = make_embed(
             "👻 Anonymous channel",
-            "Everyone in here posts as **Anonymous User #XXXX** — no names, no roles, no badges.\nYour number + avatar stay the same for 24h, then refresh.\nClick **Send anonymously** to post without any typing indicator showing.",
+            "Everyone in here posts as **Anonymous User #XXXX** -- no names, no roles, no badges.\nYour number + avatar stay the same for 24h, then refresh.\nClick **Send anonymously** below to post without any typing indicator showing.",
             color=COLOR,
         )
+        msg = await channel.send(embed=e.to_embed(), view=view)
         try:
-            msg = await channel.send(embed=e.to_embed(), view=view)
+            await msg.pin()
+        except Exception:
+            pass
+        return msg
+
+    async def _ensure_control_message(self, channel: discord.TextChannel):
+        """Guarantee exactly one control message with a working button.
+
+        * 0 found -> post one.
+        * 1 found with button -> keep it (do NOT post a duplicate).
+        * 1 found without button -> repair it in place (edit the button back
+          on); only if that fails, delete it and post one fresh.
+        * 2+ found -> keep the newest, delete the rest (no duplicates).
+        """
+        try:
+            existing = await self._find_control_messages(channel)
+        except Exception:
+            existing = []
+        keep = existing[-1] if existing else None
+        for dup in existing[:-1]:
             try:
-                await msg.pin()
+                await dup.delete()
             except Exception:
                 pass
+        if keep is not None:
+            if self._control_message_has_button(keep):
+                if not getattr(keep, "pinned", False):
+                    try:
+                        await keep.pin()
+                    except Exception:
+                        pass
+                return
+            # Button is missing: repair in place instead of duplicating.
+            try:
+                view = AnonymousControlView(self, guild_id=channel.guild.id, channel_id=channel.id)
+                e = make_embed(
+                    "👻 Anonymous channel",
+                    "Everyone in here posts as **Anonymous User #XXXX** -- no names, no roles, no badges.\nYour number + avatar stay the same for 24h, then refresh.\nClick **Send anonymously** below to post without any typing indicator showing.",
+                    color=COLOR,
+                )
+                await keep.edit(embed=e.to_embed(), view=view)
+                return
+            except Exception:
+                try:
+                    await keep.delete()
+                except Exception:
+                    pass
+        try:
+            await self._post_control_message(channel)
+        except Exception:
+            pass
+
+    async def _bump_control_message(self, guild, channel, *, thread=None) -> None:
+        """Move the one control message to the bottom of the channel.
+
+        Called after every successful anonymous post, when the channel's
+        "Keep Send anonymously button at bottom" setting is on (default).
+        Post the fresh message FIRST, then delete the old ones, so the
+        button is never lost if posting fails. Best-effort: a bump must
+        never fail the anonymous post itself.
+        """
+        try:
+            control_channel = getattr(thread, "parent", None) or getattr(channel, "parent", None) or channel
+            settings = await self._anon_settings(guild.id, control_channel.id)
+            if int(settings.get("bump_control", 1)) == 0:
+                return
+            old = await self._find_control_messages(control_channel)
+            new_msg = await self._post_control_message(control_channel)
+            for m in old:
+                if getattr(m, "id", None) == getattr(new_msg, "id", None):
+                    continue
+                try:
+                    await m.delete()
+                except Exception:
+                    pass
         except Exception:
             pass
 

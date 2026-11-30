@@ -27,7 +27,15 @@ CREATE TABLE IF NOT EXISTS levels_settings (
 """
 
 OFF_TITLE = "Levelling is off"
-OFF_TEXT = "Levelling is turned off in this server, so there are no levels, ranks or leaderboards right now."
+OFF_TEXT = (
+    "Levelling is paused in this server.\n"
+    "What changes: nobody earns XP, game rewards are 0 XP, and no level-up messages are sent.\n"
+    "What stays the same: everyone keeps the XP and levels they already have."
+)
+ON_TEXT = (
+    "Levelling is on in this server.\n"
+    "Members earn XP from chatting, voice, and games, and level-up messages are sent."
+)
 
 
 class LevelsSwitch(commands.Cog):
@@ -81,23 +89,35 @@ class LevelsSwitch(commands.Cog):
         state = (state or "status").strip().lower()
         if state in ("on", "enable", "enabled", "true"):
             await self.set_enabled(ctx.guild.id, True)
-            await ctx.send(view=(make_embed("Levelling is on", "XP, level-ups, ranks and leaderboards are active in this server.", color=SUCCESS)).to_layout())
+            await ctx.send(view=(make_embed(
+                "Levelling is on",
+                ON_TEXT + "\n\nTo pause levelling, use `levelsystem off` (or `.dangerlvloff` for a confirmation prompt).",
+                color=SUCCESS,
+            )).to_layout())
         elif state in ("off", "disable", "disabled", "false"):
             await self.set_enabled(ctx.guild.id, False)
             await ctx.send(view=(make_embed(
                 OFF_TITLE,
-                "No XP will be earned and no level-up messages will be sent. Existing XP is kept and returns if you turn it back on.",
+                OFF_TEXT + "\n\nTo start levelling again, use `levelsystem on` (or `.dangerlvlon` for a confirmation prompt).",
                 color=WARNING,
             )).to_layout())
         elif state == "status":
             on = self.is_enabled(ctx.guild.id)
             await ctx.send(view=(make_embed(
                 "Levelling is on" if on else OFF_TITLE,
-                "Use `levelsystem off` to turn it off." if on else "Use `levelsystem on` to turn it back on.",
+                (ON_TEXT + "\n\nUse `levelsystem off` to pause levelling.")
+                if on else
+                (OFF_TEXT + "\n\nUse `levelsystem on` to start levelling again."),
                 color=SUCCESS if on else WARNING,
             )).to_layout())
         else:
-            await ctx.send(view=(make_embed("Levelling", "Use `on`, `off` or `status`.", color=WARNING)).to_layout())
+            await ctx.send(view=(make_embed(
+                "Levelling",
+                "Use `on` to start levelling, `off` to pause it, or `status` to check it.\n"
+                "Pausing stops all XP earning but keeps everyone's XP and levels. "
+                "`.dangerlvlreset` is separate: it permanently deletes all XP and levels.",
+                color=WARNING,
+            )).to_layout())
 
 
 async def setup(bot: SocializeBot) -> None:

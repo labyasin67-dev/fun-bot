@@ -97,20 +97,20 @@ class DangerLevelTests(unittest.IsolatedAsyncioTestCase):
     async def test_off_confirm_yes_is_red_no_is_green(self):
         view = self._view_for("off", discord.ButtonStyle.danger)
         yes, no = view.children
-        self.assertEqual((yes.label, yes.style), ("Yes", discord.ButtonStyle.danger))
-        self.assertEqual((no.label, no.style), ("No", discord.ButtonStyle.success))
+        self.assertEqual((yes.label, yes.style), ("Yes, pause levelling", discord.ButtonStyle.danger))
+        self.assertEqual((no.label, no.style), ("No, keep levelling on", discord.ButtonStyle.success))
 
     async def test_on_confirm_yes_is_green_no_is_red(self):
         view = self._view_for("on", discord.ButtonStyle.success)
         yes, no = view.children
-        self.assertEqual((yes.label, yes.style), ("Yes", discord.ButtonStyle.success))
-        self.assertEqual((no.label, no.style), ("No", discord.ButtonStyle.danger))
+        self.assertEqual((yes.label, yes.style), ("Yes, turn levelling on", discord.ButtonStyle.success))
+        self.assertEqual((no.label, no.style), ("No, keep it paused", discord.ButtonStyle.danger))
 
     async def test_reset_confirm_yes_is_red_no_is_green(self):
         view = self._view_for("reset", discord.ButtonStyle.danger)
         yes, no = view.children
-        self.assertEqual((yes.label, yes.style), ("Yes", discord.ButtonStyle.danger))
-        self.assertEqual((no.label, no.style), ("No", discord.ButtonStyle.success))
+        self.assertEqual((yes.label, yes.style), ("Yes, delete all XP", discord.ButtonStyle.danger))
+        self.assertEqual((no.label, no.style), ("No, keep everyone's XP", discord.ButtonStyle.success))
 
     async def test_off_flow_turns_off_and_blocks_chat_xp(self):
         ctx = FakeCtx(1)
@@ -122,7 +122,7 @@ class DangerLevelTests(unittest.IsolatedAsyncioTestCase):
         inter = FakeInteraction(9)
         await view.children[0].callback(inter)
         self.assertFalse(self.switch.is_enabled(1))
-        self.assertIn("off", inter.response.edits[0]["embed"].title.lower())
+        self.assertIn("paused", inter.response.edits[0]["embed"].title.lower())
         await self.leveling.on_message(make_message(1))
         self.assertEqual(int((await self.db.ensure_member(1, 77))["xp"]), 0)
 
@@ -151,7 +151,7 @@ class DangerLevelTests(unittest.IsolatedAsyncioTestCase):
         await self.danger.dangerlvloff.callback(self.danger, ctx)
         self.assertEqual(len(ctx.sent), 1)
         self.assertIsNone(ctx.sent[0]["view"])
-        self.assertIn("already off", ctx.sent[0]["embed"].title.lower())
+        self.assertIn("already paused", ctx.sent[0]["embed"].title.lower())
 
     async def test_on_flow_turns_back_on(self):
         await self.switch.set_enabled(1, False)
@@ -189,7 +189,24 @@ class DangerLevelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(int((await self.db.ensure_member(1, 77))["xp"]), 0)
         self.assertEqual(int((await self.db.ensure_member(1, 78))["xp"]), 0)
         self.assertEqual(int((await self.db.ensure_member(1, 77))["voice_seconds"]), 3600)
-        self.assertEqual(await self.db.xp_totals(1), (0, 0))
+        # Rows stay (voice_seconds lives on them); only the XP total is 0.
+        self.assertEqual(await self.db.xp_totals(1), (2, 0))
+
+    async def test_confirm_text_says_what_changes_and_what_stays(self):
+        ctx = FakeCtx(1)
+        await self.danger.dangerlvloff.callback(self.danger, ctx)
+        embed = ctx.sent[0]["embed"]
+        self.assertIn("0 XP", embed.description)
+        self.assertIn("keeps", embed.description.lower())
+        self.assertIn("Yes, pause levelling", embed.description)
+
+    async def test_reset_text_says_it_does_not_toggle_levelling(self):
+        await self.db.add_xp(1, 77, 10)
+        ctx = FakeCtx(1)
+        await self.danger.dangerlvlreset.callback(self.danger, ctx)
+        embed = ctx.sent[0]["embed"]
+        self.assertIn("does NOT turn levelling on or off", embed.description)
+        self.assertIn("Yes, delete all XP", embed.description)
 
     async def test_reset_with_no_xp_skips_confirmation(self):
         ctx = FakeCtx(1)

@@ -327,7 +327,9 @@ class FakeInteractionResponse:
         self.sent = []
 
     async def send_message(self, content, **kwargs):
-        self.sent.append(content)
+        # Keep kwargs: the modal confirmation carries view= + ephemeral=,
+        # and the test asserts the Send-another button is attached.
+        self.sent.append((content, kwargs))
 
     async def send_modal(self, modal):
         self.sent.append(("modal", modal))
@@ -345,7 +347,9 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
     def _make_cog(self, webhook):
         bot = SimpleNamespace(db=FakeDB(), user=FakeAuthor(999))
         cog = Anonymous(bot)
-        cog._webhook_for = lambda channel: webhook  # type: ignore[assignment]
+        async def _fake_webhook(channel, _w=webhook):
+            return _w
+        cog._webhook_for = _fake_webhook  # type: ignore[assignment]
         return cog
 
     async def test_plain_text_no_attachments_typing_path(self):
@@ -359,7 +363,8 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(why)
         self.assertEqual(len(webhook.sent), 1)
         self.assertEqual(webhook.sent[0]["content"], "hello world")
-        self.assertNotIn("files", webhook.sent[0], "files must be omitted, never None")
+        # FakeWebhook always records a "files" key; omitted means MISSING, never None.
+        self.assertIs(webhook.sent[0]["files"], MISSING, "files must be omitted, never None")
 
     async def test_plain_text_attachments_none_dot_anon_path(self):
         """.anon path: attachments defaults to None -> must post."""
@@ -407,7 +412,12 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Anonymous User #4821", channel.sent[0]["text"])
 
     async def test_modal_button_path(self):
-        """Button -> modal submit: must reply 'Posted anonymously', not 'Couldn't post'."""
+        """Button -> modal submit: must reply 'Sent anonymously', not 'Couldn't post'.
+
+        The confirmation must also carry a Send-another button (as its view),
+        so the user can send another anonymous message without hunting for
+        the pinned control message.
+        """
         webhook = FakeWebhook()
         cog = self._make_cog(webhook)
         guild = FakeGuild()
@@ -418,7 +428,13 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         modal.message_input.value = "hello from modal"
         interaction = FakeInteraction(guild, channel, FakeAuthor())
         await modal.on_submit(interaction)
-        self.assertEqual(interaction.response.sent, ["Posted anonymously. ✅"])
+        self.assertEqual(len(interaction.response.sent), 1)
+        content, kwargs = interaction.response.sent[0]
+        self.assertTrue(content.startswith("Sent anonymously ✅"), content)
+        self.assertIn("nobody can see who sent it", content)
+        view = kwargs.get("view")
+        self.assertIsNotNone(view, "confirmation must carry a Send-another view")
+        self.assertTrue(kwargs.get("ephemeral"))
         self.assertEqual(len(webhook.sent), 1)
 
 
