@@ -7,29 +7,29 @@
 
 {% if levels_switch_ready %}
 <div class="uk-card card levels-switch {% if levels_on %}is-on{% else %}is-off{% endif %}">
-  <h2>Levelling — XP and levels <span class="pill {% if levels_on %}pill-on{% else %}pill-off{% endif %}">{% if levels_on %}On{% else %}Paused{% endif %}</span></h2>
-  <p class="faint">The server's levelling system. {% if levels_on %}Members earn XP from chatting, voice chat, and games.{% else %}Levelling is paused. Nobody earns XP from chatting, voice chat, or games. Games give 0 XP. Everyone keeps the XP and levels they already have.{% endif %} Currently tracking <strong>{{ xp_total }} XP</strong> across <strong>{{ xp_members }} member(s)</strong>.</p>
+  <h2>Danger level <span class="pill {% if levels_on %}pill-on{% else %}pill-off{% endif %}">{% if levels_on %}On{% else %}Off{% endif %}</span></h2>
+  <p class="faint">The server's levelling system. {% if levels_on %}Members earn XP from chat, voice, and games.{% else %}No XP is being added, and games reward 0 XP.{% endif %} Currently tracking <strong>{{ xp_total }} XP</strong> across <strong>{{ xp_members }} member(s)</strong>.</p>
   <div class="row">
     <form method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="action" value="danger_on">
-      <button class="uk-btn uk-btn-primary btn" type="submit" {% if levels_on %}disabled{% endif %}>Resume levelling</button>
+      <button class="uk-btn uk-btn-primary btn" type="submit" {% if levels_on %}disabled{% endif %}>Turn danger level on</button>
     </form>
     <form method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="action" value="danger_off">
-      <button class="uk-btn uk-btn-destructive btn danger" type="submit" {% if not levels_on %}disabled{% endif %}>Pause levelling</button>
+      <button class="uk-btn uk-btn-destructive btn danger" type="submit" {% if not levels_on %}disabled{% endif %}>Turn danger level off</button>
     </form>
     <form method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="action" value="danger_reset">
-      <button class="uk-btn uk-btn-destructive btn danger" type="submit">Delete all XP</button>
+      <button class="uk-btn uk-btn-destructive btn danger" type="submit">Reset all XP</button>
     </form>
   </div>
   {% if confirm_reset %}
   <div class="uk-card card" style="margin-top:14px">
-    <h2>Delete everyone's XP and levels?</h2>
-    <p>Delete everyone's XP and levels? This will delete ALL XP for EVERY member — everyone goes back to 0. This can't be undone. Voice-time totals are kept, and level roles already given are not removed. Levelling stays on, so members will start earning XP again from now on. That's <strong>{{ xp_total }} XP</strong> across <strong>{{ xp_members }} member(s)</strong>.</p>
+    <h2>Delete all levels and XP?</h2>
+    <p>This will delete <strong>{{ xp_total }} XP</strong> across <strong>{{ xp_members }} member(s)</strong> — every level and XP earned in this server. This can't be undone. Voice-time totals are kept.</p>
     <div class="row">
       <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

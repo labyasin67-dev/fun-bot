@@ -675,26 +675,26 @@ def register_routes(app: FastAPI) -> None:
             else:
                 turn_on = str(form.get("levels_state") or "") == "on"
                 await switch.set_enabled(guild.id, turn_on)
-                flash(request, "ok", "Levelling is back on \u2014 members will earn XP from chatting, voice chat, and games again." if turn_on else "Levelling paused \u2014 nobody earns XP right now. Everyone keeps the XP and levels they already have.")
+                flash(request, "ok", "Levelling turned on for this server." if turn_on else "Levelling turned off for this server.")
         elif action == "danger_on":
             switch = _bot(request).get_cog("LevelsSwitch")
             if switch is None:
                 flash(request, "error", "Levels switch is still starting. Try again in a moment.")
             else:
                 await switch.set_enabled(guild.id, True)
-                flash(request, "ok", "Levelling is back on \u2014 members will earn XP from chatting, voice chat, and games again.")
+                flash(request, "ok", "Danger level turned on for this server. Members earn XP from chat, voice, and games again.")
         elif action == "danger_off":
             switch = _bot(request).get_cog("LevelsSwitch")
             if switch is None:
                 flash(request, "error", "Levels switch is still starting. Try again in a moment.")
             else:
                 await switch.set_enabled(guild.id, False)
-                flash(request, "ok", "Levelling paused \u2014 nobody earns XP right now. Everyone keeps the XP and levels they already have.")
+                flash(request, "ok", "Danger level turned off for this server. No XP is added and games reward 0 XP.")
         elif action == "danger_reset":
             return RedirectResponse(f"/servers/{guild_id}/levels?confirm=reset", status_code=303)
         elif action == "danger_reset_confirm":
             count, total = await db.reset_guild_xp(guild.id)
-            flash(request, "ok", f"Deleted {total:,} XP across {count} member{'s' if count != 1 else ''} \u2014 everyone is back to 0. Voice-time totals were kept, and level roles already given were not removed. Levelling stays on.")
+            flash(request, "ok", f"Deleted all levels and XP: {total:,} XP across {count} member{'s' if count != 1 else ''}. Voice-time totals were kept.")
         elif action == "channel":
             value = str(form.get("levelup_channel") or "").strip()
             valid = {c.id for c in _text_channels(guild)}
