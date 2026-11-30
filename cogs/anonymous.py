@@ -593,11 +593,27 @@ class Anonymous(commands.Cog):
                 self._typing_nicks[key] = member.nick
             # Change nick to anonymous name (if different).
             if member.nick != anon_name:
+                # Pre-check: does the bot actually have Manage Nicknames?
+                me = guild.me
+                perms = channel.permissions_for(me)
+                can_manage_nicks = perms.manage_nicknames or perms.administrator
+                # Role hierarchy check: bot's top role must be above target's,
+                # and target must not be the server owner.
+                top_role_ok = me.top_role.position > member.top_role.position and member.id != guild.owner_id
                 try:
                     await member.edit(nick=anon_name, reason="Anonymous typing protection")
                 except Exception as e:
+                    detail = []
+                    if not can_manage_nicks:
+                        detail.append(f"manage_nicknames={perms.manage_nicknames}, administrator={perms.administrator}")
+                    if not top_role_ok:
+                        detail.append(f"bot_top_role={me.top_role.position}, target_top_role={member.top_role.position}, target_is_owner={member.id == guild.owner_id}")
+                    detail_str = "; ".join(detail) if detail else "unknown"
                     try:
-                        await member.send(f"⚠️ Anonymous typing protection failed: couldn't change nickname ({type(e).__name__}: {e})")
+                        await member.send(
+                            f"⚠️ Anonymous typing protection failed: couldn't change nickname "
+                            f"({type(e).__name__}: {e}). Debug: {detail_str}"
+                        )
                     except Exception:
                         pass
                     return
