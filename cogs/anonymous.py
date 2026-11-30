@@ -89,15 +89,17 @@ def _sanitize_anon_content(content: str) -> str:
     return content
 
 
-_QUOTE_LINE_RE = re.compile(r"^\s*(?:>\s*)*", re.M)
+_QUOTE_LINE_RE = re.compile(r"^\s*>", re.M)
 
 _LABEL_PREFIX_RE = re.compile(r"^Anonymous User #\d+:\s*", re.M)
 
 
 def _strip_quotes(content: str) -> str:
-    """Remove Discord blockquote lines (> ...) so nested reply quotes don't
-    chain. Only the immediate parent message's own text is kept."""
-    return _QUOTE_LINE_RE.sub("", content).strip()
+    """Remove Discord blockquote lines (> ...) entirely so nested reply quotes
+    don't chain. Only the immediate parent message's own text is kept."""
+    lines = content.splitlines()
+    own_lines = [ln for ln in lines if not _QUOTE_LINE_RE.match(ln)]
+    return "\n".join(own_lines).strip()
 
 
 def _strip_label_prefix(content: str) -> str:
