@@ -91,11 +91,19 @@ def _sanitize_anon_content(content: str) -> str:
 
 _QUOTE_LINE_RE = re.compile(r"^\s*(?:>\s*)*", re.M)
 
+_LABEL_PREFIX_RE = re.compile(r"^Anonymous User #\d+:\s*", re.M)
+
 
 def _strip_quotes(content: str) -> str:
     """Remove Discord blockquote lines (> ...) so nested reply quotes don't
     chain. Only the immediate parent message's own text is kept."""
     return _QUOTE_LINE_RE.sub("", content).strip()
+
+
+def _strip_label_prefix(content: str) -> str:
+    """Remove any existing 'Anonymous User #XXXX:' label prefix from reply
+    preview so we don't double-label quoted content."""
+    return _LABEL_PREFIX_RE.sub("", content).strip()
 
 
 _USER_MENTION_RE = re.compile(r"<@!?(\d{15,25})>")
@@ -356,7 +364,7 @@ class Anonymous(commands.Cog):
         send_content = _sanitize_anon_content(content or "")
         send_content = await _swap_mentions(send_content, db, guild.id, channel.id)
         if reply_to is not None:
-            preview = _strip_quotes(reply_to.content or "")[:120].replace("\n", " ")
+            preview = _strip_label_prefix(_strip_quotes(reply_to.content or ""))[:120].replace("\n", " ")
             try:
                 owner = await db.get_anon_message_owner(guild.id, channel.id, reply_to.id)
                 reply_label = _anon_name(int(owner["anon_number"])) if owner else "Anonymous User"
