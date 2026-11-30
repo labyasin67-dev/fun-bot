@@ -563,8 +563,13 @@ class Anonymous(commands.Cog):
                     pass
                 return
             if not await self._is_anon_channel(guild.id, c.id):
+                # Channel is not anonymous — revert any stored nickname for
+                # this user so they don't stay stuck as "Anonymous User #XXXX".
+                key = (guild.id, member.id)
+                original = self._typing_nicks.pop(key, None)
+                self._typing_timers.pop(key, None)
                 try:
-                    await member.send("⚠️ Anonymous typing protection: this channel isn't set up as anonymous.")
+                    await member.edit(nick=original, reason="Anonymous typing protection reverted (channel no longer anonymous)")
                 except Exception:
                     pass
                 return
