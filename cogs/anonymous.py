@@ -541,39 +541,57 @@ class Anonymous(commands.Cog):
         server nickname to their anonymous name so the "X is typing…"
         indicator shows the fake profile instead of their real name.
         Reverts after a short idle delay."""
-        if member is None or member.bot or getattr(member, "guild", None) is None:
-            return
-        guild = member.guild
-        c, _thread = _resolve_anon_target(channel)
-        if c is None:
-            return
-        if not await self._is_anon_channel(guild.id, c.id):
-            return
-        db = self.bot.db
         try:
-            ident = await db.get_anon_identity(guild.id, c.id, member.id)
-            if ident is None:
-                # Identity doesn't exist yet — typing in an anon channel implies
-                # the user wants to be anonymous, so create it now.
-                ident = await db.get_or_create_anon_identity(guild.id, c.id, member.id)
-        except Exception:
+            if member is None or member.bot or getattr(member, "guild", None) is None:
+                return
+            guild = member.guild
+            c, _thread = _resolve_anon_target(channel)
+            if c is None:
+                return
+            if not await self._is_anon_channel(guild.id, c.id):
+                return
+            db = self.bot.db
             ident = None
-        if ident is None:
-            return
-        anon_number = ident[0]
-        anon_name = _anon_name(anon_number)
-        key = (guild.id, member.id)
-        # Store original nick if we haven't already.
-        if key not in self._typing_nicks:
-            self._typing_nicks[key] = member.nick
-        # Change nick to anonymous name (if different).
-        if member.nick != anon_name:
             try:
-                await member.edit(nick=anon_name, reason="Anonymous typing protection")
+                ident = await db.get_anon_identity(guild.id, c.id, member.id)
+            except Exception:
+                ident = None
+            if ident is None:
+                try:
+                    ident = await db.get_or_create_anon_identity(guild.id, c.id, member.id)
+                except Exception as e:
+                    try:
+                        await member.send(f"⚠️ Anonymous typing protection failed: couldn't create anon identity ({type(e).__name__}: {e})")
+                    except Exception:
+                        pass
+                    return
+            if ident is None:
+                return
+            anon_number = ident[0]
+            anon_name = _anon_name(anon_number)
+            key = (guild.id, member.id)
+            # Store original nick if we haven't already.
+            if key not in self._typing_nicks:
+                self._typing_nicks[key] = member.nick
+            # Change nick to anonymous name (if different).
+            if member.nick != anon_name:
+                try:
+                    await member.edit(nick=anon_name, reason="Anonymous typing protection")
+                except Exception as e:
+                    try:
+                        await member.send(f"⚠️ Anonymous typing protection failed: couldn't change nickname ({type(e).__name__}: {e})")
+                    except Exception:
+                        pass
+                    return
+            # (Re)start the revert timer.
+            self._start_typing_timer(guild.id, member.id)
+        except Exception as e:
+            # Top-level safety net — report any unexpected error.
+            try:
+                if member is not None and getattr(member, "guild", None) is not None:
+                    await member.send(f"⚠️ Anonymous typing protection failed: {type(e).__name__}: {e}")
             except Exception:
                 pass
-        # (Re)start the revert timer.
-        self._start_typing_timer(guild.id, member.id)
 
     async def _repost_command_output(
         self, message: discord.Message, channel: discord.TextChannel,
