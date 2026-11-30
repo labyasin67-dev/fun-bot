@@ -414,6 +414,17 @@ CREATE TABLE IF NOT EXISTS anonymous_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_anonymous_messages_lookup ON anonymous_messages(guild_id, channel_id, anon_message_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_anonymous_messages_unique ON anonymous_messages(guild_id, channel_id, anon_message_id);
+CREATE TABLE IF NOT EXISTS anonymous_reactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    anon_message_id INTEGER NOT NULL,
+    real_user_id INTEGER NOT NULL,
+    anon_number INTEGER NOT NULL,
+    emoji TEXT NOT NULL,
+    added_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_anonymous_reactions_lookup ON anonymous_reactions(guild_id, channel_id, anon_message_id);
 """
 
 FEATURE_SETTINGS_COLUMN = {
@@ -1241,6 +1252,24 @@ class Database:
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (guild_id, channel_id, int(anon_message_id), int(real_user_id), int(anon_number), preview, time.time()),
+        )
+        await self.db.commit()
+
+    async def log_anon_reaction(
+        self, guild_id: int, channel_id: int, anon_message_id: int,
+        real_user_id: int, anon_number: int, emoji: str, added: bool
+    ) -> None:
+        """Log a reaction on an anonymous message under the reactor's
+        anonymous identity instead of their real account."""
+        if not anon_message_id:
+            return
+        await self.db.execute(
+            """
+            INSERT INTO anonymous_reactions
+                (guild_id, channel_id, anon_message_id, real_user_id, anon_number, emoji, added_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (guild_id, channel_id, int(anon_message_id), int(real_user_id), int(anon_number), str(emoji), time.time()),
         )
         await self.db.commit()
 

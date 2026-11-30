@@ -99,17 +99,21 @@ async def _swap_mentions(
     """Replace @mentions with anonymous nicknames to protect anonymity.
 
     User mentions (@User) become @Anonymous User #XXXX if the mentioned user
-    has an active anon identity in this channel, otherwise the mention is
-    stripped to plain text so no real identity leaks. Role mentions are
-    stripped to plain text. @everyone/@here are already neutralised by
-    _sanitize_anon_content.
+    has an active anon identity in this channel. If they don't have one yet,
+    an identity is created on demand so the ping stays valid (routes to their
+    fake profile instead of breaking). Role mentions are stripped to plain
+    text. @everyone/@here are already neutralised by _sanitize_anon_content.
     """
-    # Collect unique mentioned user IDs, then look up their anon identities.
+    # Collect unique mentioned user IDs, then look up (or create) their anon
+    # identities so every ping resolves to a fake profile.
     user_ids = {int(m.group(1)) for m in _USER_MENTION_RE.finditer(content)}
     id_map: dict[int, int] = {}
     for uid in user_ids:
         try:
             ident = await db.get_anon_identity(guild_id, channel_id, uid)
+            if ident is None:
+                # Create an identity on demand so the mention stays valid.
+                ident = await db.get_or_create_anon_identity(guild_id, channel_id, uid)
             if ident is not None:
                 id_map[uid] = ident[0]  # anon_number
         except Exception:
@@ -846,6 +850,93 @@ class Anonymous(commands.Cog):
             )
         except Exception:
             pass
+
+    async def _route_reaction(
+        self, reaction: discord.Reaction, user: discord.User, added: bool
+    ) -> None:
+        """Route reactions on anonymous messages to the reactor's anonymous
+        identity instead of their real account."""
+        if user.bot or reaction.message.guild is None:
+            return
+        guild = reaction.message.guild
+        channel, _thread = _resolve_anon_target(reaction.message.channel)
+        if channel is None:
+            return
+        if not await self._is_anon_channel(guild.id, channel.id):
+            return
+        # Only route reactions on anonymous webhook messages.
+        owner = await self.bot.db.get_anon_message_owner(
+            guild.id, channel.id, reaction.message.id
+        )
+        if owner is None:
+            return
+        # Look up the reactor's anon identity.
+        db = self.bot.db
+        try:
+            ident = await db.get_anon_identity(guild.id, channel.id, user.id)
+        except Exception:
+            ident = None
+        if ident is None:
+            return
+        anon_number = ident[0]
+        try:
+            await db.log_anon_reaction(
+                guild.id, channel.id, reaction.message.id,
+                user.id, anon_number, str(reaction.emoji), added,
+            )
+        except Exception:
+            pass
+
+    @commands.Cog.listener()
+    async def on_reaction_add(self, reaction: discord.Reaction, user: discord.User) -> None:
+        # 🔍 mod reveal: only in anon channels, only mods, DM only.
+        if user.bot or reaction.message.guild is None:
+            return
+        if str(reaction.emoji) == "🔍":
+            channel, _thread = _resolve_anon_target(reaction.message.channel)
+            if channel is None:
+                return
+            if not await self._is_anon_channel(reaction.message.guild.id, channel.id):
+                return
+            guild = reaction.message.guild
+            member = guild.get_member(user.id)
+            if member is None or not member.guild_permissions.manage_messages:
+                # Non-mod 🔍: remove it silently so it can't be used to fish / clutter.
+                try:
+                    await reaction.remove(user)
+                except Exception:
+                    pass
+                return
+            # Remove the mod's reaction so it doesn't stay visible.
+            try:
+                await reaction.remove(user)
+            except Exception:
+                pass
+            owner = await self.bot.db.get_anon_message_owner(guild.id, channel.id, reaction.message.id)
+            if owner is None:
+                try:
+                    await user.send(f"That message in #{channel.name} isn't in the anonymous log (it may be a bot/control message).")
+                except Exception:
+                    pass
+                return
+            try:
+                await user.send(
+                    f"🔍 Anonymous reveal — #{channel.name}\n"
+                    f"Message: https://discord.com/channels/{guild.id}/{channel.id}/{reaction.message.id}\n"
+                    f"Real author: <@{owner['real_user_id']}> (`{owner['real_user_id']}`) · Anon #{owner['anon_number']}\n"
+                    f"This DM is private — don't post it in the channel."
+                )
+            except Exception:
+                pass
+            return
+        # General reaction: route to the reactor's anonymous identity.
+        await self._route_reaction(reaction, user, added=True)
+
+    @commands.Cog.listener()
+    async def on_reaction_remove(self, reaction: discord.Reaction, user: discord.User) -> None:
+        """Route reaction removals on anonymous messages to the reactor's
+        anonymous identity."""
+        await self._route_reaction(reaction, user, added=False)
 
     # --- commands ---
 

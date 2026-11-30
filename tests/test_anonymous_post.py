@@ -451,7 +451,8 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         guild = FakeGuild()
         channel = FakeChannel()
         guild.add_channel(channel)
-        # User 424242424242424242 has anon identity #7777; user 999999999999999999 has none.
+        # User 424242424242424242 has anon identity #7777; user 999999999999999999
+        # gets an identity created on demand so the ping stays valid.
         ok, why = await cog._post_anonymous(
             FakeGuild(), channel, FakeAuthor(),
             "Hi <@!424242424242424242> and <@999999999999999999>, check <@&123456789012345678> role and @everyone",
@@ -460,7 +461,7 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok, f"expected success, got why={why!r}")
         text = webhook.sent[0]["content"]
         self.assertIn("@Anonymous User #7777", text)
-        self.assertIn("@user", text)  # user 999999999999999999 has no anon identity -> stripped
+        self.assertIn("@Anonymous User #4821", text)  # mentioned user gets identity on demand
         self.assertIn("@role", text)  # role mention stripped
         self.assertIn("@\u200beveryone", text)  # @everyone neutralised with zero-width space
         self.assertNotIn("<@!", text)  # no raw mention syntax left
