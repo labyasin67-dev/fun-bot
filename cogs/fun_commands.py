@@ -427,14 +427,9 @@ class FunCommands(commands.Cog):
                 ).to_embed(), **self._ephemeral_kwargs(ctx))
             return
 
-        # Don't count actions performed in anonymous channels.
-        anon_settings = await self.bot.db.get_anon_settings(ctx.guild.id, ctx.channel.id)
-        if not anon_settings:
-            # Track action counts in the database for ALL actions
-            await self.bot.db.add_fun_slap(ctx.guild.id, author.id, target.id, action)
-            count = await self.bot.db.count_fun_slaps(ctx.guild.id, target.id, action)
-        else:
-            count = 0
+        # Track action counts in the database for ALL actions
+        await self.bot.db.add_fun_slap(ctx.guild.id, author.id, target.id, action)
+        count = await self.bot.db.count_fun_slaps(ctx.guild.id, target.id, action)
 
         verb = ACTION_VERBS[action]
 
@@ -442,12 +437,13 @@ class FunCommands(commands.Cog):
         subtext_template = ACTION_SUBTEXT_TEMPLATE.get(action, action)
         subtext = subtext_template.format(target=target.mention, author=author.mention)
 
-        # Footer: tracks how many times this has happened (hidden in anon channels).
+        # Footer: tracks how many times this has happened
         verb_past = ACTION_VERB_PAST_FOOTER.get(action, action)
-        if anon_settings:
-            footer_text = f"{target.display_name} got {verb_past} {ordinal(count)} time."
-        else:
-            footer_text = f"{target.display_name} got {verb_past} {ordinal(count)} time."
+        footer_text = f"{target.display_name} got {verb_past} {ordinal(count)} time."
+
+        # Footer: tracks how many times this has happened
+        verb_past = ACTION_VERB_PAST_FOOTER.get(action, action)
+        footer_text = f"{target.display_name} got {verb_past} {ordinal(count)} time."
 
         gif_url = await self._pick_gif_url(action)
         description = f"# <@{author.id}> {verb} <@{target.id}>\n\n{subtext}"

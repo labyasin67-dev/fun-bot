@@ -520,11 +520,11 @@ class Anonymous(commands.Cog):
             embeds = []
             for embed in msg.embeds:
                 e_dict = embed.to_dict()
-                # Remove the footer entirely so stats like "got slapped 2nd time."
-                # are never leaked in anonymous posts.
-                e_dict.pop("footer", None)
                 if e_dict.get("description"):
                     e_dict["description"] = await _swap_mentions(e_dict["description"], db, guild.id, channel.id)
+                footer = e_dict.get("footer")
+                if footer and footer.get("text"):
+                    footer["text"] = await _swap_mentions(footer["text"], db, guild.id, channel.id)
                 for field in e_dict.get("fields", []):
                     if field.get("value"):
                         field["value"] = await _swap_mentions(field["value"], db, guild.id, channel.id)
