@@ -197,6 +197,7 @@ class Anonymous(commands.Cog):
     def __init__(self, bot) -> None:
         self.bot = bot
         self._webhooks: dict[int, discord.Webhook] = {}
+        self._control_checked: set[int] = set()
 
     async def cog_load(self) -> None:
         # Persistent view: without this, the pinned button dies on restart.
@@ -280,36 +281,21 @@ class Anonymous(commands.Cog):
         mentions = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
         webhook = await self._webhook_for(channel)
         if webhook is None:
-            # Fallback: bot sends with fake name in content (no webhook perms).
-            # The name is in the text, not a real profile — still no leak.
-            text = f"**{name}**: {send_content}"
+            # No webhook available — force-create one so posts use the fake profile,
+            # not the bot itself. If we truly cannot create one, refuse to post
+            # rather than leaking the real author via bot.send.
             try:
-                target = thread or channel
-                # Files: only if allowed (see below — never pass files=None).
-                files = []
-                if attachments:
-                    for a in attachments[:3]:
-                        if a.content_type and a.content_type.startswith("image/") and not settings["allow_images"]:
-                            continue
-                        try:
-                            data = await a.read()
-                            if len(data) > 8_000_000:
-                                continue
-                            files.append(discord.File(fp=io.BytesIO(data), filename=a.filename))
-                        except Exception:
-                            continue
-                send_kwargs: dict = {"allowed_mentions": mentions}
-                if files:
-                    send_kwargs["files"] = files
-                msg = await target.send(text, **send_kwargs)
-            except Exception as e:
-                return False, str(e)
-            await db.log_anon_message(guild.id, channel.id, msg.id, author.id, anon_number, content)
-            try:
-                await db.mark_anon_posted(guild.id, channel.id, author.id)
+                hooks = await channel.webhooks()
+                for h in hooks:
+                    if h.user and h.user.id == self.bot.user.id and h.name.startswith("Meowchi Anon"):
+                        webhook = h
+                        self._webhooks[channel.id] = h
+                        break
+                if webhook is None:
+                    webhook = await channel.create_webhook(name="Meowchi Anon")
+                    self._webhooks[channel.id] = webhook
             except Exception:
-                pass
-            return True, None
+                return False, "Anonymous posting requires webhook permissions — please grant the bot Manage Webhooks in this channel."
         # Files: only if allowed.
         files = []
         if attachments:
@@ -394,6 +380,10 @@ class Anonymous(commands.Cog):
             return
         if not await self._is_anon_channel(guild.id, channel.id):
             return
+        # Ensure the pinned anonymous control message exists (respawn if missing).
+        if channel.id not in self._control_checked:
+            await self._ensure_control_message(channel)
+            self._control_checked.add(channel.id)
         # Don't anonymise bot commands — let them run normally.
         content = message.content or ""
         if content.strip().startswith(COMMAND_PREFIXES):
