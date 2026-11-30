@@ -542,13 +542,31 @@ class Anonymous(commands.Cog):
         indicator shows the fake profile instead of their real name.
         Reverts after a short idle delay."""
         try:
-            if member is None or member.bot or getattr(member, "guild", None) is None:
+            if member is None or member.bot:
                 return
+            # Ensure we have a Member object (with .guild and .nick) —
+            # on_typing may pass a bare discord.User in some cases.
+            if not isinstance(member, discord.Member):
+                guild_obj = getattr(member, "guild", None)
+                if guild_obj is None:
+                    return
+                try:
+                    member = guild_obj.get_member(member.id) or await guild_obj.fetch_member(member.id)
+                except Exception:
+                    return
             guild = member.guild
             c, _thread = _resolve_anon_target(channel)
             if c is None:
+                try:
+                    await member.send("⚠️ Anonymous typing protection: this isn't a text channel.")
+                except Exception:
+                    pass
                 return
             if not await self._is_anon_channel(guild.id, c.id):
+                try:
+                    await member.send("⚠️ Anonymous typing protection: this channel isn't set up as anonymous.")
+                except Exception:
+                    pass
                 return
             db = self.bot.db
             ident = None
@@ -588,7 +606,7 @@ class Anonymous(commands.Cog):
         except Exception as e:
             # Top-level safety net — report any unexpected error.
             try:
-                if member is not None and getattr(member, "guild", None) is not None:
+                if member is not None:
                     await member.send(f"⚠️ Anonymous typing protection failed: {type(e).__name__}: {e}")
             except Exception:
                 pass
