@@ -451,16 +451,6 @@ class Anonymous(commands.Cog):
         if channel.id not in self._control_checked:
             await self._ensure_control_message(channel)
             self._control_checked.add(channel.id)
-        # If this is a bot command, run it and re-post its output anonymously
-        # so fun commands (.cuddle @user) and mod commands (.kick @jinx) never
-        # leak the real author's name or mentions.
-        try:
-            ctx = await self.bot.get_context(message)
-            if ctx.command is not None:
-                await self._run_command_anonymously(message, ctx, channel, thread)
-                return
-        except Exception:
-            pass
         content = message.content or ""
         # Attachments only: still anonymise. Sticker-only: leave alone (can't re-post stickers).
         if not content.strip() and not message.attachments:
@@ -489,57 +479,25 @@ class Anonymous(commands.Cog):
             except Exception:
                 pass
 
-    async def _run_command_anonymously(
-        self, message: discord.Message, ctx: commands.Context,
-        channel: discord.TextChannel, thread: discord.Thread | None,
-    ) -> None:
-        """Run a bot command and re-post its output as the anonymous user.
+    # --- command anonymity (runs via on_command / on_command_completion) ---
 
-        Deletes the command invocation, intercepts everything the command
-        would send, deletes those messages, then re-posts them via webhook
-        as the author's locked fake profile with all mentions swapped to
-        anonymous nicknames. Protects anonymity for fun commands (.cuddle,
-        .kiss, .slap...) and mod commands (.kick, .ban...) alike.
-        """
+    def __init__(self, bot) -> None:
+        self.bot = bot
+        self._webhooks: dict[int, discord.Webhook] = {}
+        self._control_checked: set[int] = set()
+        # Tracks in-flight command interceptions: message_id -> intercept state
+        self._command_intercepts: dict[int, dict] = {}
+
+    async def _repost_command_output(self, intercept: dict) -> None:
+        """Delete captured command responses and re-post them anonymously via webhook."""
         db = self.bot.db
-        guild = message.guild
-
-        # Delete the command invocation so the real author isn't visible.
-        try:
-            await message.delete()
-        except Exception:
-            pass
-
-        # Get the author's locked fake profile.
-        try:
-            anon_number, avatar_idx, _exp = await db.get_or_create_anon_identity(
-                guild.id, channel.id, message.author.id
-            )
-        except Exception:
-            anon_number, avatar_idx = 0, 0
-        name = _anon_name(anon_number)
-        avatar_url = DEFAULT_AVATARS[avatar_idx % len(DEFAULT_AVATARS)]
-
-        # Intercept ctx.send so we can capture what the command posts.
-        original_send = ctx.send
-        captured: list[discord.Message] = []
-
-        async def intercept_send(*args, **kwargs):
-            msg = await original_send(*args, **kwargs)
-            captured.append(msg)
-            return msg
-
-        ctx.send = intercept_send
-
-        try:
-            await self.bot.invoke(ctx)
-        except Exception:
-            pass
-        finally:
-            ctx.send = original_send
-
-        if not captured:
-            return
+        guild = intercept["guild"]
+        channel = intercept["channel"]
+        thread = intercept["thread"]
+        author = intercept["author"]
+        anon_number = intercept["anon_number"]
+        avatar_url = intercept["avatar_url"]
+        captured = intercept["captured"]
 
         mentions = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
         webhook = await self._webhook_for(channel)
@@ -547,7 +505,7 @@ class Anonymous(commands.Cog):
             return
 
         for msg in captured:
-            # Delete the command's original response (leaks real usernames).
+            # Delete the command's original response (leaks real usernames / mentions).
             try:
                 await msg.delete()
             except Exception:
@@ -583,12 +541,12 @@ class Anonymous(commands.Cog):
 
             # Log the anonymised command output.
             try:
-                await db.log_anon_message(guild.id, channel.id, 0, message.author.id, anon_number, content or "")
+                await db.log_anon_message(guild.id, channel.id, 0, author.id, anon_number, content or "")
             except Exception:
                 pass
 
             kwargs: dict = {
-                "username": name, "avatar_url": avatar_url, "wait": True,
+                "username": _anon_name(anon_number), "avatar_url": avatar_url, "wait": True,
                 "allowed_mentions": mentions,
             }
             if content:
@@ -602,6 +560,73 @@ class Anonymous(commands.Cog):
 
             try:
                 await webhook.send(**kwargs)
+            except Exception:
+                pass
+
+    @commands.Cog.listener()
+    async def on_command(self, ctx: commands.Context) -> None:
+        """Delete command invocations in anonymous channels and intercept their output."""
+        if ctx.guild is None or ctx.message is None:
+            return
+        channel, thread = _resolve_anon_target(ctx.channel)
+        if channel is None:
+            return
+        if not await self._is_anon_channel(ctx.guild.id, channel.id):
+            return
+        # Delete the invocation so the real author isn't visible.
+        try:
+            await ctx.message.delete()
+        except Exception:
+            pass
+        # Get the author's locked fake profile.
+        db = self.bot.db
+        try:
+            anon_number, avatar_idx, _exp = await db.get_or_create_anon_identity(
+                ctx.guild.id, channel.id, ctx.author.id
+            )
+        except Exception:
+            anon_number, avatar_idx = 0, 0
+        avatar_url = DEFAULT_AVATARS[avatar_idx % len(DEFAULT_AVATARS)]
+        # Intercept ctx.send so we can capture what the command posts.
+        original_send = ctx.send
+        captured: list[discord.Message] = []
+
+        async def intercept_send(*args, **kwargs):
+            msg = await original_send(*args, **kwargs)
+            captured.append(msg)
+            return msg
+
+        ctx.send = intercept_send
+        self._command_intercepts[ctx.message.id] = {
+            "guild": ctx.guild, "channel": channel, "thread": thread,
+            "author": ctx.author, "anon_number": anon_number,
+            "avatar_url": avatar_url, "captured": captured,
+        }
+
+    @commands.Cog.listener()
+    async def on_command_completion(self, ctx: commands.Context) -> None:
+        """Re-post completed command output anonymously, then clean up."""
+        if ctx.message is None:
+            return
+        intercept = self._command_intercepts.pop(ctx.message.id, None)
+        if intercept is None:
+            return
+        await self._repost_command_output(intercept)
+
+    @commands.Cog.listener()
+    async def on_command_error(self, ctx: commands.Context, error: Exception) -> None:
+        """Clean up intercepted output on command error."""
+        if ctx.message is None:
+            return
+        intercept = self._command_intercepts.pop(ctx.message.id, None)
+        if intercept is None:
+            return
+        # On error, just delete captured messages (don't re-post error output).
+        db = self.bot.db
+        channel = intercept["channel"]
+        for msg in intercept["captured"]:
+            try:
+                await msg.delete()
             except Exception:
                 pass
 
