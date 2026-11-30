@@ -120,5 +120,75 @@ class AnonymousWiringTests(unittest.TestCase):
         self.assertIn("_ensure_control_message", src)
 
 
+class AnonymousAgainViewTests(unittest.TestCase):
+    def test_again_view_has_send_another_button(self):
+        import discord
+
+        from cogs.anonymous import AnonymousAgainView, AnonymousModal
+
+        view = AnonymousAgainView(None, guild_id=11, channel_id=22)
+        self.assertEqual(view.timeout, 300)
+        self.assertEqual(view.guild_id, 11)
+        self.assertEqual(view.channel_id, 22)
+        self.assertEqual(len(view.children), 1)
+        button = view.children[0]
+        self.assertEqual(button.label, "Send another anonymously")
+        self.assertEqual(button.style, discord.ButtonStyle.primary)
+        # No custom_id: this is an ephemeral follow-up view, not the
+        # persistent control view (which uses custom_id="anon:send").
+        # Source must not pass a custom_id for this button.
+        src = (Path(__file__).resolve().parents[1] / "cogs" / "anonymous.py").read_text(encoding="utf-8")
+        again_block = src[src.index("class AnonymousAgainView"):src.index("class AnonymousControlView")]
+        self.assertIn('label="Send another anonymously"', again_block)
+        self.assertIn("ButtonStyle.primary", again_block)
+        self.assertNotIn("custom_id=", again_block)
+        self.assertIn('self.cog or interaction.client.get_cog("Anonymous")', again_block)
+        self.assertIn("AnonymousModal(cog, guild_id=self.guild_id, channel_id=self.channel_id)", again_block)
+
+    def test_modal_and_anon_paths_attach_again_view(self):
+        root = Path(__file__).resolve().parents[1]
+        src = (root / "cogs" / "anonymous.py").read_text(encoding="utf-8")
+        # Modal path: ephemeral reply must include the view.
+        self.assertIn(
+            "view=AnonymousAgainView(self.cog, guild_id=self.guild_id, channel_id=self.channel_id)",
+            src,
+        )
+        # .anon command path: ephemeral reply must include the view.
+        self.assertIn(
+            "view=AnonymousAgainView(self, guild_id=ctx.guild.id, channel_id=channel.id)",
+            src,
+        )
+        self.assertIn('"Sent anonymously. ✅"', src)
+        # Failure paths stay without the button.
+        self.assertIn("await interaction.response.send_message(f\"Couldn't post: {why}\", ephemeral=True)", src)
+
+    def test_again_button_opens_fresh_modal(self):
+        import asyncio
+        import types
+
+        import discord
+
+        from cogs.anonymous import AnonymousAgainView
+
+        sent_modals = []
+
+        class FakeResponse:
+            async def send_modal(self, modal):
+                sent_modals.append(modal)
+
+            async def send_message(self, *a, **k):
+                pass
+
+        fake_cog = object()
+        fake_client = types.SimpleNamespace(get_cog=lambda name: fake_cog if name == "Anonymous" else None)
+        interaction = types.SimpleNamespace(client=fake_client, response=FakeResponse())
+        view = AnonymousAgainView(None, guild_id=11, channel_id=22)
+        asyncio.run(view.children[0].callback(interaction))
+        self.assertEqual(len(sent_modals), 1)
+        self.assertEqual(sent_modals[0].guild_id, 11)
+        self.assertEqual(sent_modals[0].channel_id, 22)
+        self.assertIs(sent_modals[0].cog, fake_cog)
+
+
 if __name__ == "__main__":
     unittest.main()

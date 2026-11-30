@@ -1,7 +1,7 @@
-"""Danger level: confirmed on / off / reset controls for the server's levelling.
+"""Levelling \u2014 XP and levels: confirmed pause / resume / reset controls.
 
-The danger level shares one switch with `levelsystem` (cogs/levels_switch.py):
-ON means members earn XP from chat, voice and games; OFF stops all of it and
+The levelling system shares one switch with `levelsystem` (cogs/levels_switch.py):
+ON means members earn XP from chat, voice and games; PAUSED stops all of it and
 makes game rewards 0 XP. Reset wipes every member's XP/levels in the server.
 """
 
@@ -18,15 +18,42 @@ if TYPE_CHECKING:
     from main import SocializeBot
 
 OFF_TEXT = (
-    "No XP will be added from chat, voice, or games \u2014 game rewards will be 0 XP. "
-    "No level-up messages will be sent. Existing levels and XP are kept and return if you turn it back on."
+    "Levelling will be paused. Nobody will earn XP from chatting, voice chat, or games. "
+    "Games will give 0 XP. Everyone KEEPS the XP and levels they already have. Nothing is deleted."
 )
-ON_TEXT = "Members will earn XP from chat, voice, and games again, and level-up messages will be sent."
+ON_TEXT = (
+    "Resume levelling? Members will earn XP from chatting, voice chat, and games again, "
+    "and level up as normal."
+)
 
 RESET_TEXT = (
-    "This will delete **{total:,} XP** across **{count} member{s}** \u2014 every level and XP earned in this server. "
-    "Voice-time totals are kept, and level roles already granted stay. This can\u2019t be undone."
+    "Delete everyone's XP and levels? This will delete ALL XP for EVERY member \u2014 "
+    "everyone goes back to 0. This can't be undone. Voice-time totals are kept, and level "
+    "roles already given are not removed. Levelling stays on, so members will start earning "
+    "XP again from now on.\n\nThat's **{total:,} XP** across **{count} member{s}**."
 )
+
+# Button labels / styles per action (user-facing wording only; logic is unchanged).
+_ACTION_BUTTONS = {
+    "off": {
+        "yes_label": "Yes, pause levelling",
+        "no_label": "No, keep levelling on",
+        "yes_style": discord.ButtonStyle.success,
+        "no_style": discord.ButtonStyle.danger,
+    },
+    "on": {
+        "yes_label": "Yes, resume levelling",
+        "no_label": "No, keep it paused",
+        "yes_style": discord.ButtonStyle.success,
+        "no_style": discord.ButtonStyle.danger,
+    },
+    "reset": {
+        "yes_label": "Yes, delete everything",
+        "no_label": "No, keep everything",
+        "yes_style": discord.ButtonStyle.danger,
+        "no_style": discord.ButtonStyle.success,
+    },
+}
 
 
 class _ConfirmButton(discord.ui.Button):
@@ -44,7 +71,9 @@ class DangerConfirmView(discord.ui.View):
     """Yes/No confirmation. Only the person who ran the command can answer."""
 
     def __init__(self, *, author_id: int, action: str, cog: "DangerLevel", guild_id: int,
-                 yes_style: discord.ButtonStyle) -> None:
+                 yes_style: discord.ButtonStyle | None = None,
+                 yes_label: str | None = None, no_label: str | None = None,
+                 no_style: discord.ButtonStyle | None = None) -> None:
         super().__init__(timeout=120)
         self.author_id = author_id
         self.action = action  # "off" | "on" | "reset"
@@ -52,9 +81,17 @@ class DangerConfirmView(discord.ui.View):
         self.guild_id = guild_id
         self.message: discord.Message | None = None
         self.done = False
-        no_style = discord.ButtonStyle.success if yes_style == discord.ButtonStyle.danger else discord.ButtonStyle.danger
-        self.add_item(_ConfirmButton(label="Yes", style=yes_style, confirm=True))
-        self.add_item(_ConfirmButton(label="No", style=no_style, confirm=False))
+        defaults = _ACTION_BUTTONS.get(action, _ACTION_BUTTONS["off"])
+        if yes_style is None:
+            yes_style = defaults["yes_style"]
+        if yes_label is None:
+            yes_label = defaults["yes_label"]
+        if no_label is None:
+            no_label = defaults["no_label"]
+        if no_style is None:
+            no_style = defaults["no_style"]
+        self.add_item(_ConfirmButton(label=yes_label, style=yes_style, confirm=True))
+        self.add_item(_ConfirmButton(label=no_label, style=no_style, confirm=False))
 
     def _disable(self) -> None:
         for item in self.children:
@@ -98,7 +135,7 @@ class DangerConfirmView(discord.ui.View):
 
 
 class DangerLevel(commands.Cog):
-    """Confirmed danger-level controls: .dangerlvloff / .dangerlvlon / .dangerlvlreset."""
+    """Confirmed levelling controls: .dangerlvloff / .dangerlvlon / .dangerlvlreset."""
 
     def __init__(self, bot: SocializeBot) -> None:
         self.bot = bot
@@ -113,56 +150,65 @@ class DangerLevel(commands.Cog):
         return int(guild_id) not in getattr(self.bot, "levels_off_guilds", set())
 
     async def _send_confirm(self, ctx: commands.Context, *, title: str, text: str, action: str,
-                            yes_style: discord.ButtonStyle) -> None:
+                            yes_style: discord.ButtonStyle | None = None,
+                            yes_label: str | None = None, no_label: str | None = None,
+                            no_style: discord.ButtonStyle | None = None) -> None:
         assert ctx.guild
         view = DangerConfirmView(
             author_id=ctx.author.id, action=action, cog=self,
             guild_id=ctx.guild.id, yes_style=yes_style,
+            yes_label=yes_label, no_label=no_label, no_style=no_style,
         )
         msg = await ctx.send(embed=make_embed(title, text).to_embed(), view=view, ephemeral=True)
         view.message = msg
 
     @commands.hybrid_command(
         name="dangerlvloff",
-        description="Turn the danger level off (with confirmation): no XP is added and games reward 0 XP.",
+        description="Pause levelling (with confirmation): nobody earns XP, games give 0 XP, existing XP and levels are kept.",
     )
     @commands.guild_only()
     @commands.has_guild_permissions(manage_guild=True)
     async def dangerlvloff(self, ctx: commands.Context) -> None:
         assert ctx.guild
         if not self._enabled(ctx.guild.id):
-            await ctx.send(embed=make_embed("Danger level is already off", OFF_TEXT, color=WARNING).to_embed(), ephemeral=True)
+            await ctx.send(embed=make_embed("Levelling is already paused", OFF_TEXT, color=WARNING).to_embed(), ephemeral=True)
             return
         await self._send_confirm(
             ctx,
-            title="Turn danger level off?",
+            title="Pause levelling?",
             text=f"{OFF_TEXT}\n\nAre you sure?",
             action="off",
-            yes_style=discord.ButtonStyle.danger,
+            yes_style=discord.ButtonStyle.success,
+            yes_label="Yes, pause levelling",
+            no_label="No, keep levelling on",
+            no_style=discord.ButtonStyle.danger,
         )
 
     @commands.hybrid_command(
         name="dangerlvlon",
-        description="Turn the danger level back on (with confirmation).",
+        description="Resume levelling (with confirmation): members earn XP from chatting, voice chat, and games again.",
     )
     @commands.guild_only()
     @commands.has_guild_permissions(manage_guild=True)
     async def dangerlvlon(self, ctx: commands.Context) -> None:
         assert ctx.guild
         if self._enabled(ctx.guild.id):
-            await ctx.send(embed=make_embed("Danger level is already on", ON_TEXT, color=SUCCESS).to_embed(), ephemeral=True)
+            await ctx.send(embed=make_embed("Levelling is already on", ON_TEXT, color=SUCCESS).to_embed(), ephemeral=True)
             return
         await self._send_confirm(
             ctx,
-            title="Turn danger level on?",
+            title="Resume levelling?",
             text=f"{ON_TEXT}\n\nAre you sure?",
             action="on",
             yes_style=discord.ButtonStyle.success,
+            yes_label="Yes, resume levelling",
+            no_label="No, keep it paused",
+            no_style=discord.ButtonStyle.danger,
         )
 
     @commands.hybrid_command(
         name="dangerlvlreset",
-        description="Delete all levels and XP earned by every user on this server (with confirmation).",
+        description="Delete everyone's XP and levels (with confirmation): everyone goes back to 0. This can't be undone.",
     )
     @commands.guild_only()
     @commands.has_guild_permissions(manage_guild=True)
@@ -175,10 +221,13 @@ class DangerLevel(commands.Cog):
         text = RESET_TEXT.format(total=total, count=count, s="" if count == 1 else "s")
         await self._send_confirm(
             ctx,
-            title="Delete ALL levels and XP?",
+            title="Delete everyone's XP and levels?",
             text=f"{text}\n\nAre you sure?",
             action="reset",
             yes_style=discord.ButtonStyle.danger,
+            yes_label="Yes, delete everything",
+            no_label="No, keep everything",
+            no_style=discord.ButtonStyle.success,
         )
 
     async def apply_off(self, interaction: discord.Interaction, guild_id: int, view: DangerConfirmView) -> None:
@@ -191,7 +240,7 @@ class DangerLevel(commands.Cog):
             return
         await switch.set_enabled(int(guild_id), False)
         await interaction.response.edit_message(
-            embed=make_embed("Danger level is off", OFF_TEXT, color=WARNING).to_embed(), view=view
+            embed=make_embed("Levelling paused", "Levelling paused \u2014 nobody earns XP right now. Everyone keeps the XP and levels they already have.", color=WARNING).to_embed(), view=view
         )
 
     async def apply_on(self, interaction: discord.Interaction, guild_id: int, view: DangerConfirmView) -> None:
@@ -204,17 +253,17 @@ class DangerLevel(commands.Cog):
             return
         await switch.set_enabled(int(guild_id), True)
         await interaction.response.edit_message(
-            embed=make_embed("Danger level is on", ON_TEXT, color=SUCCESS).to_embed(), view=view
+            embed=make_embed("Levelling is back on", "Levelling is back on \u2014 members will earn XP from chatting, voice chat, and games again.", color=SUCCESS).to_embed(), view=view
         )
 
     async def apply_reset(self, interaction: discord.Interaction, guild_id: int, view: DangerConfirmView) -> None:
         count, total = await self.bot.db.reset_guild_xp(int(guild_id))
         await interaction.response.edit_message(
             embed=make_embed(
-                "Levels reset",
-                f"Deleted **{total:,} XP** across **{count} member{'s' if count != 1 else ''}** \u2014 "
-                "every level and XP in this server is gone. Voice-time totals were kept, and level roles "
-                "already granted stay. The danger level itself was not changed.",
+                "Deleted everyone's XP and levels",
+                f"Deleted {total:,} XP across {count} member{'s' if count != 1 else ''} \u2014 "
+                "everyone is back to 0. Voice-time totals were kept, and level roles "
+                "already given were not removed. Levelling stays on.",
                 color=SUCCESS,
             ).to_embed(),
             view=view,

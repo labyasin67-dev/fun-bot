@@ -136,9 +136,36 @@ class AnonymousModal(discord.ui.Modal, title="Send anonymously"):
             guild, channel, interaction.user, content, attachments=[], via_modal=True
         )
         if ok:
-            await interaction.response.send_message("Posted anonymously. ✅", ephemeral=True)
+            await interaction.response.send_message(
+                "Sent anonymously. ✅",
+                ephemeral=True,
+                view=AnonymousAgainView(self.cog, guild_id=self.guild_id, channel_id=self.channel_id),
+            )
         else:
             await interaction.response.send_message(f"Couldn't post: {why}", ephemeral=True)
+
+
+class AnonymousAgainView(discord.ui.View):
+    """Ephemeral follow-up after a successful anonymous post.
+
+    Shows directly below "Sent anonymously. ✅" in the user-only
+    (ephemeral) reply. Not persistent: no persistent id, 300s timeout.
+    Clicking opens a fresh AnonymousModal for the same guild + channel.
+    """
+
+    def __init__(self, cog=None, *, guild_id: int, channel_id: int) -> None:
+        super().__init__(timeout=300)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.channel_id = channel_id
+
+    @discord.ui.button(label="Send another anonymously", style=discord.ButtonStyle.primary)
+    async def send_another(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        cog = self.cog or interaction.client.get_cog("Anonymous")
+        if cog is None:
+            await interaction.response.send_message("Anonymous is not available right now.", ephemeral=True)
+            return
+        await interaction.response.send_modal(AnonymousModal(cog, guild_id=self.guild_id, channel_id=self.channel_id))
 
 
 class AnonymousControlView(discord.ui.View):
@@ -492,7 +519,13 @@ class Anonymous(commands.Cog):
         except Exception:
             pass
         ok, why = await self._post_anonymous(ctx.guild, channel, ctx.author, text.strip(), thread=thread)
-        if not ok:
+        if ok:
+            await ctx.send(
+                "Sent anonymously. ✅",
+                ephemeral=True,
+                view=AnonymousAgainView(self, guild_id=ctx.guild.id, channel_id=channel.id),
+            )
+        else:
             await ctx.send(f"Couldn't post: {why}", ephemeral=True)
 
     @commands.hybrid_command(name="anonsetup", description="Post the anonymous control message in this channel (mods).")
