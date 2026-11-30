@@ -489,7 +489,11 @@ class Anonymous(commands.Cog):
         self._command_intercepts: dict[int, dict] = {}
 
     async def _repost_command_output(self, intercept: dict) -> None:
-        """Delete captured command responses and re-post them anonymously via webhook."""
+        """Delete captured command responses and re-post them anonymously via webhook.
+
+        Always deletes the captured messages first (so real usernames / mentions
+        never stay visible), then re-posts via webhook if possible.
+        """
         db = self.bot.db
         guild = intercept["guild"]
         channel = intercept["channel"]
@@ -501,8 +505,6 @@ class Anonymous(commands.Cog):
 
         mentions = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
         webhook = await self._webhook_for(channel)
-        if webhook is None:
-            return
 
         for msg in captured:
             # Delete the command's original response (leaks real usernames / mentions).
@@ -510,6 +512,8 @@ class Anonymous(commands.Cog):
                 await msg.delete()
             except Exception:
                 pass
+            if webhook is None:
+                continue
 
             # Swap mentions in text content.
             content = await _swap_mentions(msg.content or "", db, guild.id, channel.id)
@@ -560,6 +564,17 @@ class Anonymous(commands.Cog):
 
             try:
                 await webhook.send(**kwargs)
+            except Exception:
+                pass
+
+        # If we couldn't create a webhook, tell the user privately so they know
+        # anonymous command output isn't available in this channel.
+        if webhook is None and captured:
+            try:
+                await author.send(
+                    f"Anonymous commands in #{channel.name} aren't working — "
+                    f"the bot needs **Manage Webhooks** permission in that channel to repost command output anonymously."
+                )
             except Exception:
                 pass
 
