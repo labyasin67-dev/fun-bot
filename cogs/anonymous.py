@@ -451,11 +451,13 @@ class Anonymous(commands.Cog):
         if channel.id not in self._control_checked:
             await self._ensure_control_message(channel)
             self._control_checked.add(channel.id)
-        # Let the command handler deal with bot commands (e.g. .anon, .kick).
-        # Only anonymise plain messages in anonymous channels.
+        # If this is a bot command, run it and re-post its output anonymously
+        # so fun commands (.cuddle @user) and mod commands (.kick @jinx) never
+        # leak the real author's name or mentions.
         try:
             ctx = await self.bot.get_context(message)
             if ctx.command is not None:
+                await self._run_command_anonymously(message, ctx, channel, thread)
                 return
         except Exception:
             pass
@@ -484,6 +486,122 @@ class Anonymous(commands.Cog):
             # Tell the user privately why it didn't post (don't leak in channel).
             try:
                 await message.author.send(f"Your anonymous message in #{channel.name} couldn't be posted: {why}")
+            except Exception:
+                pass
+
+    async def _run_command_anonymously(
+        self, message: discord.Message, ctx: commands.Context,
+        channel: discord.TextChannel, thread: discord.Thread | None,
+    ) -> None:
+        """Run a bot command and re-post its output as the anonymous user.
+
+        Deletes the command invocation, intercepts everything the command
+        would send, deletes those messages, then re-posts them via webhook
+        as the author's locked fake profile with all mentions swapped to
+        anonymous nicknames. Protects anonymity for fun commands (.cuddle,
+        .kiss, .slap...) and mod commands (.kick, .ban...) alike.
+        """
+        db = self.bot.db
+        guild = message.guild
+
+        # Delete the command invocation so the real author isn't visible.
+        try:
+            await message.delete()
+        except Exception:
+            pass
+
+        # Get the author's locked fake profile.
+        try:
+            anon_number, avatar_idx, _exp = await db.get_or_create_anon_identity(
+                guild.id, channel.id, message.author.id
+            )
+        except Exception:
+            anon_number, avatar_idx = 0, 0
+        name = _anon_name(anon_number)
+        avatar_url = DEFAULT_AVATARS[avatar_idx % len(DEFAULT_AVATARS)]
+
+        # Intercept ctx.send so we can capture what the command posts.
+        original_send = ctx.send
+        captured: list[discord.Message] = []
+
+        async def intercept_send(*args, **kwargs):
+            msg = await original_send(*args, **kwargs)
+            captured.append(msg)
+            return msg
+
+        ctx.send = intercept_send
+
+        try:
+            await self.bot.invoke(ctx)
+        except Exception:
+            pass
+        finally:
+            ctx.send = original_send
+
+        if not captured:
+            return
+
+        mentions = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
+        webhook = await self._webhook_for(channel)
+        if webhook is None:
+            return
+
+        for msg in captured:
+            # Delete the command's original response (leaks real usernames).
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+
+            # Swap mentions in text content.
+            content = await _swap_mentions(msg.content or "", db, guild.id, channel.id)
+
+            # Swap mentions inside embeds.
+            embeds = []
+            for embed in msg.embeds:
+                e_dict = embed.to_dict()
+                if e_dict.get("description"):
+                    e_dict["description"] = await _swap_mentions(e_dict["description"], db, guild.id, channel.id)
+                footer = e_dict.get("footer")
+                if footer and footer.get("text"):
+                    footer["text"] = await _swap_mentions(footer["text"], db, guild.id, channel.id)
+                for field in e_dict.get("fields", []):
+                    if field.get("value"):
+                        field["value"] = await _swap_mentions(field["value"], db, guild.id, channel.id)
+                embeds.append(discord.Embed.from_dict(e_dict))
+
+            # Gather attachments.
+            files = []
+            for att in msg.attachments[:3]:
+                try:
+                    data = await att.read()
+                    if len(data) > 8_000_000:
+                        continue
+                    files.append(discord.File(fp=io.BytesIO(data), filename=att.filename))
+                except Exception:
+                    continue
+
+            # Log the anonymised command output.
+            try:
+                await db.log_anon_message(guild.id, channel.id, 0, message.author.id, anon_number, content or "")
+            except Exception:
+                pass
+
+            kwargs: dict = {
+                "username": name, "avatar_url": avatar_url, "wait": True,
+                "allowed_mentions": mentions,
+            }
+            if content:
+                kwargs["content"] = content
+            if embeds:
+                kwargs["embeds"] = embeds
+            if files:
+                kwargs["files"] = files
+            if thread is not None:
+                kwargs["thread"] = thread
+
+            try:
+                await webhook.send(**kwargs)
             except Exception:
                 pass
 
