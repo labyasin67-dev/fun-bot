@@ -561,10 +561,6 @@ class Anonymous(commands.Cog):
             guild = member.guild
             c, _thread = _resolve_anon_target(channel)
             if c is None:
-                try:
-                    await member.send("⚠️ Anonymous typing protection: this isn't a text channel.")
-                except Exception:
-                    pass
                 return
             if not await self._is_anon_channel(guild.id, c.id):
                 # Channel is not anonymous — revert any stored nickname for
@@ -586,14 +582,10 @@ class Anonymous(commands.Cog):
             if ident is None:
                 try:
                     ident = await db.get_or_create_anon_identity(guild.id, c.id, member.id)
-                except Exception as e:
-                    try:
-                        await member.send(f"⚠️ Anonymous typing protection failed: couldn't create anon identity ({type(e).__name__}: {e})")
-                    except Exception:
-                        pass
+                except Exception:
+                    pass
+                if ident is None:
                     return
-            if ident is None:
-                return
             anon_number = ident[0]
             anon_name = _anon_name(anon_number)
             key = (guild.id, member.id)
@@ -604,21 +596,12 @@ class Anonymous(commands.Cog):
             if member.nick != anon_name:
                 try:
                     await member.edit(nick=anon_name, reason="Anonymous typing protection")
-                except Exception as e:
-                    try:
-                        await member.send(f"⚠️ Anonymous typing protection failed: couldn't change nickname ({type(e).__name__}: {e})")
-                    except Exception:
-                        pass
+                except Exception:
                     return
             # (Re)start the revert timer.
             self._start_typing_timer(guild.id, member.id)
-        except Exception as e:
-            # Top-level safety net — report any unexpected error.
-            try:
-                if member is not None:
-                    await member.send(f"⚠️ Anonymous typing protection failed: {type(e).__name__}: {e}")
-            except Exception:
-                pass
+        except Exception:
+            pass
 
     async def _repost_command_output(
         self, message: discord.Message, channel: discord.TextChannel,
