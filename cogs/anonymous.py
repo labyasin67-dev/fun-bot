@@ -851,6 +851,34 @@ class Anonymous(commands.Cog):
         except Exception:
             pass
 
+    async def _remove_reaction(self, reaction: discord.Reaction, user: discord.User) -> None:
+        """Remove a reaction from an anonymous message so the reactor's real
+        name doesn't appear in Discord's reaction list.
+
+        Discord does NOT allow bots/webhooks to add reactions as another user,
+        so there is no way to make a reaction appear as coming from an
+        anonymous fake profile. The only protection available is to remove
+        the real reaction entirely.
+        """
+        if user.bot or reaction.message.guild is None:
+            return
+        guild = reaction.message.guild
+        channel, _thread = _resolve_anon_target(reaction.message.channel)
+        if channel is None:
+            return
+        if not await self._is_anon_channel(guild.id, channel.id):
+            return
+        # Only act on anonymous webhook messages.
+        owner = await self.bot.db.get_anon_message_owner(
+            guild.id, channel.id, reaction.message.id
+        )
+        if owner is None:
+            return
+        try:
+            await reaction.remove(user)
+        except Exception:
+            pass
+
     @commands.Cog.listener()
     async def on_reaction_add(self, reaction: discord.Reaction, user: discord.User) -> None:
         # 🔍 mod reveal: only in anon channels, only mods, DM only.
@@ -893,6 +921,14 @@ class Anonymous(commands.Cog):
             except Exception:
                 pass
             return
+        # General reaction on anonymous message: remove it so real name doesn't leak.
+        await self._remove_reaction(reaction, user)
+
+    @commands.Cog.listener()
+    async def on_reaction_remove(self, reaction: discord.Reaction, user: discord.User) -> None:
+        """No-op — reactions are already removed on add; nothing to clean up."""
+        pass
+
 
     # --- commands ---
 
