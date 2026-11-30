@@ -68,9 +68,6 @@ DEFAULT_AVATARS = [f"https://cdn.discordapp.com/embed/avatars/{i}.png" for i in 
 # Invite / link detection for the allow_links toggle.
 _LINK_RE = re.compile(r"https?://\S+|discord\.gg/\S+|discord\.com/invite/\S+", re.I)
 
-# Commands that should NOT be anonymised even in an anonymous channel.
-COMMAND_PREFIXES = (".", "!", "/", "?")
-
 # Message-id (or message-link) parsing for .anonreveal.
 _MESSAGE_ID_RE = re.compile(r"(\d{15,25})")
 
@@ -85,6 +82,48 @@ def _sanitize_anon_content(content: str) -> str:
     content = re.sub(r"@everyone", "@" + zwsp + "everyone", content, flags=re.I)
     content = re.sub(r"@here", "@" + zwsp + "here", content, flags=re.I)
     return content
+
+
+_USER_MENTION_RE = re.compile(r"<@!?(\d{15,25})>")
+_ROLE_MENTION_RE = re.compile(r"<@&(\d{15,25})>")
+
+
+async def _swap_mentions(
+    content: str, db, guild_id: int, channel_id: int
+) -> str:
+    """Replace @mentions with anonymous nicknames to protect anonymity.
+
+    User mentions (@User) become @Anonymous User #XXXX if the mentioned user
+    has an active anon identity in this channel, otherwise the mention is
+    stripped to plain text so no real identity leaks. Role mentions are
+    stripped to plain text. @everyone/@here are already neutralised by
+    _sanitize_anon_content.
+    """
+    # Collect unique mentioned user IDs, then look up their anon identities.
+    user_ids = {int(m.group(1)) for m in _USER_MENTION_RE.finditer(content)}
+    id_map: dict[int, int] = {}
+    for uid in user_ids:
+        try:
+            ident = await db.get_anon_identity(guild_id, channel_id, uid)
+            if ident is not None:
+                id_map[uid] = ident[0]  # anon_number
+        except Exception:
+            pass
+
+    def repl_user(match: re.Match[str]) -> str:
+        user_id = int(match.group(1))
+        if user_id in id_map:
+            return f"@Anonymous User #{id_map[user_id]}"
+        return "@user"
+
+    def repl_role(match: re.Match[str]) -> str:
+        return "@role"
+
+    content = _USER_MENTION_RE.sub(repl_user, content)
+    content = _ROLE_MENTION_RE.sub(repl_role, content)
+    return content
+
+
 
 
 def _anon_name(anon_number: int) -> str:
@@ -297,6 +336,7 @@ class Anonymous(commands.Cog):
         name = _anon_name(anon_number)
         avatar_url = DEFAULT_AVATARS[avatar_idx % len(DEFAULT_AVATARS)]
         send_content = _sanitize_anon_content(content or "")
+        send_content = await _swap_mentions(send_content, db, guild.id, channel.id)
         if reply_to is not None:
             preview = (reply_to.content or "")[:120].replace("\n", " ")
             try:
@@ -411,10 +451,15 @@ class Anonymous(commands.Cog):
         if channel.id not in self._control_checked:
             await self._ensure_control_message(channel)
             self._control_checked.add(channel.id)
-        # Don't anonymise bot commands — let them run normally.
+        # Let the command handler deal with bot commands (e.g. .anon, .kick).
+        # Only anonymise plain messages in anonymous channels.
+        try:
+            ctx = await self.bot.get_context(message)
+            if ctx.command is not None:
+                return
+        except Exception:
+            pass
         content = message.content or ""
-        if content.strip().startswith(COMMAND_PREFIXES):
-            return
         # Attachments only: still anonymise. Sticker-only: leave alone (can't re-post stickers).
         if not content.strip() and not message.attachments:
             return

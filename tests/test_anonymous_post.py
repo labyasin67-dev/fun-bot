@@ -264,6 +264,12 @@ class FakeDB:
     async def get_anon_message_owner(self, guild_id, channel_id, message_id):
         return None
 
+    async def get_anon_identity(self, guild_id, channel_id, user_id, now=None):
+        # Return an anon identity for user 424242424242424242 (mentioned user), None for others.
+        if user_id == 424242424242424242:
+            return (7777, 0, 0.0)
+        return None
+
 
 class FakeChannel(TextChannel):
     def __init__(self, channel_id=22):
@@ -429,15 +435,36 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(thread, webhook.sent[0]["thread"])
 
     async def test_fallback_without_webhook_plain_text(self):
-        """No webhook perms: channel.send fallback must also not crash."""
+        """No webhook perms: refuse to post rather than leak real author via bot.send."""
         cog = self._make_cog(None)
         channel = FakeChannel()
         ok, why = await cog._post_anonymous(
             FakeGuild(), channel, FakeAuthor(), "fallback", attachments=[]
         )
+        self.assertFalse(ok, f"expected failure, got ok={ok!r}")
+        self.assertIn("webhook permissions", why)
+
+    async def test_mention_swapped_with_anon_nickname(self):
+        """@mentions in anonymous posts are replaced with anonymous nicknames."""
+        webhook = FakeWebhook()
+        cog = self._make_cog(webhook)
+        guild = FakeGuild()
+        channel = FakeChannel()
+        guild.add_channel(channel)
+        # User 424242424242424242 has anon identity #7777; user 999999999999999999 has none.
+        ok, why = await cog._post_anonymous(
+            FakeGuild(), channel, FakeAuthor(),
+            "Hi <@!424242424242424242> and <@999999999999999999>, check <@&123456789012345678> role and @everyone",
+            attachments=[],
+        )
         self.assertTrue(ok, f"expected success, got why={why!r}")
-        self.assertEqual(len(channel.sent), 1)
-        self.assertIn("Anonymous User #4821", channel.sent[0]["text"])
+        text = webhook.sent[0]["content"]
+        self.assertIn("@Anonymous User #7777", text)
+        self.assertIn("@user", text)  # user 999999999999999999 has no anon identity -> stripped
+        self.assertIn("@role", text)  # role mention stripped
+        self.assertIn("@\u200beveryone", text)  # @everyone neutralised with zero-width space
+        self.assertNotIn("<@!", text)  # no raw mention syntax left
+        self.assertNotIn("<@&", text)
 
     async def test_modal_button_path(self):
         """Button -> modal submit: must reply 'Sent anonymously', not 'Couldn't post'."""

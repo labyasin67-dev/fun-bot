@@ -1135,6 +1135,24 @@ class Database:
         )
         return {int(row["channel_id"]): row for row in await cur.fetchall()}
 
+    async def get_anon_identity(
+        self, guild_id: int, channel_id: int, user_id: int, *, now: float | None = None
+    ) -> tuple[int, int, float] | None:
+        """Read-only lookup of a user's locked fake profile in a channel.
+
+        Returns (anon_number, avatar_idx, expires_at) or None if the user has
+        no active anonymous identity in this channel. Does NOT create one.
+        """
+        now = time.time() if now is None else float(now)
+        cur = await self.db.execute(
+            "SELECT anon_number, avatar_idx, expires_at FROM anon_identities WHERE guild_id = ? AND channel_id = ? AND user_id = ?",
+            (guild_id, channel_id, user_id),
+        )
+        row = await cur.fetchone()
+        if row is None or float(row["expires_at"]) <= now:
+            return None
+        return int(row["anon_number"]), int(row["avatar_idx"]), float(row["expires_at"])
+
     async def get_or_create_anon_identity(
         self, guild_id: int, channel_id: int, user_id: int, *, now: float | None = None
     ) -> tuple[int, int, float]:
