@@ -189,6 +189,18 @@ CREATE TABLE IF NOT EXISTS site_pages (
     updated_at REAL NOT NULL
 );
 
+-- Owner-only settings (e.g. the bot owner's Stripe connection).
+-- Lives in this same bot.db file on the host's persistent disk (DATA_DIR),
+-- so it survives code updates / redeploys / git pulls. It is NEVER written
+-- to the repo, to render.yaml, or to any file in the site itself.
+-- Values here are only ever read by the bot process and the owner-only
+-- /admin page, and secrets are never rendered back in full.
+CREATE TABLE IF NOT EXISTS owner_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS customrole_settings (
     guild_id INTEGER PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 0,
@@ -1531,7 +1543,11 @@ class Database:
         plan: str | None = None,
         status: str,
         current_period_end: float | None = None,
+        clear_current_period_end: bool = False,
     ) -> None:
+        # clear_current_period_end=True forces current_period_end to NULL.
+        # Needed for Lifetime: a server that previously had Monthly must not
+        # keep the old monthly renewal date once it buys Lifetime (None = never).
         import time
         now = time.time()
         existing = None
@@ -1547,6 +1563,16 @@ class Database:
                 (guild_id, stripe_customer_id),
             )
             existing = await cur.fetchone()
+        # Resolve the period end to store: explicit value wins, clear wins
+        # over everything, otherwise keep whatever is already stored.
+        if clear_current_period_end:
+            effective_period_end = None
+        elif current_period_end is not None:
+            effective_period_end = current_period_end
+        elif existing is not None:
+            effective_period_end = existing["current_period_end"]
+        else:
+            effective_period_end = None
         if existing is None:
             await self.db.execute(
                 """
@@ -1562,7 +1588,7 @@ class Database:
                     stripe_subscription_id,
                     plan,
                     status,
-                    current_period_end,
+                    effective_period_end,
                     now,
                     now,
                 ),
@@ -1577,7 +1603,7 @@ class Database:
                     stripe_subscription_id = COALESCE(?, stripe_subscription_id),
                     plan = COALESCE(?, plan),
                     status = ?,
-                    current_period_end = COALESCE(?, current_period_end),
+                    current_period_end = ?,
                     updated_at = ?
                 WHERE id = ?
                 """,
@@ -1588,7 +1614,7 @@ class Database:
                     stripe_subscription_id,
                     plan,
                     status,
-                    current_period_end,
+                    effective_period_end,
                     now,
                     int(existing["id"]),
                 ),
@@ -1742,6 +1768,33 @@ class Database:
             (key, body, time.time()),
         )
         await self.db.commit()
+
+    # --- owner settings (Stripe connection lives here, not in the repo) ---
+
+    async def get_owner_setting(self, key: str) -> str | None:
+        cur = await self.db.execute("SELECT value FROM owner_settings WHERE key = ?", (key,))
+        row = await cur.fetchone()
+        return None if row is None else str(row["value"])
+
+    async def set_owner_setting(self, key: str, value: str) -> None:
+        import time
+        await self.db.execute(
+            """
+            INSERT INTO owner_settings (key, value, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (key, value, time.time()),
+        )
+        await self.db.commit()
+
+    async def delete_owner_setting(self, key: str) -> None:
+        await self.db.execute("DELETE FROM owner_settings WHERE key = ?", (key,))
+        await self.db.commit()
+
+    async def get_owner_settings(self) -> dict[str, str]:
+        cur = await self.db.execute("SELECT key, value FROM owner_settings")
+        return {str(r["key"]): str(r["value"]) for r in await cur.fetchall()}
+
 
 
 

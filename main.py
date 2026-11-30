@@ -112,15 +112,24 @@ class SocializeBot(commands.Bot):
         log.info("Premium admin owners loaded: %s id(s)", len(ids))
 
     async def _bootstrap_stripe(self) -> None:
-        from stripe_billing import ensure_stripe_prices, stripe_configured
+        # Prices are bootstrapped from the owner's Stripe connection stored in
+        # the DB (Owner Admin /admin), NOT from keys in the repo. Legacy env
+        # keys are honoured only as a fallback (see stripe_billing).
+        from stripe_billing import ensure_stripe_prices, load_stripe_credentials
 
         self.stripe_prices = {}
-        if not stripe_configured():
-            log.info("Stripe is not configured; /pricing will show payments coming soon")
-            return
+        self.stripe_credentials = None
         try:
-            self.stripe_prices = await asyncio.to_thread(ensure_stripe_prices)
-            log.info("Stripe prices are ready")
+            creds = await load_stripe_credentials(getattr(self, "db", None))
+        except Exception:
+            creds = None
+        if creds is None:
+            log.info("Stripe is not connected; /pricing will show payments unavailable until the owner connects Stripe in /admin")
+            return
+        self.stripe_credentials = creds
+        try:
+            self.stripe_prices = await asyncio.to_thread(ensure_stripe_prices, creds)
+            log.info("Stripe prices are ready (source=%s)", creds.source)
         except Exception:
             log.exception("Could not ensure Stripe prices; checkout will stay unavailable")
 

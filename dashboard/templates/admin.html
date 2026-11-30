@@ -4,6 +4,58 @@
 <div class="page-head">{{ ui.cat_icon('admin') }}<div><h1 class="page-title">Owner admin</h1>
 <p class="lede">Servers the bot is in, Stripe subscriptions, and manual Premium grants.</p></div></div>
 
+<div class="uk-card card" style="margin-bottom:14px">
+  <h2>Stripe · Owner Settings</h2>
+  <p class="faint">Connect <strong>your own</strong> Stripe account so payments go to you. Keys are stored <strong>only in the bot database</strong> (on the host's persistent disk) — never in the repo, render.yaml, or any file in the site — so they survive code updates and redeploys. They are never shown in full again; only the masked form below.</p>
+  {% if stripe_settings %}
+  <p><strong>Status:</strong>
+    {% if stripe_settings.connected %}
+      Connected {% if stripe_settings.source == 'legacy_env' %}(legacy env vars — move them here, then delete them from the host's env vars){% else %}(Owner Settings in the database){% endif %}
+    {% else %}
+      Not connected — new checkouts are disabled until you connect Stripe.
+    {% endif %}
+  </p>
+  <p class="faint">Secret key: <code>{{ stripe_settings.masked_secret }}</code> · Webhook secret: <code>{{ stripe_settings.masked_webhook }}</code>
+  {% if stripe_settings.account_id %} · Stripe account: <code>{{ stripe_settings.account_id }}</code>{% if stripe_settings.account_email %} ({{ stripe_settings.account_email }}){% endif %}{% if stripe_settings.account_country %} · {{ stripe_settings.account_country }}{% endif %}{% endif %}</p>
+  {% endif %}
+  <form method="post" style="margin-top:12px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="save_stripe">
+    <div class="field">
+      <label class="uk-form-label">Stripe Secret key (sk_live_… or sk_test_…) — leave blank to keep the saved one</label>
+      <input class="uk-input" type="password" name="stripe_secret_key" autocomplete="off" placeholder="sk_live_…">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Webhook Signing secret (whsec_…) — leave blank to keep the saved one</label>
+      <input class="uk-input" type="password" name="stripe_webhook_secret" autocomplete="off" placeholder="whsec_…">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Publishable key (pk_live_… / pk_test_…) — optional, leave blank to keep</label>
+      <input class="uk-input" type="password" name="stripe_publishable_key" autocomplete="off" placeholder="pk_live_…">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Price ID overrides — optional, leave blank to auto-create (Monthly / Yearly / Lifetime)</label>
+      <input class="uk-input" type="text" name="stripe_price_monthly" placeholder="price_… (Monthly)" value="{{ stripe_settings.price_monthly if stripe_settings else '' }}">
+      <input class="uk-input" type="text" name="stripe_price_yearly" placeholder="price_… (Yearly)" value="{{ stripe_settings.price_yearly if stripe_settings else '' }}" style="margin-top:6px">
+      <input class="uk-input" type="text" name="stripe_price_lifetime" placeholder="price_… (Lifetime, one-time)" value="{{ stripe_settings.price_lifetime if stripe_settings else '' }}" style="margin-top:6px">
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Save Stripe settings</button>
+  </form>
+  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px">
+    <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="test_stripe"><button class="uk-btn uk-btn-secondary btn" type="submit">Test connection</button></form>
+    <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="refresh_stripe_prices"><button class="uk-btn uk-btn-secondary btn" type="submit">Refresh Stripe prices</button></form>
+    <form method="post" onsubmit="return confirm('Disconnect Stripe? Saved keys will be deleted from the bot database and new checkouts will stop until you reconnect.')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="disconnect_stripe"><button class="uk-btn uk-btn-danger btn" type="submit">Disconnect Stripe</button></form>
+  </div>
+  <details style="margin-top:12px"><summary>How to connect (2 minutes)</summary>
+    <ol class="muted">
+      <li>In <strong>your</strong> Stripe Dashboard (dashboard.stripe.com) → Developers → API keys → copy your <strong>Secret key</strong> and paste it above. Never paste keys in Discord, GitHub, or a .env file in the repo.</li>
+      <li>In Stripe Dashboard → Developers → Webhooks → Add endpoint → URL: <code>{{ webhook_url }}</code> → select <code>checkout.session.completed</code>, <code>customer.subscription.created / updated / deleted</code>, <code>invoice.payment_failed</code>, <code>charge.refunded</code> → copy the <strong>Signing secret</strong> and paste it above.</li>
+      <li>Save, then <strong>Test connection</strong>. If it passes, payments go to your Stripe account. Try a test checkout on /pricing.</li>
+      <li>Switching keys later: paste the new key here and save — no code change, no redeploy, and the old key is replaced in the database.</li>
+    </ol>
+  </details>
+</div>
+
 <div class="uk-card card">
   <h2>Servers</h2>
   <div class="table-wrap">
@@ -68,7 +120,7 @@
 </div>
 
 <div class="uk-card card" style="margin-top:14px">
-  <h2>Active Stripe subscriptions</h2>
+  <h2>Active Stripe subscriptions &amp; Lifetime purchases</h2>
   <div class="table-wrap">
     <table class="uk-table uk-table-divider uk-table-hover table">
       <tr><th>Guild</th><th>Plan</th><th>Status</th><th>Renewal</th><th>Customer</th></tr>

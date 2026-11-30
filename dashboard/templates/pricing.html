@@ -6,30 +6,62 @@
   <p class="lede">Subscribe per server. One plan covers every command, the dashboard, and alt detection for that community.</p>
   <div class="plan-grid">
     <div class="uk-card card plan-card">
-      <h2>Monthly</h2>
-      <p class="price">$10 <span class="faint">USD / month</span></p>
-      <p class="muted">Flexible. Cancel any time from the billing portal.</p>
+      <h2>{{ plans.monthly.label }}</h2>
+      <p class="price">${{ plans.monthly.price_dollars }} <span class="faint">USD / month</span></p>
+      <p class="muted">{{ plans.monthly.tagline }}</p>
+      <ul class="muted">
+        <li>All Premium commands &amp; dashboard for one server</li>
+        <li>Alt detection, audit logs, reports &amp; more</li>
+      </ul>
       {% if payments_ready %}
-        <a class="uk-btn uk-btn-primary btn wide" href="{{ '/subscribe?plan=monthly' if user else '/login?next=/subscribe?plan=monthly' }}">Subscribe</a>
+        <a class="uk-btn uk-btn-primary btn wide" href="{{ '/subscribe?plan=monthly' if user else '/login?next=/subscribe?plan=monthly' }}">Subscribe monthly</a>
       {% else %}
-        <button class="uk-btn uk-btn-primary btn wide" type="button" disabled>Payments coming soon</button>
+        <button class="uk-btn uk-btn-primary btn wide" type="button" disabled>Payments not connected yet</button>
       {% endif %}
     </div>
     <div class="uk-card card plan-card featured">
-      <div class="save-pill">Save ~17%</div>
-      <h2>Yearly</h2>
-      <p class="price">$100 <span class="faint">USD / year</span></p>
-      <p class="muted">Two months free compared with paying monthly.</p>
+      <div class="save-pill">{{ plans.yearly.saving }}</div>
+      <h2>{{ plans.yearly.label }}</h2>
+      <p class="price">${{ plans.yearly.price_dollars }} <span class="faint">USD / year</span></p>
+      <p class="muted">{{ plans.yearly.tagline }} — about $8.33 / month.</p>
+      <ul class="muted">
+        <li>Everything in Monthly</li>
+        <li>Renews once a year, not every month</li>
+      </ul>
       {% if payments_ready %}
-        <a class="uk-btn uk-btn-primary btn wide" href="{{ '/subscribe?plan=yearly' if user else '/login?next=/subscribe?plan=yearly' }}">Subscribe</a>
+        <a class="uk-btn uk-btn-primary btn wide" href="{{ '/subscribe?plan=yearly' if user else '/login?next=/subscribe?plan=yearly' }}">Subscribe yearly</a>
       {% else %}
-        <button class="uk-btn uk-btn-primary btn wide" type="button" disabled>Payments coming soon</button>
+        <button class="uk-btn uk-btn-primary btn wide" type="button" disabled>Payments not connected yet</button>
+      {% endif %}
+    </div>
+    <div class="uk-card card plan-card">
+      <div class="save-pill">{{ plans.lifetime.saving }}</div>
+      <h2>{{ plans.lifetime.label }}</h2>
+      <p class="price">${{ plans.lifetime.price_dollars }} <span class="faint">USD once</span></p>
+      <p class="muted">{{ plans.lifetime.tagline }}</p>
+      <ul class="muted">
+        <li>Everything in Monthly &amp; Yearly, forever</li>
+        <li>No renewal, no further charges for this server</li>
+      </ul>
+      {% if payments_ready %}
+        <a class="uk-btn uk-btn-primary btn wide" href="{{ '/subscribe?plan=lifetime' if user else '/login?next=/subscribe?plan=lifetime' }}">Buy Lifetime</a>
+      {% else %}
+        <button class="uk-btn uk-btn-primary btn wide" type="button" disabled>Payments not connected yet</button>
       {% endif %}
     </div>
   </div>
   {% if not payments_ready %}
-    <p class="muted" style="margin-top:18px">Payments are not enabled on this instance yet. Server owners can still be granted Premium by the bot owner.</p>
+    <p class="muted" style="margin-top:18px">Payments are not connected on this instance yet. The bot owner can connect Stripe in Owner Admin — server owners can still be granted Premium by the bot owner in the meantime.</p>
   {% endif %}
-  <p class="muted" style="margin-top:18px">Questions? <a href="https://discord.gg/S2uqJYahb" target="_blank" rel="noopener noreferrer">Join our Discord</a></p>
+  <div class="uk-card card" style="margin-top:18px">
+    <h2>How it works</h2>
+    <ul class="muted">
+      <li><strong>Per server:</strong> Premium unlocks one Discord server. Buy it again for another server if you run more than one.</li>
+      <li><strong>Monthly / Yearly:</strong> renew automatically. Cancel any time from your server's Billing page → Manage billing (Stripe customer portal). You keep Premium until the end of the paid period.</li>
+      <li><strong>Lifetime:</strong> one-time payment. Never renews, never expires for that server. A refunded / charged-back Lifetime payment loses Premium.</li>
+      <li><strong>Payment:</strong> checkout is handled by Stripe. The bot never sees or stores your card details.</li>
+    </ul>
+  </div>
+  <p class="muted" style="margin-top:18px">Questions? <a href="https://discord.gg/S2uqJYahb" target="_blank" rel="noopener noreferrer">Join our Discord</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>
 </div>
 {% endblock %}

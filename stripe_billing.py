@@ -1,27 +1,156 @@
-"""Stripe Checkout, Customer Portal, price bootstrap, and webhook handling."""
+"""Stripe Checkout, Customer Portal, price bootstrap, and webhook handling.
+
+How the owner connects Stripe (no credentials in the site itself)
+------------------------------------------------------------------
+The bot owner connects *his own* Stripe account in the owner-only
+Owner Admin page (/admin -> "Stripe - Owner Settings"):
+
+1. In his own Stripe Dashboard (dashboard.stripe.com) he copies his
+   Secret key (sk_live_...) and his webhook Signing secret (whsec_...).
+2. He pastes them into /admin. They are stored ONLY in the bot's
+   database (owner_settings table, in bot.db on the host's persistent
+   disk, DATA_DIR - e.g. /var/data on Render). They survive code updates,
+   redeploys and git pulls because the DB file is not part of the repo.
+3. They are NEVER written to the repo, render.yaml, .env in the repo,
+   logs, or templates, and are never rendered back in full - the admin
+   page only ever shows a masked form (sk_live_...1234).
+
+Because API calls use the owner's secret key, money goes to the owner's
+Stripe account. The webhook secret proves webhook events really came
+from Stripe for that account.
+
+Legacy fallback: if no keys are stored in the DB yet, the old env vars
+STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET are still honoured so an
+existing deployment does not break overnight. The admin page flags this
+as "Legacy env keys" and asks the owner to move them into Owner Settings
+and then delete them from the host's env vars. New deployments should
+not set those env vars at all - render.yaml no longer declares them.
+"""
 
 from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from typing import Any
+
+from premium import PLANS
 
 log = logging.getLogger("socialize")
 
-LOOKUP_MONTHLY = "bot_monthly_usd"
-LOOKUP_YEARLY = "bot_yearly_usd"
+# Backwards-compatible lookup keys (single source is premium.PLANS).
+LOOKUP_MONTHLY = PLANS["monthly"]["lookup_key"]
+LOOKUP_YEARLY = PLANS["yearly"]["lookup_key"]
+LOOKUP_LIFETIME = PLANS["lifetime"]["lookup_key"]
+
+# Keys in the owner_settings table (database.owner_settings).
+OWNER_SECRET_KEY = "stripe_secret_key"
+OWNER_WEBHOOK_SECRET = "stripe_webhook_secret"
+OWNER_PUBLISHABLE_KEY = "stripe_publishable_key"
+OWNER_PRICE_MONTHLY = "stripe_price_monthly"
+OWNER_PRICE_YEARLY = "stripe_price_yearly"
+OWNER_PRICE_LIFETIME = "stripe_price_lifetime"
+OWNER_ACCOUNT_ID = "stripe_account_id"
+OWNER_ACCOUNT_EMAIL = "stripe_account_email"
+OWNER_ACCOUNT_COUNTRY = "stripe_account_country"
+
+
+@dataclass
+class StripeCredentials:
+    """One Stripe account's credentials, loaded from DB (preferred) or env (legacy)."""
+
+    secret_key: str
+    webhook_secret: str = ""
+    publishable_key: str = ""
+    price_monthly: str = ""
+    price_yearly: str = ""
+    price_lifetime: str = ""
+    account_id: str = ""
+    account_email: str = ""
+    account_country: str = ""
+    source: str = "owner_settings"  # "owner_settings" | "legacy_env"
+
+    @property
+    def price_overrides(self) -> dict[str, str]:
+        return {
+            "monthly": self.price_monthly,
+            "yearly": self.price_yearly,
+            "lifetime": self.price_lifetime,
+        }
+
+
+def mask_secret(value: str | None) -> str:
+    """Never reveal a full secret. 'sk_live_abc123' -> 'sk_live_...123' / '' -> '—'."""
+    if not value:
+        return "—"
+    value = str(value).strip()
+    if len(value) <= 8:
+        return "••••••••"
+    # Keep the prefix (sk_live_ / whsec_ / rk_...) + last 4, hide the middle.
+    prefix = ""
+    for cand in ("sk_live_", "sk_test_", "whsec_", "rk_live_", "rk_test_", "pk_live_", "pk_test_"):
+        if value.startswith(cand):
+            prefix = cand
+            break
+    return f"{prefix}...{value[-4:]}"
+
+
+def credentials_from_env() -> StripeCredentials | None:
+    """Legacy env-var credentials. Kept only so old deploys keep working."""
+    secret = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    if not secret:
+        return None
+    return StripeCredentials(
+        secret_key=secret,
+        webhook_secret=os.getenv("STRIPE_WEBHOOK_SECRET", "").strip(),
+        publishable_key=os.getenv("STRIPE_PUBLISHABLE_KEY", "").strip(),
+        price_monthly=os.getenv("STRIPE_PRICE_MONTHLY", "").strip(),
+        price_yearly=os.getenv("STRIPE_PRICE_YEARLY", "").strip(),
+        price_lifetime=os.getenv("STRIPE_PRICE_LIFETIME", "").strip(),
+        account_id=os.getenv("STRIPE_ACCOUNT_ID", "").strip(),
+        source="legacy_env",
+    )
+
+
+async def load_stripe_credentials(db: Any | None) -> StripeCredentials | None:
+    """DB-first credential load. DB wins; env is only a legacy fallback."""
+    if db is not None:
+        try:
+            settings = await db.get_owner_settings()
+        except Exception:
+            settings = {}
+        secret = (settings.get(OWNER_SECRET_KEY) or "").strip()
+        if secret:
+            return StripeCredentials(
+                secret_key=secret,
+                webhook_secret=(settings.get(OWNER_WEBHOOK_SECRET) or "").strip(),
+                publishable_key=(settings.get(OWNER_PUBLISHABLE_KEY) or "").strip(),
+                price_monthly=(settings.get(OWNER_PRICE_MONTHLY) or "").strip(),
+                price_yearly=(settings.get(OWNER_PRICE_YEARLY) or "").strip(),
+                price_lifetime=(settings.get(OWNER_PRICE_LIFETIME) or "").strip(),
+                account_id=(settings.get(OWNER_ACCOUNT_ID) or "").strip(),
+                account_email=(settings.get(OWNER_ACCOUNT_EMAIL) or "").strip(),
+                account_country=(settings.get(OWNER_ACCOUNT_COUNTRY) or "").strip(),
+                source="owner_settings",
+            )
+    return credentials_from_env()
+
+
+async def is_stripe_configured(db: Any | None = None) -> bool:
+    return (await load_stripe_credentials(db)) is not None
 
 
 def stripe_configured() -> bool:
+    """Sync legacy check (env only). Prefer ``await is_stripe_configured(db)``."""
     return bool(os.getenv("STRIPE_SECRET_KEY", "").strip())
 
 
-def _stripe():
+def _stripe(creds: StripeCredentials | None = None):
     import stripe
 
-    key = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    key = (creds.secret_key if creds else "") or os.getenv("STRIPE_SECRET_KEY", "").strip()
     if not key:
-        raise RuntimeError("STRIPE_SECRET_KEY is not set")
+        raise RuntimeError("Stripe is not connected. The bot owner must connect Stripe in Owner Admin (/admin).")
     stripe.api_key = key
     return stripe
 
@@ -30,10 +159,19 @@ def plan_from_price_id(price_id: str | None, prices: dict[str, str] | None = Non
     if not price_id:
         return None
     prices = prices or {}
-    if price_id == prices.get("monthly") or price_id.endswith("monthly"):
+    for plan_key in ("monthly", "yearly", "lifetime"):
+        if price_id == prices.get(plan_key):
+            return plan_key
+        if price_id.endswith(PLANS[plan_key]["lookup_key"].replace("bot_", "")) or price_id.endswith(plan_key):
+            # Heuristic for old hand-made prices; exact price-id match above wins.
+            pass
+    # Fall back to lookup-key suffix matching used by the old code.
+    if price_id.endswith("monthly"):
         return "monthly"
-    if price_id == prices.get("yearly") or price_id.endswith("yearly"):
+    if price_id.endswith("yearly"):
         return "yearly"
+    if price_id.endswith("lifetime"):
+        return "lifetime"
     return None
 
 
@@ -57,83 +195,152 @@ def _period_end(sub: dict) -> float | None:
     return None
 
 
-def _lookup_or_create_price(stripe: Any, lookup_key: str, *, unit_amount: int, interval: str, product_name: str) -> str:
+def _lookup_or_create_price(
+    stripe: Any,
+    lookup_key: str,
+    *,
+    unit_amount: int,
+    interval: str | None,
+    product_name: str,
+    mode: str,
+) -> str:
     found = stripe.Price.list(lookup_keys=[lookup_key], active=True, limit=1)
     data = list(found.data or [])
     if data:
         return str(data[0].id)
     product = stripe.Product.create(name=product_name, metadata={"lookup_key": lookup_key})
-    price = stripe.Price.create(
-        lookup_key=lookup_key,
-        unit_amount=unit_amount,
-        currency="usd",
-        recurring={"interval": interval},
-        product=product.id,
-    )
+    kwargs: dict[str, Any] = {
+        "lookup_key": lookup_key,
+        "unit_amount": unit_amount,
+        "currency": "usd",
+        "product": product.id,
+    }
+    if mode == "subscription" and interval:
+        kwargs["recurring"] = {"interval": interval}
+    # Lifetime is a one-time price: no "recurring" block at all.
+    price = stripe.Price.create(**kwargs)
     return str(price.id)
 
 
-def ensure_stripe_prices() -> dict[str, str]:
-    """Return {monthly, yearly} price ids, creating them idempotently if needed."""
-    monthly_env = os.getenv("STRIPE_PRICE_MONTHLY", "").strip()
-    yearly_env = os.getenv("STRIPE_PRICE_YEARLY", "").strip()
-    if monthly_env and yearly_env:
-        return {"monthly": monthly_env, "yearly": yearly_env}
-    stripe = _stripe()
-    monthly = monthly_env or _lookup_or_create_price(
-        stripe,
-        LOOKUP_MONTHLY,
-        unit_amount=1000,
-        interval="month",
-        product_name="Fun bot Premium (Monthly)",
-    )
-    yearly = yearly_env or _lookup_or_create_price(
-        stripe,
-        LOOKUP_YEARLY,
-        unit_amount=10000,
-        interval="year",
-        product_name="Fun bot Premium (Yearly)",
-    )
-    return {"monthly": monthly, "yearly": yearly}
+def ensure_stripe_prices(creds: StripeCredentials | None = None) -> dict[str, str]:
+    """Return {monthly, yearly, lifetime} price ids, creating them idempotently.
+
+    Price-ID overrides stored in Owner Settings (or legacy env) win over
+    auto-created prices, so the owner can reuse prices he already made in
+    his Stripe Dashboard.
+    """
+    creds = creds or credentials_from_env()
+    if creds is None:
+        raise RuntimeError("Stripe is not connected.")
+    overrides = creds.price_overrides
+    stripe = _stripe(creds)
+    out: dict[str, str] = {}
+    for plan_key, plan in PLANS.items():
+        override = (overrides.get(plan_key) or "").strip()
+        if override:
+            out[plan_key] = override
+            continue
+        out[plan_key] = _lookup_or_create_price(
+            stripe,
+            plan["lookup_key"],
+            unit_amount=int(plan["price_cents"]),
+            interval=plan.get("interval"),
+            product_name=str(plan["product_name"]),
+            mode=str(plan["mode"]),
+        )
+    return out
+
+
+async def ensure_stripe_prices_for_db(db: Any) -> dict[str, str]:
+    """Load DB credentials, then (in a thread) ensure prices. Returns price ids."""
+    import asyncio
+
+    creds = await load_stripe_credentials(db)
+    if creds is None:
+        raise RuntimeError("Stripe is not connected.")
+    return await asyncio.to_thread(ensure_stripe_prices, creds)
+
+
+def verify_stripe_connection(creds: StripeCredentials) -> dict[str, Any]:
+    """Call Stripe Account.retrieve to prove the key works. Returns account info.
+
+    This is what the /admin "Test connection" button uses. It never returns
+    the secret key - only the account id / email / country / capabilities.
+    """
+    stripe = _stripe(creds)
+    acct = stripe.Account.retrieve()
+    data = acct.to_dict() if hasattr(acct, "to_dict") else dict(acct)
+    return {
+        "account_id": str(data.get("id") or ""),
+        "email": str(data.get("email") or ""),
+        "country": str(data.get("country") or ""),
+        "charges_enabled": bool(data.get("charges_enabled")),
+        "payouts_enabled": bool(data.get("payouts_enabled")),
+    }
 
 
 def create_checkout_session(
     *,
+    creds: StripeCredentials | None = None,
     price_id: str,
+    plan: str,
     guild_id: int,
     payer_user_id: int,
     success_url: str,
     cancel_url: str,
 ) -> str:
-    stripe = _stripe()
-    session = stripe.checkout.Session.create(
-        mode="subscription",
-        line_items=[{"price": price_id, "quantity": 1}],
-        success_url=success_url,
-        cancel_url=cancel_url,
-        client_reference_id=str(guild_id),
-        metadata={"guild_id": str(guild_id), "payer_user_id": str(payer_user_id)},
-        subscription_data={"metadata": {"guild_id": str(guild_id), "payer_user_id": str(payer_user_id)}},
-    )
+    """Create a Checkout Session. Monthly/Yearly = subscription, Lifetime = one-time payment."""
+    plan_row = PLANS.get(str(plan or "").lower())
+    if plan_row is None:
+        raise ValueError(f"Unknown plan: {plan!r}")
+    stripe = _stripe(creds)
+    metadata = {
+        "guild_id": str(guild_id),
+        "payer_user_id": str(payer_user_id),
+        "plan": str(plan_row["key"]),
+    }
+    kwargs: dict[str, Any] = {
+        "mode": str(plan_row["mode"]),
+        "line_items": [{"price": price_id, "quantity": 1}],
+        "success_url": success_url,
+        "cancel_url": cancel_url,
+        "client_reference_id": str(guild_id),
+        "metadata": metadata,
+    }
+    if plan_row["mode"] == "subscription":
+        kwargs["subscription_data"] = {"metadata": metadata}
+    else:
+        kwargs["payment_intent_data"] = {"metadata": metadata}
+    session = stripe.checkout.Session.create(**kwargs)
     url = session.url
     if not url:
         raise RuntimeError("Stripe did not return a checkout URL")
     return str(url)
 
 
-def create_portal_session(*, customer_id: str, return_url: str) -> str:
-    stripe = _stripe()
+def create_portal_session(
+    *,
+    creds: StripeCredentials | None = None,
+    customer_id: str,
+    return_url: str,
+) -> str:
+    stripe = _stripe(creds)
     session = stripe.billing_portal.Session.create(customer=customer_id, return_url=return_url)
     if not session.url:
         raise RuntimeError("Stripe did not return a portal URL")
     return str(session.url)
 
 
-def construct_event(payload: bytes, signature: str) -> dict:
+def construct_event(payload: bytes, signature: str, creds: StripeCredentials | None = None) -> dict:
     import stripe as stripe_mod
-    secret = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+
+    secret = ""
+    if creds is not None:
+        secret = (creds.webhook_secret or "").strip()
     if not secret:
-        raise ValueError("webhook secret missing")
+        secret = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+    if not secret:
+        raise ValueError("webhook secret missing - connect Stripe in Owner Admin (/admin) and paste the webhook signing secret")
     event = stripe_mod.Webhook.construct_event(payload, signature, secret)
     if hasattr(event, "to_dict"):
         return event.to_dict()
@@ -180,16 +387,21 @@ async def apply_subscription_payload(db: Any, sub: dict, *, prices: dict[str, st
     )
 
 
-async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | None = None) -> None:
+async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | None = None, creds: StripeCredentials | None = None) -> None:
     etype = event.get("type") or ""
     obj = (event.get("data") or {}).get("object") or {}
     if etype == "checkout.session.completed":
-        guild_id = (obj.get("metadata") or {}).get("guild_id") or obj.get("client_reference_id")
-        payer = (obj.get("metadata") or {}).get("payer_user_id")
+        metadata = obj.get("metadata") or {}
+        guild_id = metadata.get("guild_id") or obj.get("client_reference_id")
+        payer = metadata.get("payer_user_id")
+        plan = (metadata.get("plan") or "").strip().lower() or None
         sub_id = obj.get("subscription")
         customer = obj.get("customer")
+        payment_intent = obj.get("payment_intent")
+        if isinstance(payment_intent, dict):
+            payment_intent = payment_intent.get("id")
         if sub_id:
-            stripe = _stripe()
+            stripe = _stripe(creds)
             sub = stripe.Subscription.retrieve(sub_id, expand=["items.data.price"])
             payload = sub.to_dict() if hasattr(sub, "to_dict") else dict(sub)
             await apply_subscription_payload(
@@ -200,14 +412,19 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                 default_payer=int(payer) if payer else None,
             )
         elif guild_id:
+            # One-time payment (Lifetime): there is no subscription object.
+            # Store it as a subscription row with plan=lifetime, status=active
+            # and NO period end (None = never expires). The payment_intent id
+            # is kept in stripe_subscription_id so a later refund can find it.
             await db.upsert_subscription(
                 guild_id=int(guild_id),
                 payer_user_id=int(payer) if payer else None,
                 stripe_customer_id=str(customer) if customer else None,
-                stripe_subscription_id=None,
-                plan=None,
+                stripe_subscription_id=str(payment_intent) if payment_intent else f"checkout_{obj.get('id')}",
+                plan=plan or "lifetime",
                 status="active",
                 current_period_end=None,
+                clear_current_period_end=True,
             )
         return
     if etype in {"customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"}:
@@ -231,3 +448,23 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                 status="past_due",
                 current_period_end=existing["current_period_end"],
             )
+        return
+    if etype in {"charge.refunded", "charge.dispute.closed"}:
+        # A refunded / lost-dispute Lifetime payment revokes Lifetime.
+        payment_intent = obj.get("payment_intent")
+        if isinstance(payment_intent, dict):
+            payment_intent = payment_intent.get("id")
+        if payment_intent:
+            existing = await db.get_subscription_by_stripe_id(str(payment_intent))
+            if existing is not None and str(existing["plan"] or "") == "lifetime":
+                await db.upsert_subscription(
+                    guild_id=int(existing["guild_id"]),
+                    payer_user_id=int(existing["payer_user_id"]) if existing["payer_user_id"] else None,
+                    stripe_customer_id=existing["stripe_customer_id"],
+                    stripe_subscription_id=str(payment_intent),
+                    plan="lifetime",
+                    status="canceled",
+                    current_period_end=None,
+                    clear_current_period_end=True,
+                )
+        return

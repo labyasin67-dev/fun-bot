@@ -20,10 +20,10 @@ services:
         generateValue: true
       - key: DATA_DIR
         value: /var/data
-      - key: STRIPE_SECRET_KEY
-        sync: false
-      - key: STRIPE_WEBHOOK_SECRET
-        sync: false
+      # NOTE: Stripe is NOT configured here on purpose. The owner connects
+      # his own Stripe account in Owner Admin (/admin -> Stripe - Owner
+      # Settings); keys live only in the bot database on the persistent
+      # disk, never in the repo / render.yaml / .env.
       - key: PREMIUM_REQUIRED
         value: "true"
     disk:

@@ -176,6 +176,33 @@ class Premium(commands.Cog):
         else:
             await ctx.send(view=(make_embed("Nothing to revoke", f"No active manual grants for `{guild_id}`.", color=WARNING)).to_layout(), ephemeral=True)
 
+    @premium.command(name="stripe", description="(Owner) Show Stripe connection status (masked).")
+    @is_app_owner()
+    async def stripe_status(self, ctx: commands.Context) -> None:
+        from stripe_billing import load_stripe_credentials, mask_secret
+
+        creds = await load_stripe_credentials(getattr(self.bot, "db", None))
+        if creds is None:
+            lines = [
+                "Stripe is **not connected**.",
+                "Connect it in Owner Admin: dashboard /admin -> Stripe - Owner Settings.",
+                "Keys are stored only in the bot database, never in the repo.",
+            ]
+            color = WARNING
+        else:
+            source = "Owner Settings (database)" if creds.source == "owner_settings" else "Legacy env vars - move to Owner Settings"
+            lines = [
+                f"Stripe is **connected** ({source}).",
+                f"Secret key: `{mask_secret(creds.secret_key)}`",
+                f"Webhook secret: `{mask_secret(creds.webhook_secret) if creds.webhook_secret else '— not set —'}`",
+                f"Account: `{creds.account_id or '— run Test connection in /admin —'}` {creds.account_email or ''}".strip(),
+                f"Prices: Monthly / Yearly / Lifetime are ensured from Owner Settings on startup.",
+            ]
+            color = SUCCESS
+        e = make_embed("Stripe connection", "\n".join(lines), color=color)
+        e.set_footer(text=CREDIT)
+        await ctx.send(view=(e).to_layout(), ephemeral=True)
+
     @premium.command(name="list", description="(Owner) List active subscriptions and manual grants.")
     @is_app_owner()
     async def list_cmd(self, ctx: commands.Context) -> None:

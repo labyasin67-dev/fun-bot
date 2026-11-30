@@ -1172,7 +1172,7 @@ def install():
 STANDALONE = ["tests.test_end_game_message", "tests.test_flag_game", "tests.test_game_ui"]
 STUBBED = ["tests.test_audit_logs", "tests.test_creator_alerts", "tests.test_customroles_reports",
            "tests.test_dashboard_auth", "tests.test_flag_image", "tests.test_sessions", "tests.test_gamelist", "tests.test_fun_commands", "tests.test_help", "tests.test_levels_switch",
-           "tests.test_premium", "tests.test_warnings"]
+           "tests.test_premium", "tests.test_pricing_stripe", "tests.test_warnings"]
 
 
 def main():

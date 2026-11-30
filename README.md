@@ -37,3 +37,31 @@ python -m pytest -q
 ## Deploy
 
 Same as V1: `Dockerfile`, `Procfile`, and `render.yaml` are unchanged.
+
+
+## Pricing & Stripe (owner)
+
+**Prices — single source of truth is `PLANS` in `premium.py`. Do not hard-code prices elsewhere.**
+
+| Plan | Price | Billing |
+| --- | --- | --- |
+| Monthly | $30 USD | Renews every month |
+| Yearly | $100 USD | Renews every year — saves $260/yr vs Monthly |
+| Lifetime | $150 USD | One-time, never renews |
+
+### Connecting the owner's Stripe account (no credentials in the site)
+
+1. Deploy / start the bot, log in to the dashboard as the bot owner, open **Owner Admin (`/admin`) → Stripe · Owner Settings**.
+2. In **your own** Stripe Dashboard (`dashboard.stripe.com`) → Developers → API keys → copy your **Secret key** (`sk_live_…`) and paste it into Owner Settings. Do **not** put it in `render.yaml`, a `.env` file in the repo, Discord, or GitHub.
+3. In Stripe Dashboard → Developers → Webhooks → Add endpoint → URL `https://<your-dashboard-domain>/stripe/webhook` → events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.payment_failed`, `charge.refunded` → copy the **Signing secret** (`whsec_…`) and paste it into Owner Settings.
+4. Save → **Test connection** (verifies the key and stores your Stripe account id/email) → **Refresh Stripe prices** → try a checkout on `/pricing`.
+
+**Where the keys live:** only in the bot's database (`owner_settings` table in `bot.db`, on the host's persistent disk — `DATA_DIR`, e.g. `/var/data` on Render). That disk is *not* part of the repo, so keys survive code updates, redeploys, and git pulls. They are never written to the repo, never logged, and never rendered back in full — the admin page only shows `sk_live_…1234`.
+
+**Changing keys:** paste the new key in Owner Settings and save. No code change, no redeploy. The old key is replaced in the DB. **Disconnect:** Owner Admin → Disconnect Stripe deletes all Stripe keys from the DB; new checkouts stop, existing subscriptions keep their Premium until they end.
+
+**Legacy env fallback (deprecated):** if no keys are in the DB yet, `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` env vars are still honoured so an old deploy does not break. Move them into Owner Settings, then delete them from the host's env vars. New deploys should not set them — `render.yaml` no longer declares them.
+
+### Lifetime
+
+Lifetime is a one-time Stripe Checkout (`mode: payment`, not a subscription). On `checkout.session.completed` the server gets `plan=lifetime, status=active, current_period_end=None` (None = never expires). A later `charge.refunded` for that payment revokes it. Monthly / Yearly stay as subscriptions and are managed via the Stripe customer portal from each server's Billing page.

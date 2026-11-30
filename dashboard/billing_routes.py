@@ -12,13 +12,26 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from dashboard import dashboard_url
 from site_pages import CONTACT_KEY, load_site_page, save_site_page
-from premium import format_renewal, guild_access, owner_ids_from_env, status_label
+from premium import PLANS, format_renewal, guild_access, owner_ids_from_env, plan_price_text, status_label
 from stripe_billing import (
+    OWNER_ACCOUNT_COUNTRY,
+    OWNER_ACCOUNT_EMAIL,
+    OWNER_ACCOUNT_ID,
+    OWNER_PRICE_LIFETIME,
+    OWNER_PRICE_MONTHLY,
+    OWNER_PRICE_YEARLY,
+    OWNER_PUBLISHABLE_KEY,
+    OWNER_SECRET_KEY,
+    OWNER_WEBHOOK_SECRET,
     construct_event,
     create_checkout_session,
     create_portal_session,
+    ensure_stripe_prices,
     handle_stripe_event,
-    stripe_configured,
+    is_stripe_configured,
+    load_stripe_credentials,
+    mask_secret,
+    verify_stripe_connection,
 )
 
 
@@ -31,6 +44,33 @@ def _owner_ids(bot) -> set[int]:
         if getattr(bot, "owner_id", None):
             ids.add(int(bot.owner_id))
     return ids
+
+
+async def _stripe_settings_for_admin(db) -> dict:
+    """Owner-safe Stripe status: masked secrets only, never the full key."""
+    if db is None:
+        return {"connected": False, "source": "none", "masked_secret": "—", "masked_webhook": "—",
+                "account_id": "", "account_email": "", "account_country": "",
+                "price_monthly": "", "price_yearly": "", "price_lifetime": "", "publishable": ""}
+    creds = await load_stripe_credentials(db)
+    if creds is None:
+        return {"connected": False, "source": "none", "masked_secret": "—", "masked_webhook": "—",
+                "account_id": "", "account_email": "", "account_country": "",
+                "price_monthly": "", "price_yearly": "", "price_lifetime": "", "publishable": ""}
+    return {
+        "connected": True,
+        "source": creds.source,  # "owner_settings" | "legacy_env"
+        "masked_secret": mask_secret(creds.secret_key),
+        "masked_webhook": mask_secret(creds.webhook_secret) if creds.webhook_secret else "— not set —",
+        "has_webhook": bool(creds.webhook_secret),
+        "account_id": creds.account_id or "",
+        "account_email": creds.account_email or "",
+        "account_country": creds.account_country or "",
+        "price_monthly": creds.price_monthly or "",
+        "price_yearly": creds.price_yearly or "",
+        "price_lifetime": creds.price_lifetime or "",
+        "publishable": mask_secret(creds.publishable_key) if creds.publishable_key else "",
+    }
 
 
 def register_billing_routes(app) -> None:
@@ -70,7 +110,14 @@ def register_billing_routes(app) -> None:
 
     @app.get("/pricing", response_class=HTMLResponse)
     async def pricing(request: Request):
-        return render(request, "pricing.html", payments_ready=stripe_configured())
+        bot = _bot(request)
+        db = getattr(bot, "db", None) if bot is not None else None
+        return render(
+            request,
+            "pricing.html",
+            plans=PLANS,
+            payments_ready=await is_stripe_configured(db),
+        )
 
     @app.get("/billing/success", response_class=HTMLResponse)
     async def billing_success(request: Request):
@@ -86,12 +133,12 @@ def register_billing_routes(app) -> None:
         redir = _need_login(user)
         if redir:
             return redir
-        if plan not in {"monthly", "yearly"}:
+        if plan not in PLANS:
             plan = "monthly"
-        if not stripe_configured():
+        bot = _bot(request)
+        if not await is_stripe_configured(getattr(bot, "db", None) if bot is not None else None):
             flash(request, "error", "Payments are not enabled yet.")
             return RedirectResponse("/pricing", status_code=303)
-        bot = _bot(request)
         bot_ids = {g.id for g in bot.guilds} if bot is not None else set()
         servers = []
         for guild in managed_guilds(request):
@@ -104,8 +151,9 @@ def register_billing_routes(app) -> None:
             request,
             "subscribe.html",
             plan=plan,
-            plan_label="Yearly" if plan == "yearly" else "Monthly",
-            price="100" if plan == "yearly" else "10",
+            plan_row=PLANS[plan],
+            plan_label=PLANS[plan]["label"],
+            price=str(PLANS[plan]["price_dollars"]),
             servers=servers,
         )
 
@@ -117,7 +165,7 @@ def register_billing_routes(app) -> None:
             return redir
         form = await _form(request)
         plan = str(form.get("plan") or "monthly")
-        if plan not in {"monthly", "yearly"}:
+        if plan not in PLANS:
             plan = "monthly"
         raw = str(form.get("guild_id") or "").strip()
         if not raw.isdigit():
@@ -131,10 +179,17 @@ def register_billing_routes(app) -> None:
         if bot is None or bot.get_guild(guild_id) is None:
             flash(request, "error", "The bot is not in that server yet.")
             return RedirectResponse(f"/subscribe?plan={plan}", status_code=303)
-        if not stripe_configured():
+        creds = await load_stripe_credentials(getattr(bot, "db", None) if bot is not None else None)
+        if creds is None:
             flash(request, "error", "Payments are not enabled yet.")
             return RedirectResponse("/pricing", status_code=303)
         prices = getattr(bot, "stripe_prices", None) or {}
+        if not prices.get(plan):
+            try:
+                prices = await asyncio.to_thread(ensure_stripe_prices, creds)
+                bot.stripe_prices = prices
+            except Exception:
+                prices = {}
         price_id = prices.get(plan)
         if not price_id:
             flash(request, "error", "Stripe prices are not ready yet. Try again in a moment.")
@@ -143,7 +198,9 @@ def register_billing_routes(app) -> None:
         try:
             url = await asyncio.to_thread(
                 create_checkout_session,
+                creds=creds,
                 price_id=price_id,
+                plan=plan,
                 guild_id=guild_id,
                 payer_user_id=int(user["id"]),
                 success_url=f"{base}/billing/success?session_id={{CHECKOUT_SESSION_ID}}",
@@ -169,7 +226,7 @@ def register_billing_routes(app) -> None:
         )
         sub = await bot.db.get_subscription_for_guild(guild.id)
         plan = access.plan or (sub["plan"] if sub else None)
-        plan_text = {"monthly": "Monthly ($10 USD)", "yearly": "Yearly ($100 USD)"}.get(plan or "", "—")
+        plan_text = plan_price_text(plan)
         if access.reason in {"manual_grant", "user_grant", "owner_server"}:
             plan_text = access.detail or "Manual grant"
         return render(
@@ -180,7 +237,9 @@ def register_billing_routes(app) -> None:
             status_text=status_label(access),
             plan_text=plan_text,
             renewal_text=format_renewal(access.renewal),
-            payments_ready=stripe_configured(),
+            plan_row=PLANS.get(plan or ""),
+            is_lifetime=(plan == "lifetime"),
+            payments_ready=await is_stripe_configured(getattr(bot, "db", None) if bot is not None else None),
             customer_id=(sub["stripe_customer_id"] if sub and sub["stripe_customer_id"] else None),
         )
 
@@ -193,13 +252,15 @@ def register_billing_routes(app) -> None:
         await _form(request)
         bot = _bot(request)
         sub = await bot.db.get_subscription_for_guild(guild.id)
-        if not stripe_configured() or not sub or not sub["stripe_customer_id"]:
+        creds = await load_stripe_credentials(getattr(bot, "db", None) if bot is not None else None)
+        if creds is None or not sub or not sub["stripe_customer_id"]:
             flash(request, "error", "There is no Stripe customer on file for this server.")
             return RedirectResponse(f"/servers/{guild.id}/billing", status_code=303)
         base = dashboard_url(request)
         try:
             url = await asyncio.to_thread(
                 create_portal_session,
+                creds=creds,
                 customer_id=str(sub["stripe_customer_id"]),
                 return_url=f"{base}/servers/{guild.id}/billing",
             )
@@ -212,18 +273,18 @@ def register_billing_routes(app) -> None:
     async def stripe_webhook(request: Request):
         payload = await request.body()
         signature = request.headers.get("stripe-signature", "")
-        secret = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
-        if not secret or not signature:
-            return JSONResponse({"error": "invalid signature"}, status_code=400)
-        try:
-            event = await asyncio.to_thread(construct_event, payload, signature)
-        except Exception:
-            return JSONResponse({"error": "invalid signature"}, status_code=400)
         bot = _bot(request)
         if bot is None or getattr(bot, "db", None) is None:
             return JSONResponse({"error": "bot is not ready"}, status_code=503)
+        creds = await load_stripe_credentials(bot.db)
+        if creds is None or not creds.webhook_secret or not signature:
+            return JSONResponse({"error": "invalid signature"}, status_code=400)
         try:
-            await handle_stripe_event(bot.db, event, prices=getattr(bot, "stripe_prices", None))
+            event = await asyncio.to_thread(construct_event, payload, signature, creds)
+        except Exception:
+            return JSONResponse({"error": "invalid signature"}, status_code=400)
+        try:
+            await handle_stripe_event(bot.db, event, prices=getattr(bot, "stripe_prices", None), creds=creds)
         except Exception:
             return JSONResponse({"error": "handler failed"}, status_code=500)
         return JSONResponse({"received": True})
@@ -266,6 +327,7 @@ def register_billing_routes(app) -> None:
             ]
         else:
             grants, subs = [], []
+        stripe_settings = await _stripe_settings_for_admin(db)
         return render(
             request,
             "admin.html",
@@ -274,6 +336,9 @@ def register_billing_routes(app) -> None:
             stripe_subs=subs,
             format_renewal=format_renewal,
             contact_body=await load_site_page(db, CONTACT_KEY),
+            plans=PLANS,
+            stripe_settings=stripe_settings,
+            webhook_url=f"{dashboard_url(request)}/stripe/webhook",
         )
 
     @app.post("/admin")
@@ -328,6 +393,78 @@ def register_billing_routes(app) -> None:
                 flash(request, "ok", "Grant revoked.")
             else:
                 flash(request, "error", "That grant was not found or was already revoked.")
+        elif action == "save_stripe":
+            # Owner Settings -> Stripe. Empty secret/webhook fields mean "keep existing".
+            # Keys are stored ONLY in the DB (owner_settings), never in the repo.
+            secret = str(form.get("stripe_secret_key") or "").strip()
+            webhook = str(form.get("stripe_webhook_secret") or "").strip()
+            publishable = str(form.get("stripe_publishable_key") or "").strip()
+            price_monthly = str(form.get("stripe_price_monthly") or "").strip()
+            price_yearly = str(form.get("stripe_price_yearly") or "").strip()
+            price_lifetime = str(form.get("stripe_price_lifetime") or "").strip()
+            errors: list[str] = []
+            if secret and not (secret.startswith("sk_live_") or secret.startswith("sk_test_")):
+                errors.append("Secret key must start with sk_live_ or sk_test_.")
+            if webhook and not webhook.startswith("whsec_"):
+                errors.append("Webhook secret must start with whsec_.")
+            if publishable and not (publishable.startswith("pk_live_") or publishable.startswith("pk_test_")):
+                errors.append("Publishable key must start with pk_live_ or pk_test_.")
+            for label, pid in (("Monthly price", price_monthly), ("Yearly price", price_yearly), ("Lifetime price", price_lifetime)):
+                if pid and not pid.startswith("price_"):
+                    errors.append(f"{label} ID must start with price_.")
+            if errors:
+                flash(request, "error", " ".join(errors))
+            else:
+                if secret:
+                    await bot.db.set_owner_setting(OWNER_SECRET_KEY, secret)
+                if webhook:
+                    await bot.db.set_owner_setting(OWNER_WEBHOOK_SECRET, webhook)
+                if publishable:
+                    await bot.db.set_owner_setting(OWNER_PUBLISHABLE_KEY, publishable)
+                # Price IDs: empty clears the override (auto-create on next checkout).
+                for key, val in ((OWNER_PRICE_MONTHLY, price_monthly), (OWNER_PRICE_YEARLY, price_yearly), (OWNER_PRICE_LIFETIME, price_lifetime)):
+                    if val:
+                        await bot.db.set_owner_setting(key, val)
+                    else:
+                        await bot.db.delete_owner_setting(key)
+                bot.stripe_prices = {}  # force re-ensure with the new keys
+                flash(request, "ok", "Stripe settings saved to the bot database. They survive code updates. Use Test connection to verify.")
+        elif action == "test_stripe":
+            creds = await load_stripe_credentials(bot.db)
+            if creds is None:
+                flash(request, "error", "No Stripe secret key saved yet. Paste one above and save first.")
+            else:
+                try:
+                    info = await asyncio.to_thread(verify_stripe_connection, creds)
+                except Exception as exc:
+                    flash(request, "error", f"Stripe connection failed: {exc}")
+                else:
+                    if info.get("account_id"):
+                        await bot.db.set_owner_setting(OWNER_ACCOUNT_ID, str(info["account_id"]))
+                    if info.get("email"):
+                        await bot.db.set_owner_setting(OWNER_ACCOUNT_EMAIL, str(info["email"]))
+                    if info.get("country"):
+                        await bot.db.set_owner_setting(OWNER_ACCOUNT_COUNTRY, str(info["country"]))
+                    who = info.get("email") or info.get("account_id") or "your Stripe account"
+                    flash(request, "ok", f"Connected to {who} ({info.get('country','')}). Charges enabled: {info.get('charges_enabled')}, payouts enabled: {info.get('payouts_enabled')}.")
+        elif action == "refresh_stripe_prices":
+            creds = await load_stripe_credentials(bot.db)
+            if creds is None:
+                flash(request, "error", "Connect Stripe first.")
+            else:
+                try:
+                    bot.stripe_prices = await asyncio.to_thread(ensure_stripe_prices, creds)
+                except Exception as exc:
+                    flash(request, "error", f"Could not ensure Stripe prices: {exc}")
+                else:
+                    flash(request, "ok", "Stripe prices are ready (Monthly / Yearly / Lifetime).")
+        elif action == "disconnect_stripe":
+            for key in (OWNER_SECRET_KEY, OWNER_WEBHOOK_SECRET, OWNER_PUBLISHABLE_KEY,
+                        OWNER_PRICE_MONTHLY, OWNER_PRICE_YEARLY, OWNER_PRICE_LIFETIME,
+                        OWNER_ACCOUNT_ID, OWNER_ACCOUNT_EMAIL, OWNER_ACCOUNT_COUNTRY):
+                await bot.db.delete_owner_setting(key)
+            bot.stripe_prices = {}
+            flash(request, "ok", "Stripe disconnected. Keys were deleted from the bot database. Existing subscriptions keep their Premium until they end; new checkouts are disabled until you reconnect.")
         elif action == "save_page":
             key = str(form.get("page_key") or "").strip()
             body = str(form.get("body") or "")

@@ -8,14 +8,20 @@
   <p><strong>Plan:</strong> {{ plan_text }}</p>
   <p><strong>Renewal:</strong> {{ renewal_text }}</p>
   {% if access.detail %}<p class="muted">{{ access.detail }}</p>{% endif %}
+  {% if is_lifetime %}
+    <p class="faint">Lifetime — one-time payment. No renewal and no further charges for this server.</p>
+  {% endif %}
   {% if payments_ready and customer_id %}
     <form method="post" action="/servers/{{ guild.id }}/billing/portal">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="uk-btn uk-btn-primary btn" type="submit">Manage billing</button>
     </form>
-    <p class="faint">Opens the Stripe customer portal to update payment details or cancel.</p>
-  {% elif not access.allowed %}
+    <p class="faint">{% if is_lifetime %}Opens the Stripe customer portal for receipts and payment details.{% else %}Opens the Stripe customer portal to update payment details or cancel.{% endif %}</p>
+  {% endif %}
+  {% if not access.allowed %}
     <p><a class="uk-btn uk-btn-primary btn" href="/pricing">Upgrade on the pricing page</a></p>
+  {% elif not is_lifetime %}
+    <p style="margin-top:10px"><a class="uk-btn uk-btn-secondary btn" href="/pricing">Change plan (e.g. switch to Lifetime)</a></p>
   {% endif %}
 </div>
 {% endblock %}

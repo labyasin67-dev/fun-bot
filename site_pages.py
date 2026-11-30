@@ -72,9 +72,9 @@ Discord and Stripe are separate third-party services, each with their own terms 
 
 # 7. Subscriptions, auto-renewal, cancellation and price changes
 
-Paid Premium is billed per Discord server. Current prices are US$10 per month or US$100 per year, paid through Stripe. Prices are in United States dollars unless stated otherwise.
+Paid Premium is billed per Discord server. Current prices are US$30 per month, US$100 per year, or US$150 once for Lifetime, paid through Stripe. Prices are in United States dollars unless stated otherwise.
 
-Subscriptions renew automatically at the end of each billing period unless you cancel before renewal. You can cancel or manage payment methods through the Stripe customer portal linked from the dashboard billing page. Cancellation stops future charges. It does not usually refund time already paid for in the current period.
+Monthly and Yearly subscriptions renew automatically at the end of each billing period unless you cancel before renewal. You can cancel or manage payment methods through the Stripe customer portal linked from the dashboard billing page. Cancellation stops future charges. It does not usually refund time already paid for in the current period. Lifetime is a one-time payment: it never renews and no further charges are taken for that server. A Lifetime purchase that is refunded or charged back loses Premium.
 
 The Operator may also grant Premium manually, including for a limited time or indefinitely, without a Stripe payment. Manual grants can be changed or revoked by the Operator.
 
