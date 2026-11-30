@@ -646,13 +646,13 @@ class ButtonHuntGame(ChannelGame):
                     if getattr(child, "correct", False):
                         child.style = discord.ButtonStyle.success
             self.view.stop()
-        await award_xp(self.bot, interaction.user, self.channel, DEFAULT_WIN_XP)
+        awarded = await award_xp(self.bot, interaction.user, self.channel, DEFAULT_WIN_XP)
         e = result_embed(
             "Button Hunt",
             f"{interaction.user.mention} found the right button!",
             emoji="<:red_button_lens:1576260006414786720>",
             phase="win",
-            xp=DEFAULT_WIN_XP,
+            xp=awarded,
             play_again=f"Play again with `{command_for_title('Button Hunt')}`.",
             winner_avatar=avatar_url(interaction.user),
             host=self.host_name,
@@ -660,7 +660,7 @@ class ButtonHuntGame(ChannelGame):
         )
         await interaction.response.defer()
         await end_game_message(self.message, e, self.view)
-        await self.finish(result=f"🏆 {interaction.user.mention} won Button Hunt! (+{DEFAULT_WIN_XP} XP)")
+        await self.finish(result=f"🏆 {interaction.user.mention} won Button Hunt! (+{awarded} XP)")
 
     async def timed_out(self) -> None:
         if self.finished:
@@ -760,13 +760,13 @@ class DiceDuelGame(ChannelGame):
             if ra != rb:
                 break
         winner, loser, wr, lr = (a, b, ra, rb) if ra > rb else (b, a, rb, ra)
-        await award_xp(self.bot, winner, self.channel, DEFAULT_WIN_XP)
+        awarded = await award_xp(self.bot, winner, self.channel, DEFAULT_WIN_XP)
         e = result_embed(
             "Dice Roll Duel",
             f"{a.mention} rolled **{ra}**.\n{b.mention} rolled **{rb}**.\n{winner.mention} wins!",
             emoji="<:two_dices:1576260018741842052>",
             phase="win",
-            xp=DEFAULT_WIN_XP,
+            xp=awarded,
             play_again=f"Play again with `{command_for_title('Dice Roll Duel')}`.",
             winner_avatar=avatar_url(winner),
             host=self.host_name,
@@ -774,7 +774,7 @@ class DiceDuelGame(ChannelGame):
         )
         if self.message:
             await end_game_message(self.message, e, self.view)
-        await self.finish(result=f"🏆 {winner.mention} won Dice Roll Duel! {wr}–{lr} (+{DEFAULT_WIN_XP} XP)")
+        await self.finish(result=f"🏆 {winner.mention} won Dice Roll Duel! {wr}–{lr} (+{awarded} XP)")
 
     async def timed_out(self) -> None:
         if self.finished:
@@ -909,13 +909,13 @@ class ColorHuntGame(ChannelGame):
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
             self.view.stop()
-        await award_xp(self.bot, interaction.user, self.channel, DEFAULT_WIN_XP)
+        awarded = await award_xp(self.bot, interaction.user, self.channel, DEFAULT_WIN_XP)
         e = result_embed(
             "Color Hunt",
             f"{interaction.user.mention} clicked the right colour!",
             emoji="<:palette_lens:1576259994947690506>",
             phase="win",
-            xp=DEFAULT_WIN_XP,
+            xp=awarded,
             play_again=f"Play again with `{command_for_title('Color Hunt')}`.",
             winner_avatar=avatar_url(interaction.user),
             host=self.host_name,
@@ -923,7 +923,7 @@ class ColorHuntGame(ChannelGame):
         )
         await interaction.response.defer()
         await end_game_message(self.message, e, self.view)
-        await self.finish(result=f"🏆 {interaction.user.mention} won Color Hunt! (+{DEFAULT_WIN_XP} XP)")
+        await self.finish(result=f"🏆 {interaction.user.mention} won Color Hunt! (+{awarded} XP)")
 
     async def timed_out(self) -> None:
         if self.finished:
@@ -1083,13 +1083,13 @@ class ReactionGame(ChannelGame):
             self.view.stop()
         if self.task and not self.task.done():
             self.task.cancel()
-        await award_xp(self.bot, user, self.channel, DEFAULT_WIN_XP)
+        awarded = await award_xp(self.bot, user, self.channel, DEFAULT_WIN_XP)
         e = result_embed(
             "Reaction",
             f"{user.mention} was first!",
             emoji="<:react_burst:1576260003331965160>",
             phase="win",
-            xp=DEFAULT_WIN_XP,
+            xp=awarded,
             play_again=f"Play again with `{command_for_title('Reaction')}`.",
             winner_avatar=avatar_url(user),
             host=self.host_name,
@@ -1099,7 +1099,7 @@ class ReactionGame(ChannelGame):
             await interaction.response.defer()
         if self.message:
             await end_game_message(self.message, e, self.view)
-        await self.finish(result=f"🏆 {user.mention} won Reaction! (+{DEFAULT_WIN_XP} XP)")
+        await self.finish(result=f"🏆 {user.mention} won Reaction! (+{awarded} XP)")
 
     async def on_message(self, message: discord.Message) -> bool:
         if self.finished or message.author.bot:
@@ -1258,14 +1258,14 @@ class SequenceHuntGame(ChannelGame):
                 if isinstance(child, discord.ui.Button):
                     child.disabled = True
             self.view.stop()
-        await award_xp(self.bot, interaction.user, self.channel, DEFAULT_WIN_XP)
+        awarded = await award_xp(self.bot, interaction.user, self.channel, DEFAULT_WIN_XP)
         e = result_embed(
             "Sequence Hunt",
             f"{interaction.user.mention} repeated the sequence!",
             emoji="<:one_two_three:1576259991067693299>",
             phase="win",
             answer=self._seq_text(),
-            xp=DEFAULT_WIN_XP,
+            xp=awarded,
             play_again=f"Play again with `{command_for_title('Sequence Hunt')}`.",
             winner_avatar=avatar_url(interaction.user),
             host=self.host_name,
@@ -1273,7 +1273,7 @@ class SequenceHuntGame(ChannelGame):
         )
         await interaction.response.defer()
         await end_game_message(self.message, e, self.view)
-        await self.finish(result=f"🏆 {interaction.user.mention} won Sequence Hunt! (+{DEFAULT_WIN_XP} XP)")
+        await self.finish(result=f"🏆 {interaction.user.mention} won Sequence Hunt! (+{awarded} XP)")
 
     async def timed_out(self) -> None:
         if self.finished:
@@ -1402,7 +1402,7 @@ class HiLoGame(ChannelGame):
             await self.finish(result=f"HILO ended — the streak stopped at **{self.streak}**.")
             return
         self.streak += 1
-        await award_xp(self.bot, interaction.user, self.channel, 10)
+        awarded = await award_xp(self.bot, interaction.user, self.channel, 10)
         if self.streak >= 15:
             self.finished = True
             if self.view:
@@ -1415,7 +1415,7 @@ class HiLoGame(ChannelGame):
                 f"{interaction.user.mention} got it right!\n**{self.current}** → **{self.next_number}**\nStreak of **{self.streak}** — that's the limit.",
                 emoji="<:hilo_cards:1576259981890818109>",
                 phase="win",
-                xp=10,
+                xp=awarded,
                 play_again=f"Play again with `{command_for_title('HILO')}`.",
                 winner_avatar=avatar_url(interaction.user),
                 host=self.host_name,
@@ -1423,14 +1423,14 @@ class HiLoGame(ChannelGame):
             )
             await interaction.response.defer()
             await end_game_message(self.message, e, self.view)
-            await self.finish(result=f"🏆 {interaction.user.mention} won HILO with a streak of **{self.streak}**! (+10 XP)")
+            await self.finish(result=f"🏆 {interaction.user.mention} won HILO with a streak of **{self.streak}**! (+{awarded} XP)")
             return
         self.current = self.next_number
         self.next_number = self._next()
         self.view = HiLoView(self)
         self.round_open = True
         self.end_ts, _ = countdown_field(120)
-        e = self._embed(extra=f"{interaction.user.display_name} was right • +10 XP")
+        e = self._embed(extra=f"{interaction.user.display_name} was right • +{awarded} XP")
         await interaction.response.edit_message(view=merge_card_and_view(e, self.view))
 
     async def round_timeout(self) -> None:
@@ -1540,14 +1540,14 @@ class TriviaGame(ChannelGame):
                     if child.is_correct:
                         child.style = discord.ButtonStyle.success
             self.view.stop()
-        await award_xp(self.bot, interaction.user, self.channel, DEFAULT_WIN_XP)
+        awarded = await award_xp(self.bot, interaction.user, self.channel, DEFAULT_WIN_XP)
         e = result_embed(
             "Trivia",
             f"{interaction.user.mention} answered correctly!",
             emoji="<:bulb_question:1576259967554556066>",
             phase="win",
             answer=self.correct,
-            xp=DEFAULT_WIN_XP,
+            xp=awarded,
             play_again=f"Play again with `{command_for_title('Trivia')}`.",
             winner_avatar=avatar_url(interaction.user),
             host=self.host_name,
@@ -1555,7 +1555,7 @@ class TriviaGame(ChannelGame):
         )
         await interaction.response.defer()
         await end_game_message(self.message, e, self.view)
-        await self.finish(result=f"🏆 {interaction.user.mention} won Trivia! Answer: **{self.correct}** (+{DEFAULT_WIN_XP} XP)")
+        await self.finish(result=f"🏆 {interaction.user.mention} won Trivia! Answer: **{self.correct}** (+{awarded} XP)")
 
     async def timed_out(self) -> None:
         if self.finished:
@@ -1685,20 +1685,21 @@ class RedLightGame(ChannelGame):
             winners = [uid for uid, sc in pool.items() if sc == best]
             mentions = ", ".join(f"<@{uid}>" for uid in winners)
             winner_avatar = None
+            awarded = 0
             for uid in winners:
                 user = getattr(self.channel, "guild", None)
                 member = user.get_member(uid) if user else None
                 if member:
                     if len(winners) == 1:
                         winner_avatar = avatar_url(member)
-                    await award_xp(self.bot, member, self.channel, DEFAULT_WIN_XP)
+                    awarded = await award_xp(self.bot, member, self.channel, DEFAULT_WIN_XP)
             label = "Winner" if len(winners) == 1 else "Winners"
             e = result_embed(
                 "Red Light Green Light",
                 f"{label}: {mentions} with **{best}** point{'s' if best != 1 else ''}!",
                 emoji="<:traffic_signal:1576260016040575047>",
                 phase="win",
-                xp=DEFAULT_WIN_XP,
+                xp=awarded,
                 play_again=f"Play again with `{command_for_title('Red Light Green Light')}`.",
                 winner_avatar=winner_avatar,
                 host=self.host_name,
@@ -1710,7 +1711,7 @@ class RedLightGame(ChannelGame):
                     for uid, sc in sorted(self.scores.items(), key=lambda kv: kv[1], reverse=True)[:10]
                 )
                 e.add_field(name="Scoreboard", value=board[:1024], inline=False)
-            result = f"🏆 {mentions} won Red Light Green Light with **{best}** point{'s' if best != 1 else ''}! (+{DEFAULT_WIN_XP} XP)"
+            result = f"🏆 {mentions} won Red Light Green Light with **{best}** point{'s' if best != 1 else ''}! (+{awarded} XP)"
         if self.message:
             await end_game_message(self.message, e)
         await self.finish(result=result)

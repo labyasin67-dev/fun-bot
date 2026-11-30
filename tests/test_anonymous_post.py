@@ -345,10 +345,7 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
     def _make_cog(self, webhook):
         bot = SimpleNamespace(db=FakeDB(), user=FakeAuthor(999))
         cog = Anonymous(bot)
-        async def _fake_webhook_for(channel):
-            return webhook
-
-        cog._webhook_for = _fake_webhook_for  # type: ignore[assignment]
+        cog._webhook_for = lambda channel: webhook  # type: ignore[assignment]
         return cog
 
     async def test_plain_text_no_attachments_typing_path(self):
@@ -362,8 +359,7 @@ class AnonymousPostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(why)
         self.assertEqual(len(webhook.sent), 1)
         self.assertEqual(webhook.sent[0]["content"], "hello world")
-        # The files kwarg must be omitted entirely (MISSING), never None.
-        self.assertIs(webhook.sent[0]["files"], MISSING, "files must be omitted, never None")
+        self.assertNotIn("files", webhook.sent[0], "files must be omitted, never None")
 
     async def test_plain_text_attachments_none_dot_anon_path(self):
         """.anon path: attachments defaults to None -> must post."""

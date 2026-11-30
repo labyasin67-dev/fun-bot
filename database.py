@@ -373,6 +373,7 @@ CREATE TABLE IF NOT EXISTS anon_settings (
     allow_links INTEGER NOT NULL DEFAULT 1,
     slowmode_seconds INTEGER NOT NULL DEFAULT 5,
     modal_only INTEGER NOT NULL DEFAULT 0,
+    bump_control INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (guild_id, channel_id)
 );
 
@@ -428,6 +429,7 @@ class Database:
         await self._migrate_report_columns()
         await self._migrate_fun_slaps_columns()
         await self._migrate_warning_removals()
+        await self._migrate_anon_settings_columns()
         await self._db.commit()
 
     async def close(self) -> None:
@@ -557,6 +559,25 @@ class Database:
             (guild_id, limit),
         )
         return await cur.fetchall()
+
+    async def xp_totals(self, guild_id: int) -> tuple[int, int]:
+        """Return (members_with_rows, total_xp) for a guild."""
+        cur = await self.db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(xp), 0) FROM members WHERE guild_id = ?",
+            (guild_id,),
+        )
+        row = await cur.fetchone()
+        return int(row[0]), int(row[1])
+
+    async def reset_guild_xp(self, guild_id: int) -> tuple[int, int]:
+        """Delete all XP/levels in a guild, keep voice_seconds. Returns (members, total_xp)."""
+        members, total = await self.xp_totals(guild_id)
+        await self.db.execute(
+            "UPDATE members SET xp = 0 WHERE guild_id = ?",
+            (guild_id,),
+        )
+        await self.db.commit()
+        return members, total
 
     async def xp_rank(self, guild_id: int, user_id: int) -> int:
         cur = await self.db.execute(
@@ -936,6 +957,12 @@ class Database:
             if name not in cols:
                 await self.db.execute(f"ALTER TABLE guild_settings ADD COLUMN {name} {typ}")
 
+    async def _migrate_anon_settings_columns(self) -> None:
+        cur = await self.db.execute("PRAGMA table_info(anon_settings)")
+        cols = {str(row[1]) for row in await cur.fetchall()}
+        if "bump_control" not in cols:
+            await self.db.execute("ALTER TABLE anon_settings ADD COLUMN bump_control INTEGER NOT NULL DEFAULT 1")
+
     async def get_feature_channels(self, guild_id: int, feature: str, *, fallback: bool = True) -> list[int]:
         cur = await self.db.execute(
             "SELECT channel_id FROM guild_channels WHERE guild_id = ? AND feature = ? ORDER BY rowid",
@@ -1059,7 +1086,7 @@ class Database:
         return await cur.fetchone()
 
     async def set_anon_settings(self, guild_id: int, channel_id: int, **fields) -> aiosqlite.Row:
-        allowed = {"allow_images", "allow_links", "slowmode_seconds", "modal_only"}
+        allowed = {"allow_images", "allow_links", "slowmode_seconds", "modal_only", "bump_control"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Unknown anonymous settings: {unknown}")
@@ -1070,7 +1097,7 @@ class Database:
         if fields:
             clean: dict = {}
             for key, value in fields.items():
-                if key in {"allow_images", "allow_links", "modal_only"}:
+                if key in {"allow_images", "allow_links", "modal_only", "bump_control"}:
                     clean[key] = 1 if value else 0
                 elif key == "slowmode_seconds":
                     clean[key] = max(0, min(120, int(value)))

@@ -7,18 +7,41 @@
 
 {% if levels_switch_ready %}
 <div class="uk-card card levels-switch {% if levels_on %}is-on{% else %}is-off{% endif %}">
-  <h2>Levelling <span class="pill {% if levels_on %}pill-on{% else %}pill-off{% endif %}">{% if levels_on %}On{% else %}Off{% endif %}</span></h2>
-  <form method="post" class="row">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <input type="hidden" name="action" value="levels_switch">
-    <input type="hidden" name="levels_state" value="{% if levels_on %}off{% else %}on{% endif %}">
-    {% if levels_on %}
-    <button class="uk-btn uk-btn-destructive btn danger" type="submit">Turn levelling off</button>
-    {% else %}
-    <button class="uk-btn uk-btn-primary btn" type="submit">Turn levelling on</button>
-    {% endif %}
-  </form>
-  <p class="faint">{% if levels_on %}Members earn XP from chat and voice. Turn this off to stop all XP, level-up messages and level roles, and to avoid clashing with another levelling bot. Existing XP is kept.{% else %}No XP is earned, no level-up messages are sent, and rank and leaderboard commands say levelling is off. Existing XP and settings below are kept for when you turn it back on.{% endif %}</p>
+  <h2>Danger level <span class="pill {% if levels_on %}pill-on{% else %}pill-off{% endif %}">{% if levels_on %}On{% else %}Off{% endif %}</span></h2>
+  <p class="faint">The server's levelling system. {% if levels_on %}Members earn XP from chat, voice, and games.{% else %}No XP is being added, and games reward 0 XP.{% endif %} Currently tracking <strong>{{ xp_total }} XP</strong> across <strong>{{ xp_members }} member(s)</strong>.</p>
+  <div class="row">
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="danger_on">
+      <button class="uk-btn uk-btn-primary btn" type="submit" {% if levels_on %}disabled{% endif %}>Turn danger level on</button>
+    </form>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="danger_off">
+      <button class="uk-btn uk-btn-destructive btn danger" type="submit" {% if not levels_on %}disabled{% endif %}>Turn danger level off</button>
+    </form>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="danger_reset">
+      <button class="uk-btn uk-btn-destructive btn danger" type="submit">Reset all XP</button>
+    </form>
+  </div>
+  {% if confirm_reset %}
+  <div class="uk-card card" style="margin-top:14px">
+    <h2>Delete all levels and XP?</h2>
+    <p>This will delete <strong>{{ xp_total }} XP</strong> across <strong>{{ xp_members }} member(s)</strong> — every level and XP earned in this server. This can't be undone. Voice-time totals are kept.</p>
+    <div class="row">
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="danger_reset_confirm">
+        <button class="uk-btn uk-btn-destructive btn danger" type="submit">Yes, delete everything</button>
+      </form>
+      <form method="get" action="/servers/{{ guild_id }}/levels">
+        <button class="uk-btn uk-btn-primary btn" type="submit">No, keep everything</button>
+      </form>
+    </div>
+  </div>
+  {% endif %}
 </div>
 
 {% endif %}

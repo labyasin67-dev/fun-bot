@@ -412,13 +412,13 @@ class UnoGame(ChannelGame):
                     if isinstance(child, (discord.ui.Button, discord.ui.Select)):
                         child.disabled = True
                 self.play_view.stop()
-            await award_xp(self.bot, interaction.user, self.channel, UNO_XP)
+            awarded = await award_xp(self.bot, interaction.user, self.channel, UNO_XP)
             e = result_embed(
                 "UNO!",
                 f"{interaction.user.mention} played {card.label()} and went out!",
                 emoji="🃏",
                 phase="win",
-                xp=UNO_XP,
+                xp=awarded,
                 play_again="Start a fresh lobby with `.uno`.",
                 winner_avatar=_avatar_url(interaction.user),
                 host=self.host_name,
@@ -431,7 +431,7 @@ class UnoGame(ChannelGame):
                     await self.message.edit(view=merge_card_and_view(e, self.play_view))
                 except discord.HTTPException:
                     pass
-            await self.finish(result=f"🏆 {interaction.user.mention} won UNO! (+{UNO_XP} XP)")
+            await self.finish(result=f"🏆 {interaction.user.mention} won UNO! (+{awarded} XP)")
             return
         # Action effects.
         if card.kind == "reverse":

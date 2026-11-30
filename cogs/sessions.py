@@ -127,14 +127,18 @@ class GameManager:
         self._games.pop(channel_id, None)
 
 
-async def award_xp(bot: SocializeBot, user: discord.abc.User, channel: discord.abc.Messageable, amount: int) -> None:
+async def award_xp(bot: SocializeBot, user: discord.abc.User, channel: discord.abc.Messageable, amount: int) -> int:
+    """Award game XP. Returns the amount actually added (0 when the danger level is off)."""
     guild = getattr(channel, "guild", None) or getattr(user, "guild", None)
     if guild is None:
-        return
+        return 0
+    if int(guild.id) in getattr(bot, "levels_off_guilds", set()):
+        return 0
     old_xp, new_xp = await bot.db.add_xp(guild.id, user.id, amount)
     leveling = bot.get_cog("Leveling")
     if leveling is not None:
         await leveling._handle_level_up(guild, user, channel, old_xp, new_xp)
+    return amount
 
 
 async def refuse_if_busy(ctx: discord.Interaction | Any, bot: SocializeBot) -> bool:

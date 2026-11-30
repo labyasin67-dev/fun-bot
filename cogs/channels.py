@@ -201,12 +201,7 @@ class ChannelAssignments(commands.Cog):
                         await cog._ensure_control_message(target)
                 except Exception:
                     pass
-                extra = (
-                    "\n\n👻 This channel is now anonymous. Everyone posts as a locked "
-                    "**Anonymous User #XXXX** with a random default avatar — their real "
-                    "name, roles and badges never show. Click **Send anonymously** in the "
-                    "pinned message to type in a pop-up (no typing indicator in the channel)."
-                )
+                extra = "\n\n👻 This channel is now anonymous."
             await ctx.send(view=(make_embed(
                     "Channel added",
                     f"Added {target.mention} as a **{key}** channel.\n"

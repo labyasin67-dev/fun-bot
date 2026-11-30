@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 from typing import Any
@@ -521,6 +522,7 @@ def register_routes(app: FastAPI) -> None:
                 "allow_links": int(row["allow_links"]),
                 "slowmode_seconds": int(row["slowmode_seconds"]),
                 "modal_only": int(row["modal_only"]),
+                "bump_control": int(row["bump_control"]) if "bump_control" in row.keys() else 1,
             }
             for cid, row in anon_rows.items()
         }
@@ -567,6 +569,7 @@ def register_routes(app: FastAPI) -> None:
                         allow_images=_form_flag(form, f"anon_allow_images_{cid}"),
                         allow_links=_form_flag(form, f"anon_allow_links_{cid}"),
                         modal_only=_form_flag(form, f"anon_modal_only_{cid}"),
+                        bump_control=_form_flag(form, f"anon_bump_control_{cid}"),
                         slowmode_seconds=max(0, min(120, slow)),
                     )
                 # Newly added channels: post the pinned "Send anonymously"
@@ -597,13 +600,18 @@ def register_routes(app: FastAPI) -> None:
             return redir
         assert guild
         db = _bot(request).db
-        roles = await db.level_roles(guild.id)
+        roles, top_rows, levelup_id, (xp_members, xp_total) = await asyncio.gather(
+            db.level_roles(guild.id),
+            db.top_xp(guild.id, 15),
+            db.get_feature_channel(guild.id, "levelups"),
+            db.xp_totals(guild.id),
+        )
         role_rows = []
         for row in roles:
             role = guild.get_role(int(row["role_id"]))
             role_rows.append({"level": int(row["level"]), "role": role, "role_id": int(row["role_id"])})
         board = []
-        for i, row in enumerate(await db.top_xp(guild.id, 15), start=1):
+        for i, row in enumerate(top_rows, start=1):
             member = guild.get_member(int(row["user_id"]))
             xp = int(row["xp"])
             board.append({
@@ -612,7 +620,6 @@ def register_routes(app: FastAPI) -> None:
                 "xp": xp,
                 "level": level_from_xp(xp),
             })
-        levelup_id = await db.get_feature_channel(guild.id, "levelups")
         switch = _bot(request).get_cog("LevelsSwitch")
         return render(
             request,
@@ -625,6 +632,9 @@ def register_routes(app: FastAPI) -> None:
             board=board,
             levelup_id=levelup_id,
             grouped=_grouped_channels(guild),
+            confirm_reset=request.query_params.get("confirm") == "reset",
+            xp_members=xp_members,
+            xp_total=xp_total,
         )
 
     @app.post("/servers/{guild_id}/levels")
@@ -666,6 +676,25 @@ def register_routes(app: FastAPI) -> None:
                 turn_on = str(form.get("levels_state") or "") == "on"
                 await switch.set_enabled(guild.id, turn_on)
                 flash(request, "ok", "Levelling turned on for this server." if turn_on else "Levelling turned off for this server.")
+        elif action == "danger_on":
+            switch = _bot(request).get_cog("LevelsSwitch")
+            if switch is None:
+                flash(request, "error", "Levels switch is still starting. Try again in a moment.")
+            else:
+                await switch.set_enabled(guild.id, True)
+                flash(request, "ok", "Danger level turned on for this server. Members earn XP from chat, voice, and games again.")
+        elif action == "danger_off":
+            switch = _bot(request).get_cog("LevelsSwitch")
+            if switch is None:
+                flash(request, "error", "Levels switch is still starting. Try again in a moment.")
+            else:
+                await switch.set_enabled(guild.id, False)
+                flash(request, "ok", "Danger level turned off for this server. No XP is added and games reward 0 XP.")
+        elif action == "danger_reset":
+            return RedirectResponse(f"/servers/{guild_id}/levels?confirm=reset", status_code=303)
+        elif action == "danger_reset_confirm":
+            count, total = await db.reset_guild_xp(guild.id)
+            flash(request, "ok", f"Deleted all levels and XP: {total:,} XP across {count} member{'s' if count != 1 else ''}. Voice-time totals were kept.")
         elif action == "channel":
             value = str(form.get("levelup_channel") or "").strip()
             valid = {c.id for c in _text_channels(guild)}

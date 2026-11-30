@@ -54,6 +54,7 @@ EXTENSIONS = (
     "cogs.help_cog",
     "cogs.leveling",
     "cogs.levels_switch",
+    "cogs.danger_level",
     "cogs.moderation",
     "cogs.packages",
     "cogs.permpanel",

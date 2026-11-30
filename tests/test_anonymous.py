@@ -48,6 +48,9 @@ class AnonymousDbTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(int(row["allow_images"]), 0)
         self.assertEqual(int(row["allow_links"]), 1)
         self.assertEqual(int(row["modal_only"]), 1)
+        self.assertEqual(int(row["bump_control"]), 1)
+        row = await self.db.set_anon_settings(11, 22, bump_control=0)
+        self.assertEqual(int(row["bump_control"]), 0)
         self.assertEqual(int(row["slowmode_seconds"]), 10)
         row = await self.db.set_anon_settings(11, 22, slowmode_seconds=500)
         self.assertEqual(int(row["slowmode_seconds"]), 120)
@@ -94,6 +97,7 @@ class AnonymousWiringTests(unittest.TestCase):
         self.assertIn("anon_allow_images_", html)
         self.assertIn("anon_allow_links_", html)
         self.assertIn("anon_modal_only_", html)
+        self.assertIn("anon_bump_control_", html)
         self.assertIn("anon_slowmode_", html)
         self.assertIn("Send anonymously", html)
 
