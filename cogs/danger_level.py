@@ -164,7 +164,7 @@ class DangerLevel(commands.Cog):
 
     @commands.hybrid_command(
         name="dangerlvloff",
-        description="Pause levelling (with confirmation): nobody earns XP, games give 0 XP, existing XP and levels are kept.",
+        description="Pause levelling (confirmation): nobody earns XP, games give 0 XP, existing XP kept.",
     )
     @commands.guild_only()
     @commands.has_guild_permissions(manage_guild=True)
