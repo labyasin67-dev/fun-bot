@@ -552,6 +552,10 @@ class Anonymous(commands.Cog):
         db = self.bot.db
         try:
             ident = await db.get_anon_identity(guild.id, c.id, member.id)
+            if ident is None:
+                # Identity doesn't exist yet — typing in an anon channel implies
+                # the user wants to be anonymous, so create it now.
+                ident = await db.get_or_create_anon_identity(guild.id, c.id, member.id)
         except Exception:
             ident = None
         if ident is None:
