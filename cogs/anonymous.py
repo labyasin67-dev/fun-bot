@@ -883,20 +883,40 @@ class Anonymous(commands.Cog):
         except Exception:
             ident = None
         if ident is None:
-            # No anon identity yet — remove the real reaction so it can't leak.
+            # No anon identity yet — try to remove the real reaction so it can't leak.
             try:
                 await reaction.remove(user)
-            except Exception:
-                pass
+            except Exception as e:
+                try:
+                    await user.send(
+                        f"⚠️ Anonymous reaction failed: couldn't remove your reaction "
+                        f"(bot needs **Manage Messages** in #{channel.name}): {type(e).__name__}"
+                    )
+                except Exception:
+                    pass
             return
         anon_number, avatar_idx, _exp = ident
         anon_name = _anon_name(anon_number)
 
         # Remove the real user's reaction so Discord doesn't show their name.
+        me = guild.me
         try:
             await reaction.remove(user)
-        except Exception:
-            pass
+        except Exception as e:
+            # Report why we couldn't remove it.
+            perms = channel.permissions_for(me)
+            detail = []
+            if not perms.manage_messages:
+                detail.append("manage_messages=False")
+            detail_str = "; ".join(detail) if detail else type(e).__name__
+            try:
+                await user.send(
+                    f"⚠️ Anonymous reaction failed: couldn't remove your reaction "
+                    f"(bot needs **Manage Messages** in #{channel.name}): {detail_str}"
+                )
+            except Exception:
+                pass
+            return
 
         # Log to DB for mod tracking.
         try:
