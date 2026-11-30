@@ -23,8 +23,12 @@ How it works (the smart way — Discord has no "hide my typing" API):
 Typing privacy — the honest part + the real fix:
 * Discord has no API to suppress a user's native "X is typing…" indicator.
   If you type directly in the channel, your name *will* flash in the typing
-  bar for a second. The bot cannot hide that, and no bot can.
-* So every anonymous channel gets a pinned control message with a
+  bar for a second. The bot now works around this: when you type in an
+  anonymous channel, your server nickname is temporarily changed to your
+  anonymous name ("Anonymous User #XXXX") so the typing indicator shows the
+  fake profile instead of your real name. Your real nickname is restored
+  automatically 10 seconds after you stop typing.
+* So every anonymous channel also gets a pinned control message with a
   "✉️ Send anonymously" button. Clicking it opens a modal — you type in the
   modal, not in the channel, so NO typing indicator ever appears in the
   channel. This is the typing-private path. Direct typing still works
@@ -54,6 +58,7 @@ Extra ideas built in:
 
 from __future__ import annotations
 
+import asyncio
 import io
 import re
 
@@ -487,6 +492,84 @@ class Anonymous(commands.Cog):
         self._control_checked: set[int] = set()
         # Tracks in-flight command interceptions: message_id -> intercept state
         self._command_intercepts: dict[int, dict] = {}
+        # Typing-based nick protection: (guild_id, user_id) -> original nick
+        self._typing_nicks: dict[tuple[int, int], str | None] = {}
+        # (guild_id, user_id) -> asyncio.Task that reverts the nick
+        self._typing_timers: dict[tuple[int, int], asyncio.Task] = {}
+        # Seconds after last keystroke before the nick reverts.
+        self._typing_revert_seconds = 10
+
+    async def _revert_typing_nick(self, guild_id: int, user_id: int) -> None:
+        """Revert a user's server nickname to its original value."""
+        key = (guild_id, user_id)
+        # Wait out the delay.
+        try:
+            await asyncio.sleep(self._typing_revert_seconds)
+        except asyncio.CancelledError:
+            return
+        # Only revert if no newer timer replaced this one.
+        if self._typing_timers.get(key) is not asyncio.current_task():
+            return
+        original = self._typing_nicks.pop(key, None)
+        self._typing_timers.pop(key, None)
+        if original is None:
+            return
+        guild = self.bot.get_guild(guild_id)
+        if guild is None:
+            return
+        member = guild.get_member(user_id)
+        if member is None:
+            return
+        try:
+            await member.edit(nick=original, reason="Anonymous typing protection reverted")
+        except Exception:
+            pass
+
+    def _start_typing_timer(self, guild_id: int, user_id: int) -> None:
+        """Start (or restart) the nick-revert timer for a user."""
+        key = (guild_id, user_id)
+        # Cancel any existing timer for this user.
+        old = self._typing_timers.pop(key, None)
+        if old is not None:
+            old.cancel()
+        task = asyncio.create_task(self._revert_typing_nick(guild_id, user_id))
+        self._typing_timers[key] = task
+
+    @commands.Cog.listener()
+    async def on_typing(self, channel, member, when) -> None:
+        """When a user types in an anonymous channel, temporarily change their
+        server nickname to their anonymous name so the "X is typing…"
+        indicator shows the fake profile instead of their real name.
+        Reverts after a short idle delay."""
+        if member is None or member.bot or getattr(member, "guild", None) is None:
+            return
+        guild = member.guild
+        c, _thread = _resolve_anon_target(channel)
+        if c is None:
+            return
+        if not await self._is_anon_channel(guild.id, c.id):
+            return
+        db = self.bot.db
+        try:
+            ident = await db.get_anon_identity(guild.id, c.id, member.id)
+        except Exception:
+            ident = None
+        if ident is None:
+            return
+        anon_number = ident[0]
+        anon_name = _anon_name(anon_number)
+        key = (guild.id, member.id)
+        # Store original nick if we haven't already.
+        if key not in self._typing_nicks:
+            self._typing_nicks[key] = member.nick
+        # Change nick to anonymous name (if different).
+        if member.nick != anon_name:
+            try:
+                await member.edit(nick=anon_name, reason="Anonymous typing protection")
+            except Exception:
+                pass
+        # (Re)start the revert timer.
+        self._start_typing_timer(guild.id, member.id)
 
     async def _repost_command_output(
         self, message: discord.Message, channel: discord.TextChannel,
