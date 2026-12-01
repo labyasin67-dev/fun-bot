@@ -14,13 +14,12 @@ CREDIT = "Made by Whiskey/WarRaven"
 
 # --- Business identity (Australia) -----------------------------------------
 # Meowchi Cafe is operated as a legal business in Australia. The ABN is
-# shown on the Privacy Policy, Terms, pricing page and footer. Keep it in
-# ONE place: every page builds its wording from these constants.
+# shown ONLY in the website footer (dashboard/ui.py). Keep it in
+# ONE place: the footer.
 ABN = "20 663 730 704"
 BUSINESS_NAME = "Meowchi Cafe"
 BUSINESS_DISCLOSURE = (
     "Meowchi Cafe is operated as a legal business in Australia. "
-    f"Australian Business Number (ABN): {ABN}."
 )
 
 # --- Trial + cancellation ----------------------------------------------------

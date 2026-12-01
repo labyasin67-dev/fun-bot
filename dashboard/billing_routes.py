@@ -13,8 +13,6 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from dashboard import dashboard_url
 from site_pages import CONTACT_KEY, load_site_page, save_site_page
 from premium import (
-    ABN,
-    BUSINESS_DISCLOSURE,
     CANCELLATION_POLICY,
     PLANS,
     TRIAL_DAYS,
@@ -222,8 +220,6 @@ def register_billing_routes(app) -> None:
             payments_ready=await is_stripe_configured(db),
             trial_days=TRIAL_DAYS,
             cancellation_policy=CANCELLATION_POLICY,
-            business_disclosure=BUSINESS_DISCLOSURE,
-            abn=ABN,
         )
 
     @app.get("/billing/success", response_class=HTMLResponse)
@@ -232,8 +228,6 @@ def register_billing_routes(app) -> None:
             request,
             "billing_success.html",
             cancellation_policy=CANCELLATION_POLICY,
-            business_disclosure=BUSINESS_DISCLOSURE,
-            abn=ABN,
         )
 
     @app.get("/billing/cancel", response_class=HTMLResponse)
@@ -512,8 +506,6 @@ def register_billing_routes(app) -> None:
             customer_id=(sub["stripe_customer_id"] if sub and sub["stripe_customer_id"] else None),
             payments=payments,
             cancellation_policy=CANCELLATION_POLICY,
-            business_disclosure=BUSINESS_DISCLOSURE,
-            abn=ABN,
         )
 
     @app.post("/servers/{guild_id}/billing/portal")

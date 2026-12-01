@@ -22,7 +22,7 @@ DEFAULT_TERMS = """# Terms & Conditions
 
 Last updated: 26 November 2026
 
-These terms explain how you may use Meowchi Bot and its website dashboard at https://www.meowchibot.com (together, the "Service"). Meowchi Cafe is operated as a legal business in Australia by Whiskey/WarRaven (the "Operator"). Australian Business Number (ABN): 20 663 730 704.
+These terms explain how you may use Meowchi Bot and its website dashboard at https://www.meowchibot.com (together, the "Service"). Meowchi Cafe is operated as a legal business in Australia by Whiskey/WarRaven (the "Operator").
 
 These terms have not been reviewed by a lawyer. They are written in plain English to describe the Service and to set out a reasonable allocation of risk. They are not legal advice.
 
@@ -188,7 +188,7 @@ Discord provides the platform the bot runs on. Stripe processes payments. Railwa
 
 # Access, correction and contact
 
-To ask what is stored, to request correction or deletion, or to raise a privacy concern, use the Contact Us page. If you are in Australia, you may also have rights under the Privacy Act 1988 (Cth) and, where they apply, the Australian Privacy Principles. The Operator is a legal business in Australia. Australian Business Number (ABN): 20 663 730 704.
+To ask what is stored, to request correction or deletion, or to raise a privacy concern, use the Contact Us page. If you are in Australia, you may also have rights under the Privacy Act 1988 (Cth) and, where they apply, the Australian Privacy Principles. The Operator is a legal business in Australia.
 
 # Changes
 

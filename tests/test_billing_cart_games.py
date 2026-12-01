@@ -73,7 +73,7 @@ class CouponTests(unittest.TestCase):
 class BusinessIdentityTests(unittest.TestCase):
     def test_abn(self):
         self.assertEqual(ABN, "20 663 730 704")
-        self.assertIn(ABN, BUSINESS_DISCLOSURE)
+        self.assertNotIn(ABN, BUSINESS_DISCLOSURE)
         self.assertIn("legal business in Australia", BUSINESS_DISCLOSURE)
 
     def test_trial(self):
@@ -93,7 +93,7 @@ class BusinessIdentityTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         for rel in ("site_pages.py", "dashboard/templates/terms.html", "dashboard/templates/privacy.html"):
             text = (root / rel).read_text()
-            self.assertIn(ABN, text, rel)
+            self.assertNotIn(ABN, text, rel)
         terms = (root / "site_pages.py").read_text()
         self.assertNotIn("does not have an Australian Business Number", terms)
         self.assertNotIn("individual without an ABN", terms)
