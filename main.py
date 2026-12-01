@@ -90,8 +90,16 @@ class SocializeBot(commands.Bot):
         await self._load_owner_ids()
         await self._bootstrap_stripe()
         for ext in EXTENSIONS:
-            await self.load_extension(ext)
-            log.info("Loaded %s", ext)
+            try:
+                await self.load_extension(ext)
+                log.info("Loaded %s", ext)
+            except discord.app_commands.errors.CommandLimitReached:
+                log.warning("Skipped %s — global slash command limit reached", ext)
+            except commands.ExtensionFailed as e:
+                if isinstance(getattr(e, "original", None), discord.app_commands.errors.CommandLimitReached):
+                    log.warning("Skipped %s — global slash command limit reached", ext)
+                else:
+                    raise
         # Persistent views are registered by the cogs that own them.
         await start_dashboard(self)
 
