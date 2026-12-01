@@ -24,4 +24,19 @@
     <p style="margin-top:10px"><a class="uk-btn uk-btn-secondary btn" href="/pricing">Change plan (e.g. switch to Lifetime)</a></p>
   {% endif %}
 </div>
+<div class="uk-card card" style="margin-top:14px">
+  <h2>7-day cancellation policy</h2>
+  <p class="muted">{{ cancellation_policy }}</p>
+  <p class="muted">{{ business_disclosure }} ABN: <strong>{{ abn }}</strong></p>
+</div>
+{% if payments %}
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Payment history for this server</h2>
+  <ul class="muted">
+    {% for pay in payments %}
+      <li><strong>{{ pay.status }}</strong>{% if pay.plan %} · {{ pay.plan }}{% endif %}{% if pay.amount_cents is not none %} · ${{ "%.2f"|format(pay.amount_cents / 100) }}{% endif %}{% if pay.coupon_code %} · coupon {{ pay.coupon_code }}{% endif %}{% if pay.amount_discount_cents %} · discount ${{ "%.2f"|format(pay.amount_discount_cents / 100) }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
 {% endblock %}

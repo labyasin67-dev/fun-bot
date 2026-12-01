@@ -725,6 +725,46 @@ class Games(commands.Cog):
             pass
 
 
+    @commands.hybrid_command(
+        name="gamesrole",
+        description="Set which role can play games (or 'none' to let everyone play).",
+    )
+    @commands.guild_only()
+    @commands.has_guild_permissions(manage_guild=True)
+    @app_commands.describe(role="The role allowed to play games, or 'none' to clear the limit.")
+    async def gamesrole(self, ctx: commands.Context, role: str) -> None:
+        """Per-server game role gate: .gamesrole @Role / .gamesrole none (+ /gamesrole).
+
+        Only members with that role, plus server admins and the server owner,
+        can play games. The same setting lives on the dashboard Games page;
+        the bot owner does not control per-server game settings from /admin.
+        """
+        assert ctx.guild is not None
+        raw = (role or "").strip()
+        if raw.lower() in {"none", "off", "clear", "everyone", "all"}:
+            await self.bot.db.set_game_settings(ctx.guild.id, clear_required_role=True)
+            await ctx.send(view=(make_embed(
+                "Games open to everyone",
+                "The required-role limit is cleared. Anyone can play games.",
+                color=SUCCESS,
+            )).to_layout())
+            return
+        try:
+            target = await commands.RoleConverter().convert(ctx, raw)
+        except commands.BadArgument:
+            await ctx.send(view=(make_embed(
+                "Invalid role",
+                "Mention a role (e.g. `.gamesrole @Gamers`) or type `.gamesrole none`.",
+                color=DANGER,
+            )).to_layout(), ephemeral=True)
+            return
+        await self.bot.db.set_game_settings(ctx.guild.id, required_role_id=target.id)
+        await ctx.send(view=(make_embed(
+            "Games role set",
+            f"Only {target.mention}, server admins, and the server owner can play games.",
+            color=SUCCESS,
+        )).to_layout())
+
     @commands.hybrid_command(name="endgame", aliases=["stopgame"], description="End the game running in this channel.")
     @commands.guild_only()
     async def endgame(self, ctx: commands.Context) -> None:

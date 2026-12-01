@@ -23,25 +23,33 @@ from typing import Any
 import discord
 
 
+def _is_disablable(child: Any) -> bool:
+    """A control that can be disabled: a real Button, or a duck-typed
+    stand-in exposing a ``disabled`` flag (tests). Layout-only components
+    (TextDisplay, Container, ...) have no ``disabled`` attribute, so they
+    are skipped. Selects also qualify: at game end they must stop too."""
+    return isinstance(child, discord.ui.Button) or hasattr(child, "disabled")
+
+
 def iter_buttons(view: Any):
-    """Yield every ``Button`` in a LayoutView (nested ActionRows included)."""
+    """Yield every disablable control in a LayoutView (nested ActionRows included)."""
     walk = getattr(view, "walk_children", None)
     if callable(walk):
         for child in walk():
-            if isinstance(child, discord.ui.Button):
+            if _is_disablable(child):
                 yield child
         return
     # Fallback for stubs / old Views: children may be buttons directly.
     for child in getattr(view, "children", []) or []:
-        if isinstance(child, discord.ui.Button):
+        if _is_disablable(child):
             yield child
         for sub in getattr(child, "children", []) or []:
-            if isinstance(sub, discord.ui.Button):
+            if _is_disablable(sub):
                 yield sub
 
 
 def disable_all_buttons(view: Any) -> None:
-    """Disable every button in a LayoutView (for timeouts / final states)."""
+    """Disable every control in a LayoutView (for timeouts / final states)."""
     for button in iter_buttons(view):
         try:
             button.disabled = True

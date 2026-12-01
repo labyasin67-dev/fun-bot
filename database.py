@@ -5,6 +5,7 @@ from __future__ import annotations
 import aiosqlite
 import random
 import time
+from typing import Any
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS guild_settings (
@@ -167,6 +168,47 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 CREATE INDEX IF NOT EXISTS idx_subscriptions_guild ON subscriptions(guild_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_stripe ON subscriptions(stripe_subscription_id)
     WHERE stripe_subscription_id IS NOT NULL;
+
+-- Payments ledger: EVERY payment Stripe reports (checkout, renewal, failed,
+-- refund), not just active subscriptions. One row per payment intent; a
+-- refund updates the original row to status='refunded' instead of adding one.
+CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER,
+    plan TEXT,
+    status TEXT NOT NULL,
+    amount_cents INTEGER,
+    currency TEXT,
+    amount_discount_cents INTEGER DEFAULT 0,
+    coupon_code TEXT,
+    stripe_customer_id TEXT,
+    stripe_payment_intent_id TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payments_guild ON payments(guild_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_intent ON payments(stripe_payment_intent_id)
+    WHERE stripe_payment_intent_id IS NOT NULL;
+
+-- Per-server game settings (Games page / .gamesrole / /gamesrole).
+CREATE TABLE IF NOT EXISTS game_settings (
+    guild_id INTEGER PRIMARY KEY,
+    required_role_id INTEGER,
+    win_xp INTEGER NOT NULL DEFAULT 25,
+    cooldown_seconds INTEGER NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL
+);
+
+-- Game plays: one row per game start, for the Games page "Recent games" list.
+CREATE TABLE IF NOT EXISTS game_plays (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER,
+    game_key TEXT NOT NULL,
+    channel_id INTEGER,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_game_plays_guild ON game_plays(guild_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS premium_grants (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -446,6 +488,7 @@ class Database:
         self._db.row_factory = aiosqlite.Row
         await self._db.executescript(SCHEMA)
         await self._migrate_feature_channels()
+        await self._migrate_game_plays_columns()
         await self._migrate_alt_flags()
         await self._migrate_guild_settings_columns()
         await self._migrate_custom_roles_columns()
@@ -909,6 +952,12 @@ class Database:
 
 
     # --- feature channels (setchannel) ---
+
+    async def _migrate_game_plays_columns(self) -> None:
+        cur = await self.db.execute("PRAGMA table_info(game_plays)")
+        cols = {str(row[1]) for row in await cur.fetchall()}
+        if cols and "channel_id" not in cols:
+            await self.db.execute("ALTER TABLE game_plays ADD COLUMN channel_id INTEGER")
 
     async def _migrate_feature_channels(self) -> None:
         """Copy legacy guild_settings / alt_config channels into guild_channels once."""
@@ -1563,6 +1612,169 @@ class Database:
                 (guild_id, game_key),
             )
         await self.db.commit()
+
+    # --- Game settings (Games page) -----------------------------------------
+    async def get_game_settings(self, guild_id: int) -> dict:
+        """Per-server game settings, with defaults for servers that never set them."""
+        cur = await self.db.execute(
+            "SELECT required_role_id, win_xp, cooldown_seconds FROM game_settings WHERE guild_id = ?",
+            (guild_id,),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return {"required_role_id": None, "win_xp": 25, "cooldown_seconds": 0}
+        return {
+            "required_role_id": row["required_role_id"],
+            "win_xp": int(row["win_xp"] if row["win_xp"] is not None else 25),
+            "cooldown_seconds": int(row["cooldown_seconds"] if row["cooldown_seconds"] is not None else 0),
+        }
+
+    async def set_game_settings(
+        self,
+        guild_id: int,
+        *,
+        required_role_id: int | None = None,
+        clear_required_role: bool = False,
+        win_xp: int | None = None,
+        cooldown_seconds: int | None = None,
+    ) -> dict:
+        """Update only the fields given. Returns the new settings row."""
+        import time
+
+        current = await self.get_game_settings(guild_id)
+        if clear_required_role:
+            current["required_role_id"] = None
+        elif required_role_id is not None:
+            current["required_role_id"] = int(required_role_id)
+        if win_xp is not None:
+            current["win_xp"] = max(0, min(1000, int(win_xp)))
+        if cooldown_seconds is not None:
+            current["cooldown_seconds"] = max(0, min(3600, int(cooldown_seconds)))
+        await self.db.execute(
+            """INSERT INTO game_settings (guild_id, required_role_id, win_xp, cooldown_seconds, updated_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(guild_id) DO UPDATE SET
+                 required_role_id = excluded.required_role_id,
+                 win_xp = excluded.win_xp,
+                 cooldown_seconds = excluded.cooldown_seconds,
+                 updated_at = excluded.updated_at""",
+            (guild_id, current["required_role_id"], current["win_xp"], current["cooldown_seconds"], time.time()),
+        )
+        await self.db.commit()
+        return current
+
+    async def member_has_games_role(self, guild_id: int, member: Any) -> bool:
+        """Required-role gate: no role set -> everyone; else role holders + admins + owner."""
+        if member is None:
+            return False
+        settings = await self.get_game_settings(guild_id)
+        role_id = settings["required_role_id"]
+        if not role_id:
+            return True
+        perms = getattr(member, "guild_permissions", None)
+        if perms is not None and getattr(perms, "administrator", False):
+            return True
+        guild = getattr(member, "guild", None)
+        if guild is not None and getattr(member, "id", None) == getattr(guild, "owner_id", None):
+            return True
+        return any(int(getattr(r, "id", -1)) == int(role_id) for r in (getattr(member, "roles", None) or []))
+
+    async def record_game_play(self, guild_id: int, user_id: int | None, game_key: str, channel_id: int | None = None) -> None:
+        import time
+
+        await self.db.execute(
+            "INSERT INTO game_plays (guild_id, user_id, game_key, channel_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            (guild_id, user_id, str(game_key), channel_id, time.time()),
+        )
+        await self.db.commit()
+
+    async def recent_game_plays(self, guild_id: int, limit: int = 15) -> list[aiosqlite.Row]:
+        cur = await self.db.execute(
+            "SELECT * FROM game_plays WHERE guild_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+            (guild_id, int(limit)),
+        )
+        return await cur.fetchall()
+
+    # --- Payments ledger (Owner Portal) ----------------------------------------
+    async def record_payment(
+        self,
+        *,
+        guild_id: int | None = None,
+        plan: str | None = None,
+        status: str,
+        amount_cents: int | None = None,
+        currency: str | None = None,
+        amount_discount_cents: int | None = 0,
+        coupon_code: str | None = None,
+        stripe_customer_id: str | None = None,
+        stripe_payment_intent_id: str | None = None,
+    ) -> None:
+        """Insert a payment, or update the row for the same payment intent.
+
+        Refunds arrive as a separate event with only the intent id: they flip
+        the original row to status='refunded' instead of creating a duplicate.
+        """
+        import time
+
+        now = time.time()
+        if stripe_payment_intent_id:
+            cur = await self.db.execute(
+                "SELECT id FROM payments WHERE stripe_payment_intent_id = ?",
+                (stripe_payment_intent_id,),
+            )
+            existing = await cur.fetchone()
+            if existing is not None:
+                await self.db.execute(
+                    """UPDATE payments SET status = ?, amount_cents = COALESCE(?, amount_cents),
+                       updated_at = ? WHERE id = ?""",
+                    (status, amount_cents, now, existing["id"]),
+                )
+                await self.db.commit()
+                return
+        await self.db.execute(
+            """INSERT INTO payments
+               (guild_id, plan, status, amount_cents, currency, amount_discount_cents,
+                coupon_code, stripe_customer_id, stripe_payment_intent_id, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                guild_id, plan, status, amount_cents, currency,
+                int(amount_discount_cents or 0),
+                str(coupon_code).upper() if coupon_code else None,
+                stripe_customer_id, stripe_payment_intent_id, now, now,
+            ),
+        )
+        await self.db.commit()
+
+    async def list_payments(
+        self, *, guild_id: int | None = None, limit: int = 200
+    ) -> list[aiosqlite.Row]:
+        if guild_id is not None:
+            cur = await self.db.execute(
+                "SELECT * FROM payments WHERE guild_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+                (guild_id, int(limit)),
+            )
+        else:
+            cur = await self.db.execute(
+                "SELECT * FROM payments ORDER BY created_at DESC, id DESC LIMIT ?",
+                (int(limit),),
+            )
+        return await cur.fetchall()
+
+    async def payments_totals(self) -> dict:
+        cur = await self.db.execute(
+            """SELECT COUNT(*) AS count,
+                      COALESCE(SUM(CASE WHEN status = 'paid' THEN amount_cents ELSE 0 END), 0) AS paid_cents,
+                      COALESCE(SUM(CASE WHEN status = 'refunded' THEN amount_cents ELSE 0 END), 0) AS refunded_cents,
+                      COALESCE(SUM(amount_discount_cents), 0) AS discount_cents
+               FROM payments"""
+        )
+        row = await cur.fetchone()
+        return {
+            "count": int(row["count"] or 0),
+            "paid_cents": int(row["paid_cents"] or 0),
+            "refunded_cents": int(row["refunded_cents"] or 0),
+            "discount_cents": int(row["discount_cents"] or 0),
+        }
 
     async def set_feature_channels(self, guild_id: int, feature: str, channel_ids: list[int]) -> None:
         """Replace the full channel list for a feature (used for multi-channel games)."""

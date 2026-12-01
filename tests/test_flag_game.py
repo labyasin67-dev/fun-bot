@@ -175,6 +175,25 @@ utils_stub.level_progress = lambda x: (1, 0, 100, 1)
 utils_stub.progress_bar = lambda *a, **k: ""
 utils_stub.xp_for_level = lambda l: 0
 utils_stub.text_layout = lambda *a, **k: FakeCard()
+
+
+def _tighten_v2_text(text):
+    """Mirror of utils.tighten_v2_text: collapse V2 text to only needed linebreaks."""
+    import re as _re
+
+    if text is None:
+        return ""
+    s = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    out = []
+    for raw in s.split("\n"):
+        line = _re.sub(r"[ \t]{2,}", " ", raw.strip())
+        if not line:
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+utils_stub.tighten_v2_text = _tighten_v2_text
 sys.modules.setdefault("utils", utils_stub)
 
 # Stub aiohttp

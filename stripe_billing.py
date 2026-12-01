@@ -29,12 +29,20 @@ not set those env vars at all - render.yaml no longer declares them.
 
 from __future__ import annotations
 
+import asyncio
+
 import logging
 import os
 from dataclasses import dataclass
 from typing import Any
 
-from premium import PLANS
+from premium import (
+    COUPON_MEOWCHI100,
+    COUPON_MEOWCHI100_PERCENT_OFF,
+    PLANS,
+    TRIAL_DAYS,
+    trial_available,
+)
 
 log = logging.getLogger("socialize")
 
@@ -253,7 +261,6 @@ def ensure_stripe_prices(creds: StripeCredentials | None = None) -> dict[str, st
 
 async def ensure_stripe_prices_for_db(db: Any) -> dict[str, str]:
     """Load DB credentials, then (in a thread) ensure prices. Returns price ids."""
-    import asyncio
 
     creds = await load_stripe_credentials(db)
     if creds is None:
@@ -288,8 +295,18 @@ def create_checkout_session(
     payer_user_id: int,
     success_url: str,
     cancel_url: str,
+    coupon: str | None = None,
+    trial: bool = False,
 ) -> str:
-    """Create a Checkout Session. Monthly/Yearly = subscription, Lifetime = one-time payment."""
+    """Create a Checkout Session. Monthly/Yearly = subscription, Lifetime = one-time payment.
+
+    coupon: a Stripe coupon id/code already validated against Stripe (see
+        billing_routes._resolve_coupon). It is pre-applied via discounts AND
+        the buyer can still type a Stripe promo code at checkout because
+        allow_promotion_codes is always on.
+    trial: start Monthly/Yearly with a TRIAL_DAYS free trial. Lifetime never
+        gets a trial (one-time payment), even if trial=True is passed.
+    """
     plan_row = PLANS.get(str(plan or "").lower())
     if plan_row is None:
         raise ValueError(f"Unknown plan: {plan!r}")
@@ -299,6 +316,8 @@ def create_checkout_session(
         "payer_user_id": str(payer_user_id),
         "plan": str(plan_row["key"]),
     }
+    if coupon:
+        metadata["coupon_code"] = str(coupon).upper()
     kwargs: dict[str, Any] = {
         "mode": str(plan_row["mode"]),
         "line_items": [{"price": price_id, "quantity": 1}],
@@ -306,9 +325,18 @@ def create_checkout_session(
         "cancel_url": cancel_url,
         "client_reference_id": str(guild_id),
         "metadata": metadata,
+        # Coupons live in Stripe: the buyer can type a promo code on Stripe's
+        # checkout page even when we did not pre-apply one from our site.
+        "allow_promotion_codes": True,
     }
+    if coupon:
+        kwargs["discounts"] = [{"coupon": str(coupon)}]
     if plan_row["mode"] == "subscription":
-        kwargs["subscription_data"] = {"metadata": metadata}
+        sub_data: dict[str, Any] = {"metadata": metadata}
+        if trial and trial_available(plan_row["key"]):
+            sub_data["trial_period_days"] = TRIAL_DAYS
+            metadata["trial"] = "1"
+        kwargs["subscription_data"] = sub_data
     else:
         kwargs["payment_intent_data"] = {"metadata": metadata}
     session = stripe.checkout.Session.create(**kwargs)
@@ -316,6 +344,88 @@ def create_checkout_session(
     if not url:
         raise RuntimeError("Stripe did not return a checkout URL")
     return str(url)
+
+
+# --- Coupons (live in Stripe) -------------------------------------------------
+# The site cart validates a buyer-typed code via get_coupon; the owner creates
+# coupons from /admin via create_coupon. MEOWCHI100 (100% off, once) is the
+# house coupon: ensure_meowchi100_coupon creates it on first use so the first
+# buyer never hits "invalid code".
+
+def _coupon_row(coupon: Any) -> dict:
+    if hasattr(coupon, "to_dict"):
+        coupon = coupon.to_dict()
+    coupon = dict(coupon or {})
+    return {
+        "id": str(coupon.get("id") or ""),
+        "code": str(coupon.get("id") or "").upper(),
+        "percent_off": coupon.get("percent_off"),
+        "amount_off": coupon.get("amount_off"),
+        "duration": str(coupon.get("duration") or "once"),
+        "valid": bool(coupon.get("valid", True)),
+    }
+
+
+def get_coupon(creds: StripeCredentials | None, code: str) -> dict | None:
+    """Fetch one Stripe coupon by code. Returns None when it does not exist."""
+    from coupons import normalize_coupon_code
+
+    wanted = normalize_coupon_code(code)
+    if not wanted:
+        return None
+    stripe = _stripe(creds)
+    try:
+        return _coupon_row(stripe.Coupon.retrieve(wanted))
+    except Exception:
+        return None
+
+
+def list_coupons(creds: StripeCredentials | None, limit: int = 50) -> list[dict]:
+    stripe = _stripe(creds)
+    try:
+        page = stripe.Coupon.list(limit=int(limit))
+        items = page.data if hasattr(page, "data") else page
+        return [_coupon_row(c) for c in (items or [])]
+    except Exception:
+        return []
+
+
+def create_coupon(
+    creds: StripeCredentials | None,
+    *,
+    code: str,
+    percent_off: int | None = None,
+    amount_off_cents: int | None = None,
+    duration: str = "once",
+) -> dict:
+    from coupons import normalize_coupon_code
+
+    wanted = normalize_coupon_code(code)
+    if not wanted:
+        raise ValueError("Coupon code is required.")
+    if percent_off is None and amount_off_cents is None:
+        raise ValueError("Give the coupon a percent off or an amount off.")
+    stripe = _stripe(creds)
+    kwargs: dict[str, Any] = {"id": wanted, "duration": duration or "once"}
+    if percent_off is not None:
+        kwargs["percent_off"] = int(percent_off)
+    else:
+        kwargs["amount_off"] = int(amount_off_cents or 0)
+        kwargs["currency"] = "usd"
+    return _coupon_row(stripe.Coupon.create(**kwargs))
+
+
+def ensure_meowchi100_coupon(creds: StripeCredentials | None) -> dict:
+    """Return MEOWCHI100, creating it in Stripe if it does not exist yet."""
+    found = get_coupon(creds, COUPON_MEOWCHI100)
+    if found is not None:
+        return found
+    return create_coupon(
+        creds,
+        code=COUPON_MEOWCHI100,
+        percent_off=COUPON_MEOWCHI100_PERCENT_OFF,
+        duration="once",
+    )
 
 
 def create_portal_session(
@@ -426,6 +536,48 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                 current_period_end=None,
                 clear_current_period_end=True,
             )
+        # Payments ledger (Owner Portal: ALL payments, not just active subs).
+        # The coupon code comes from checkout metadata (site cart / subscribe
+        # page) or from the session discounts; discount = what Stripe took off.
+        if guild_id:
+            record = getattr(db, "record_payment", None)
+            if callable(record):
+                try:
+                    coupon_code = (metadata.get("coupon_code") or "").upper() or None
+                    if not coupon_code:
+                        for disc in obj.get("discounts") or []:
+                            cand = (disc or {}).get("coupon") or {}
+                            if isinstance(cand, dict) and cand.get("id"):
+                                coupon_code = str(cand["id"]).upper()
+                                break
+                    details = obj.get("total_details") or {}
+                    await record(
+                        guild_id=int(guild_id),
+                        plan=plan or None,
+                        status="paid",
+                        amount_cents=obj.get("amount_total"),
+                        currency=str(obj.get("currency") or "usd"),
+                        amount_discount_cents=details.get("amount_discount") or 0,
+                        coupon_code=coupon_code,
+                        stripe_customer_id=str(customer) if customer else None,
+                        stripe_payment_intent_id=str(payment_intent) if payment_intent else None,
+                    )
+                except Exception:
+                    pass
+            # "You're subscribed" email. Best-effort: never fails a checkout.
+            try:
+                from billing_email import send_subscribed_email
+
+                details = obj.get("customer_details") or {}
+                await asyncio.to_thread(
+                    send_subscribed_email,
+                    to_email=str(details.get("email") or ""),
+                    plan=plan or "monthly",
+                    guild_id=int(guild_id),
+                    trial=str(metadata.get("trial") or "") == "1",
+                )
+            except Exception:
+                pass
         return
     if etype in {"customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"}:
         if etype == "customer.subscription.deleted" and not obj.get("status"):
@@ -433,10 +585,46 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
             obj["status"] = "canceled"
         await apply_subscription_payload(db, obj, prices=prices)
         return
+    if etype == "invoice.paid":
+        # Renewal invoice: record the payment in the ledger.
+        sub_id = obj.get("subscription")
+        existing = None
+        if sub_id:
+            existing = await db.get_subscription_by_stripe_id(str(sub_id))
+        record = getattr(db, "record_payment", None)
+        if callable(record):
+            try:
+                await record(
+                    guild_id=int(existing["guild_id"]) if existing is not None else None,
+                    plan=str(existing["plan"]) if existing is not None else None,
+                    status="paid",
+                    amount_cents=obj.get("amount_paid"),
+                    currency=str(obj.get("currency") or "usd"),
+                    amount_discount_cents=(obj.get("total_discount_amounts") or [{}])[0].get("amount") if obj.get("total_discount_amounts") else 0,
+                    stripe_customer_id=str(obj.get("customer")) if obj.get("customer") else None,
+                    stripe_payment_intent_id=str(obj.get("payment_intent")) if obj.get("payment_intent") else None,
+                )
+            except Exception:
+                pass
+        return
     if etype == "invoice.payment_failed":
         sub_id = obj.get("subscription")
         if not sub_id:
             return
+        record = getattr(db, "record_payment", None)
+        if callable(record):
+            try:
+                existing0 = await db.get_subscription_by_stripe_id(str(sub_id))
+                await record(
+                    guild_id=int(existing0["guild_id"]) if existing0 is not None else None,
+                    plan=str(existing0["plan"]) if existing0 is not None else None,
+                    status="failed",
+                    amount_cents=obj.get("amount_due"),
+                    currency=str(obj.get("currency") or "usd"),
+                    stripe_customer_id=str(obj.get("customer")) if obj.get("customer") else None,
+                )
+            except Exception:
+                pass
         existing = await db.get_subscription_by_stripe_id(str(sub_id))
         if existing is not None:
             await db.upsert_subscription(
@@ -455,6 +643,17 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
         if isinstance(payment_intent, dict):
             payment_intent = payment_intent.get("id")
         if payment_intent:
+            record = getattr(db, "record_payment", None)
+            if callable(record):
+                try:
+                    await record(
+                        stripe_payment_intent_id=str(payment_intent),
+                        status="refunded",
+                        amount_cents=obj.get("amount_refunded"),
+                        currency=str(obj.get("currency") or "usd"),
+                    )
+                except Exception:
+                    pass
             existing = await db.get_subscription_by_stripe_id(str(payment_intent))
             if existing is not None and str(existing["plan"] or "") == "lifetime":
                 await db.upsert_subscription(

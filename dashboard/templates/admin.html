@@ -169,6 +169,71 @@
   </div>
 </div>
 <div class="uk-card card" style="margin-top:14px">
+  <h2>All payments</h2>
+  <p class="faint">Every payment Stripe reports — checkouts, renewals, failed payments and refunds — not just active subscriptions. Refunds update the original payment row to "refunded".</p>
+  {% if payment_totals %}
+  <p><strong>{{ payment_totals.count }}</strong> payment(s) recorded ·
+    Paid: <strong>${{ "%.2f"|format(payment_totals.paid_cents / 100) }}</strong> ·
+    Refunded: <strong>${{ "%.2f"|format(payment_totals.refunded_cents / 100) }}</strong> ·
+    Coupon discounts given: <strong>${{ "%.2f"|format(payment_totals.discount_cents / 100) }}</strong></p>
+  {% endif %}
+  {% if payments %}
+  <div class="table-wrap"><table class="uk-table uk-table-divider"><thead><tr><th>Status</th><th>Server</th><th>Plan</th><th>Amount</th><th>Discount</th><th>Coupon</th></tr></thead><tbody>
+    {% for pay in payments %}
+      <tr>
+        <td>{{ pay.status }}</td>
+        <td>{{ pay.guild_id or "—" }}</td>
+        <td>{{ pay.plan or "—" }}</td>
+        <td>{% if pay.amount_cents is not none %}${{ "%.2f"|format(pay.amount_cents / 100) }}{% else %}—{% endif %}</td>
+        <td>{% if pay.amount_discount_cents %}${{ "%.2f"|format(pay.amount_discount_cents / 100) }}{% else %}—{% endif %}</td>
+        <td>{{ pay.coupon_code or "—" }}</td>
+      </tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% else %}
+  <p class="muted">No payments recorded yet. They appear here as Stripe reports them.</p>
+  {% endif %}
+</div>
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Coupons</h2>
+  <p class="faint">Coupons live in Stripe. Buyers enter a code in the site cart, or type a Stripe promo code on Stripe's checkout page. Create one here without opening the Stripe Dashboard.</p>
+  {% if coupons %}
+  <ul class="muted">
+    {% for c in coupons %}
+      <li><strong>{{ c.code }}</strong>{% if c.percent_off %} — {{ c.percent_off }}% off{% elif c.amount_off %} — ${{ "%.2f"|format(c.amount_off / 100) }} off{% endif %} · {{ c.duration }}{% if not c.valid %} · inactive{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No coupons in Stripe yet. MEOWCHI100 (100% off, once) is created automatically the first time someone uses it.</p>
+  {% endif %}
+  <form method="post" style="margin-top:12px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="create_coupon">
+    <div class="field">
+      <label class="uk-form-label">New coupon code</label>
+      <input class="uk-input" type="text" name="coupon_code" placeholder="e.g. WELCOME10" style="max-width:280px" required>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Percent off (e.g. 10) — or amount off below, not both</label>
+      <input class="uk-input" type="number" name="coupon_percent" min="1" max="100" placeholder="10" style="max-width:140px">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Amount off in USD (e.g. 5.00)</label>
+      <input class="uk-input" type="number" name="coupon_amount" min="0.01" step="0.01" placeholder="5.00" style="max-width:140px">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Applies to</label>
+      <select class="uk-select" name="coupon_duration" style="max-width:280px">
+        <option value="once">Once — first payment only</option>
+        <option value="forever">Forever — every payment</option>
+        <option value="repeating">Repeating — first payment (same as once for subscriptions)</option>
+      </select>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Create coupon in Stripe</button>
+  </form>
+  <p class="faint" style="margin-top:10px">{{ cancellation_policy }}</p>
+</div>
+<div class="uk-card card" style="margin-top:14px">
   <h2>Contact page</h2>
   <p class="faint">This appears on the public Contact Us page (/contact). Use a line starting with # for a heading. Leave a blank line between paragraphs. Saving replaces the current published text.</p>
   <form method="post" style="margin-top:16px">

@@ -3,16 +3,13 @@
 {% block title %}Channels · {{ guild.name }}{% endblock %}
 {% block body %}
 <div class="page-head">{{ ui.cat_icon('channels') }}<div><h1 class="page-title">Channels</h1>
-<p class="lede">Point each feature at a channel. Games and Anonymous can use more than one. Changes apply immediately, without a restart.</p></div></div>
+<p class="lede">Point each feature at a channel. Anonymous can use more than one channel. Game channels moved to the <a href="/servers/{{ guild.id }}/games">Games page</a>. Changes apply immediately, without a restart.</p></div></div>
 <form method="post" class="uk-card card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% for key, label in features.items() %}
     <div class="field">
       <label for="f-{{ key }}">{{ key }} — {{ label }}</label>
-      {% if key == 'games' %}
-        {{ chansel('games', grouped, selected=assigned.get('games') or [], allow_none=False, multiple=True) }}
-        <span class="faint">Hold to select multiple. Leave empty to allow games in every channel.</span>
-      {% elif key == 'anonymous' %}
+      {% if key == 'anonymous' %}
         {{ chansel('anonymous', grouped, selected=assigned.get('anonymous') or [], allow_none=False, multiple=True) }}
         <span class="faint">Hold to select multiple. Every message in these channels is deleted and re-posted as a locked <strong>Anonymous User #XXXX</strong> with a random default Discord avatar — real name, roles and badges never show, and the message text itself is not changed.</span>
         <div class="anon-box">

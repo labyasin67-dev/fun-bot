@@ -3,7 +3,7 @@
 {% block title %}Games · {{ guild.name }}{% endblock %}
 {% block body %}
 <div class="page-head">{{ ui.cat_icon('games') }}<div><h1 class="page-title">Games</h1>
-<p class="lede">Turn individual drop-in games on or off, and optionally limit them to specific channels.</p></div></div>
+<p class="lede">Turn individual drop-in games on or off, pick where they run, who can play them, and what winners earn. Game channels moved here from the Channels page — the bot owner never controls per-server game settings.</p></div></div>
 <form method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="uk-card card">
@@ -22,8 +22,45 @@
     <p class="faint">If none are selected, game commands work in every channel. If you pick some, games only work there.</p>
     {{ chansel('games_channel', grouped, selected=game_channels, allow_none=False, multiple=True) }}
   </div>
+  <div class="uk-card card" style="margin-top:14px">
+    <h2>Who can play games</h2>
+    <p class="faint">Pick a role and only members with that role (plus server admins and the server owner) can start or join games. Leave it on "Everyone" for no restriction. Server admins can also change this in Discord with <code>.gamesrole @Role</code>, <code>.gamesrole none</code>, or <code>/gamesrole</code>.</p>
+    <div class="field">
+      <label for="required_role">Required role to play games</label>
+      <select class="uk-select" id="required_role" name="required_role">
+        <option value="">Everyone — no role needed</option>
+        {% for role in roles %}
+          <option value="{{ role.id }}" {% if game_settings.required_role_id == role.id %}selected{% endif %}>@{{ role.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <p class="faint" style="margin-top:6px">Current: {% if required_role %}only <strong>@{{ required_role.name }}</strong> (+ server admins / owner){% else %}<strong>Everyone</strong>{% endif %}</p>
+  </div>
+  <div class="uk-card card" style="margin-top:14px">
+    <h2>Rewards &amp; pacing</h2>
+    <div class="field">
+      <label for="win_xp">XP per game win</label>
+      <input class="uk-input" id="win_xp" name="win_xp" type="number" min="0" max="1000" value="{{ game_settings.win_xp }}" style="width:120px">
+      <span class="faint">Winners of drop-in games earn this much XP (default 25).</span>
+    </div>
+    <div class="field" style="margin-top:10px">
+      <label for="cooldown_seconds">Cooldown between game starts (seconds)</label>
+      <input class="uk-input" id="cooldown_seconds" name="cooldown_seconds" type="number" min="0" max="3600" value="{{ game_settings.cooldown_seconds }}" style="width:120px">
+      <span class="faint">0 = no cooldown. Applies to every game start in a channel (menu and prefix commands).</span>
+    </div>
+  </div>
   <button class="uk-btn uk-btn-primary btn" type="submit" style="margin-top:14px">Save game settings</button>
 </form>
+{% if recent_plays %}
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Recent games</h2>
+  <ul class="muted">
+    {% for play in recent_plays %}
+      <li><strong>.{{ play.game_key }}</strong> — started by {{ play.name }} · {{ play.when }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
 <div class="uk-card card" style="margin-top:14px">
   <h2>Fun commands</h2>
   <p>Member interaction commands work in this server:</p>

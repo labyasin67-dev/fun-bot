@@ -22,7 +22,7 @@ DEFAULT_TERMS = """# Terms & Conditions
 
 Last updated: 26 November 2026
 
-These terms explain how you may use Meowchi Bot and its website dashboard at https://www.meowchibot.com (together, the "Service"). The Service is operated by an individual sole operator in Victoria, Australia, known as Whiskey/WarRaven (the "Operator"). The Operator is not a company and does not have an Australian Business Number (ABN).
+These terms explain how you may use Meowchi Bot and its website dashboard at https://www.meowchibot.com (together, the "Service"). Meowchi Cafe is operated as a legal business in Australia by Whiskey/WarRaven (the "Operator"). Australian Business Number (ABN): 20 663 730 704.
 
 These terms have not been reviewed by a lawyer. They are written in plain English to describe the Service and to set out a reasonable allocation of risk. They are not legal advice.
 
@@ -76,13 +76,19 @@ Paid Premium is billed per Discord server. Current prices are US$30 per month, U
 
 Monthly and Yearly subscriptions renew automatically at the end of each billing period unless you cancel before renewal. You can cancel or manage payment methods through the Stripe customer portal linked from the dashboard billing page. Cancellation stops future charges. It does not usually refund time already paid for in the current period. Lifetime is a one-time payment: it never renews and no further charges are taken for that server. A Lifetime purchase that is refunded or charged back loses Premium.
 
+Monthly and Yearly plans can start with a 7-day free trial. Your card is not charged until the trial ends. Lifetime has no trial. If you cancel during the trial, you are not charged.
+
+Coupons live in Stripe. You can enter a coupon code in the site cart before checkout, or type a Stripe promo code on Stripe's checkout page. A 100% off coupon makes that purchase free. A coupon applies as described when you use it (for example, first payment only, or every payment) and cannot be exchanged for cash.
+
 The Operator may also grant Premium manually, including for a limited time or indefinitely, without a Stripe payment. Manual grants can be changed or revoked by the Operator.
 
 The Operator may change prices or plans. If a change affects an existing paid subscription, the Operator will give reasonable notice (for example, through the dashboard, a message from the bot, or the contact method published on the Contact Us page). Unless the law requires otherwise, the change will apply from the next renewal.
 
-# 8. Refunds
+# 8. Refunds — 7-day cancellation policy
 
-Premium fees are generally non-refundable once paid, including for unused time in a billing period, unused features, or if you remove the bot from a server.
+7-day cancellation policy: if you cancel within 7 days of a purchase, you get a full refund. If you cancel after 7 days, cancellation stops future charges but the current billing period is not refunded, except where the Australian Consumer Law requires a remedy. To cancel, use your server's Billing page or contact us through the Contact page.
+
+Premium fees are otherwise generally non-refundable once paid, including for unused time in a billing period, unused features, or if you remove the bot from a server.
 
 This does not exclude, restrict or modify any rights you have under the Australian Consumer Law (ACL) or any other law that cannot be excluded. If the ACL requires a refund or another remedy, you are entitled to that remedy.
 
@@ -182,7 +188,7 @@ Discord provides the platform the bot runs on. Stripe processes payments. Railwa
 
 # Access, correction and contact
 
-To ask what is stored, to request correction or deletion, or to raise a privacy concern, use the Contact Us page. If you are in Australia, you may also have rights under the Privacy Act 1988 (Cth) and, where they apply, the Australian Privacy Principles. The Operator is an individual without an ABN; this policy still describes how the Service handles information.
+To ask what is stored, to request correction or deletion, or to raise a privacy concern, use the Contact Us page. If you are in Australia, you may also have rights under the Privacy Act 1988 (Cth) and, where they apply, the Australian Privacy Principles. The Operator is a legal business in Australia. Australian Business Number (ABN): 20 663 730 704.
 
 # Changes
 

@@ -12,6 +12,43 @@ from discord.ext import commands
 GRACE_SECONDS = 3 * 24 * 60 * 60
 CREDIT = "Made by Whiskey/WarRaven"
 
+# --- Business identity (Australia) -----------------------------------------
+# Meowchi Cafe is operated as a legal business in Australia. The ABN is
+# shown on the Privacy Policy, Terms, pricing page and footer. Keep it in
+# ONE place: every page builds its wording from these constants.
+ABN = "20 663 730 704"
+BUSINESS_NAME = "Meowchi Cafe"
+BUSINESS_DISCLOSURE = (
+    "Meowchi Cafe is operated as a legal business in Australia. "
+    f"Australian Business Number (ABN): {ABN}."
+)
+
+# --- Trial + cancellation ----------------------------------------------------
+# 7-day free trial: Monthly / Yearly checkouts can start with 7 days free
+# (Stripe `subscription_data.trial_period_days`). Lifetime has no trial.
+TRIAL_DAYS = 7
+# 7-day cancellation policy: cancel within 7 days of a purchase for a full
+# refund (see CANCELLATION_POLICY). After 7 days, cancelling stops future
+# charges but the current period is not refunded, except where the
+# Australian Consumer Law requires a remedy.
+CANCELLATION_DAYS = 7
+CANCELLATION_POLICY = (
+    "7-day cancellation policy: if you cancel within 7 days of a purchase, "
+    "you get a full refund. Cancel after 7 days and future charges stop, "
+    "but the current billing period is not refunded, except where the "
+    "Australian Consumer Law requires a remedy. Cancel from your server's "
+    "Billing page, or contact us via the Contact page."
+)
+
+# --- Coupons -----------------------------------------------------------------
+# Coupons live in Stripe (Product catalogue -> Coupons) and Stripe Checkout
+# reads them automatically via allow_promotion_codes. MEOWCHI100 is the
+# house 100%-off coupon: the checkout code creates it in Stripe (percent_off
+# 100, once) if it does not exist yet, so it always works, and the site cart
+# applies the same 100% discount before you ever reach Stripe.
+COUPON_MEOWCHI100 = "MEOWCHI100"
+COUPON_MEOWCHI100_PERCENT_OFF = 100
+
 # --- Pricing: SINGLE SOURCE OF TRUTH ---------------------------------------
 # Every price shown or charged anywhere in the bot / dashboard / Terms must
 # come from PLANS. Do not hard-code $30 / $100 / $150 (or cents) anywhere else.
@@ -64,6 +101,19 @@ PLANS: dict[str, dict] = {
     },
 }
 PLAN_KEYS = tuple(PLANS.keys())
+
+
+def trial_available(plan: str | None) -> bool:
+    """True when a plan can start with the 7-day free trial (subscriptions only)."""
+    row = plan_or_none(plan)
+    return bool(row) and row.get("mode") == "subscription"
+
+
+def trial_note(plan: str | None) -> str:
+    if trial_available(plan):
+        return f"Starts with a {TRIAL_DAYS}-day free trial. Your card is not charged until the trial ends."
+    return ""
+
 
 # Backwards-compatible constants (kept so old imports / tests keep working).
 MONTHLY_CENTS = PLANS["monthly"]["price_cents"]

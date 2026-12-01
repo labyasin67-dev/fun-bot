@@ -14,6 +14,7 @@
         <li>Premium commands &amp; dashboard for one server</li>
         <li>Alt detection, audit logs &amp; reports</li>
         <li>Cancel anytime</li>
+        <li>Can start with a {{ trial_days }}-day free trial</li>
       </ul>
       {% if payments_ready %}
         <a class="uk-btn uk-btn-primary btn wide" href="{{ '/subscribe?plan=monthly' if user else '/login?next=/subscribe?plan=monthly' }}">Subscribe monthly</a>
@@ -31,6 +32,7 @@
         <li>Everything in Monthly</li>
         <li>Renews once a year, not every month</li>
         <li>Cancel anytime</li>
+        <li>Can start with a {{ trial_days }}-day free trial</li>
       </ul>
       {% if payments_ready %}
         <a class="uk-btn uk-btn-primary btn wide" href="{{ '/subscribe?plan=yearly' if user else '/login?next=/subscribe?plan=yearly' }}">Subscribe yearly</a>
@@ -76,9 +78,22 @@
     <h2>How it works</h2>
     <ul class="muted">
       <li><strong>Monthly / Yearly:</strong> renews automatically. Cancel any time from your server's Billing page.</li>
+      <li><strong>7-day free trial:</strong> Monthly and Yearly plans can start with a {{ trial_days }}-day free trial. Your card is not charged until the trial ends. Lifetime has no trial. Tick "Start with a free trial" on the checkout page.</li>
       <li><strong>Lifetime:</strong> one-time payment. Never renews, never expires for that server.</li>
       <li><strong>Payment:</strong> handled by Stripe. We never see or store your card details.</li>
+      <li><strong>Coupons:</strong> enter a coupon code in the cart before checkout, or type a Stripe promo code on Stripe's checkout page. A 100% off coupon (for example, MEOWCHI100) makes that purchase free.</li>
     </ul>
+  </div>
+
+  <div class="uk-card card" style="margin-top:18px">
+    <h2>7-day cancellation policy</h2>
+    <p class="muted">{{ cancellation_policy }}</p>
+    <p class="muted"><a href="/cart">View your cart</a> — see your order on our site first, then pay via Stripe.</p>
+  </div>
+
+  <div class="uk-card card" style="margin-top:18px">
+    <h2>Business details</h2>
+    <p class="muted">{{ business_disclosure }} Australian Business Number (ABN): <strong>{{ abn }}</strong></p>
   </div>
 
   <p class="muted" style="margin-top:18px">Questions? <a href="https://discord.gg/S2uqJYahb" target="_blank" rel="noopener noreferrer">Join our Discord</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>

@@ -140,6 +140,29 @@ class ChannelAssignments(commands.Cog):
         root = ctx.command.qualified_name.split()[0]
         if root not in GAME_COMMANDS:
             return True
+        # Between-games cooldown (Games page). Prefix-command path only; the
+        # .games menu itself just opens the picker, so it neither checks nor
+        # starts the cooldown -- the game picked from the menu does (drop_game).
+        # NOTE: this check must NOT call note_game_started -- drop_game owns
+        # noting the start, otherwise its own cooldown check would see this
+        # check's timestamp and block the game.
+        if root != "games":
+            arcade = self.bot.get_cog("Arcade")
+            if arcade is not None:
+                remaining = await arcade.cooldown_remaining(ctx.guild.id, ctx.channel.id)
+                if remaining > 0:
+                    raise commands.CheckFailure(
+                        f"Slow down — wait {int(remaining) + 1} more second(s) before starting another game here."
+                    )
+        # Required-role gate (Games page / .gamesrole): only members with the
+        # role, plus server admins and the server owner, can play.
+        if not await self.bot.db.member_has_games_role(ctx.guild.id, ctx.author):
+            settings = await self.bot.db.get_game_settings(ctx.guild.id)
+            role_id = settings["required_role_id"]
+            role = ctx.guild.get_role(role_id) if role_id else None
+            raise commands.CheckFailure(
+                f"Games here are limited to {role.mention if role else 'members with the required role'}."
+            )
         allowed = await self.bot.db.get_feature_channels(ctx.guild.id, "games")
         if not allowed or ctx.channel.id in allowed:
             return True

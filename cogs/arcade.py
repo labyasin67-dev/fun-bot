@@ -6,6 +6,7 @@ import asyncio
 import html
 import logging
 import random
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -1730,6 +1731,10 @@ class Arcade(commands.Cog):
     def __init__(self, bot: SocializeBot) -> None:
         self.bot = bot
         self._words = banks.word_list()
+        # Monotonic timestamp of the last game STARTED per channel, for the
+        # between-games cooldown (Games page). In-memory only: a restart
+        # clears it, which is fine — the cooldown is a spam brake, not a ban.
+        self._last_game_at: dict[int, float] = {}
 
     async def cog_load(self) -> None:
         self.bot.add_check(self.game_enabled_check)
@@ -1765,11 +1770,61 @@ class Arcade(commands.Cog):
         if channel_id and msg is not None:
             self.bot.game_sessions.remember_menu(channel_id, msg)
 
+    async def cooldown_remaining(self, guild_id: int, channel_id: int) -> float:
+        """Seconds left on this channel's between-games cooldown (0 = free)."""
+        settings = await self.bot.db.get_game_settings(guild_id)
+        cooldown = int(settings.get("cooldown_seconds") or 0)
+        if cooldown <= 0:
+            return 0.0
+        last = self._last_game_at.get(int(channel_id))
+        if last is None:
+            return 0.0
+        return max(0.0, cooldown - (time.monotonic() - last))
+
+    def note_game_started(self, channel_id: int) -> None:
+        """Mark a game as started in this channel (starts the cooldown)."""
+        self._last_game_at[int(channel_id)] = time.monotonic()
+
     async def drop_game(self, dest: commands.Context | discord.Interaction, key: str) -> None:
         guild = getattr(dest, "guild", None)
         if guild is not None and not await self.bot.db.is_game_enabled(guild.id, key):
             await send_dest(dest, embed=make_embed("Game disabled", "That game is disabled in this server.", color=DANGER), ephemeral=True)
             return
+        # Gate + cooldown live HERE (not only in the prefix-command check) so
+        # the .games menu picker is covered too: picking a game from the menu
+        # calls drop_game directly, bypassing the command checks.
+        if guild is not None:
+            user = dest_user(dest)
+            if not await self.bot.db.member_has_games_role(guild.id, user):
+                settings = await self.bot.db.get_game_settings(guild.id)
+                role_id = settings["required_role_id"]
+                role = guild.get_role(role_id) if role_id else None
+                await send_dest(dest, embed=make_embed(
+                    "Games are limited",
+                    f"Games here are limited to {role.mention if role else 'members with the required role'}.",
+                    color=DANGER,
+                ), ephemeral=True)
+                return
+            channel = getattr(dest, "channel", None)
+            channel_id = getattr(channel, "id", None)
+            if channel_id is not None:
+                remaining = await self.cooldown_remaining(guild.id, channel_id)
+                if remaining > 0:
+                    await send_dest(dest, embed=make_embed(
+                        "Slow down",
+                        f"Wait {int(remaining) + 1} more second(s) before starting another game here.",
+                        color=DANGER,
+                    ), ephemeral=True)
+                    return
+            # Record the play (Games page "Recent games") + start the cooldown.
+            try:
+                await self.bot.db.record_game_play(
+                    guild.id, getattr(user, "id", None), key, channel_id,
+                )
+            except Exception:
+                pass
+            if channel_id is not None:
+                self.note_game_started(channel_id)
         if key == "uno":
             uno = self.bot.get_cog("Uno")
             if uno is None:

@@ -219,6 +219,7 @@ def footer() -> Markup:
                 aria_label="Site",
             ),
             Div("Made by Whiskey/WarRaven", cls="footer-credit"),
+            Div("Meowchi Cafe is operated as a legal business in Australia · ABN 20 663 730 704", cls="footer-credit"),
             cls="site-footer",
         )
     )

@@ -391,6 +391,12 @@ def _make_discord():
 
         def add_item(self, item):
             self.children.append(item)
+            # Real discord.py wires the item back to its view; confirm
+            # buttons read self.view in their callbacks.
+            try:
+                item.view = self
+            except Exception:
+                pass
             return item
 
         def walk_children(self):

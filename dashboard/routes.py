@@ -530,7 +530,9 @@ def register_routes(app: FastAPI) -> None:
             request,
             "channels.html",
             **_nav(guild, "channels"),
-            features=FEATURE_LABELS,
+            # Games channels moved to the Games page: the Channels page no
+            # longer shows (or wipes) the games assignment.
+            features={k: v for k, v in FEATURE_LABELS.items() if k != "games"},
             assigned=assigned,
             anon_settings=anon_settings,
             grouped=_grouped_channels(guild),
@@ -547,9 +549,9 @@ def register_routes(app: FastAPI) -> None:
         valid = {c.id for c in _text_channels(guild)}
         for key in FEATURE_LABELS:
             if key == "games":
-                raw = form.getlist("games")
-                ids = [int(v) for v in raw if str(v).isdigit() and int(v) in valid]
-                await db.set_feature_channels(guild.id, "games", ids)
+                # Games channels are managed on the Games page now; the
+                # Channels form never sends them, so never touch them here
+                # (an empty value would otherwise wipe the assignment).
                 continue
             if key == "anonymous":
                 raw = form.getlist("anonymous")
@@ -1015,6 +1017,23 @@ def register_routes(app: FastAPI) -> None:
         db = _bot(request).db
         disabled = await db.disabled_game_keys(guild.id)
         channels = await db.get_feature_channels(guild.id, "games")
+        settings = await db.get_game_settings(guild.id)
+        plays = await db.recent_game_plays(guild.id, 15)
+        recent = []
+        for row in plays:
+            member = guild.get_member(int(row["user_id"])) if row["user_id"] else None
+            recent.append(
+                {
+                    "game_key": str(row["game_key"]),
+                    "name": str(member) if member else (f"ID {row['user_id']}" if row["user_id"] else "—"),
+                    "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(float(row["created_at"] or 0))),
+                }
+            )
+        roles = sorted(
+            [r for r in guild.roles if not r.is_default()],
+            key=lambda r: r.position,
+            reverse=True,
+        )
         return render(
             request,
             "games.html",
@@ -1023,6 +1042,10 @@ def register_routes(app: FastAPI) -> None:
             disabled=disabled,
             game_channels=set(channels),
             grouped=_grouped_channels(guild),
+            game_settings=settings,
+            roles=roles,
+            required_role=guild.get_role(settings["required_role_id"]) if settings["required_role_id"] else None,
+            recent_plays=recent,
         )
 
     @app.post("/servers/{guild_id}/games")
@@ -1040,6 +1063,22 @@ def register_routes(app: FastAPI) -> None:
         valid = {c.id for c in _text_channels(guild)}
         ids = [int(v) for v in form.getlist("games_channel") if str(v).isdigit() and int(v) in valid]
         await db.set_feature_channels(guild.id, "games", ids)
+        # Who can play + rewards. Server admins only (this page); the bot
+        # owner never controls per-server game settings from /admin.
+        raw_role = str(form.get("required_role") or "").strip()
+        if raw_role in {"", "0", "none"}:
+            await db.set_game_settings(guild.id, clear_required_role=True)
+        elif raw_role.isdigit() and guild.get_role(int(raw_role)) is not None:
+            await db.set_game_settings(guild.id, required_role_id=int(raw_role))
+        try:
+            win_xp = int(str(form.get("win_xp") or "25"))
+        except ValueError:
+            win_xp = 25
+        try:
+            cooldown = int(str(form.get("cooldown_seconds") or "0"))
+        except ValueError:
+            cooldown = 0
+        await db.set_game_settings(guild.id, win_xp=win_xp, cooldown_seconds=cooldown)
         flash(request, "ok", "Game settings saved. They apply to the next game start.")
         return RedirectResponse(f"/servers/{guild_id}/games", status_code=303)
 

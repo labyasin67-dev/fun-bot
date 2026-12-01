@@ -225,6 +225,24 @@ class AnonymousAgainView(discord.ui.View):
         self.cog = cog
         self.guild_id = guild_id
         self.channel_id = channel_id
+        if not self.children:
+            # @discord.ui.button registers the button on real discord.py; a
+            # minimal View stand-in (tests) doesn't, so add it explicitly
+            # there. On real discord.py this branch never runs. Guarded so a
+            # stub without discord.ui.Button can't break construction.
+            try:
+                if hasattr(discord.ui, "Button"):
+                    button = discord.ui.Button(
+                        label="Send another anonymously", style=discord.ButtonStyle.primary
+                    )
+
+                    async def _callback(interaction: discord.Interaction) -> None:
+                        await self.send_another(interaction, button)
+
+                    button.callback = _callback
+                    self.add_item(button)
+            except Exception:
+                pass
 
     @discord.ui.button(label="Send another anonymously", style=discord.ButtonStyle.primary)
     async def send_another(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:

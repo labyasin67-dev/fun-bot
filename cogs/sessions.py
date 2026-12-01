@@ -127,13 +127,31 @@ class GameManager:
         self._games.pop(channel_id, None)
 
 
+async def game_win_xp(bot: SocializeBot, guild_id: int) -> int:
+    """XP a win is worth in this server (Games page setting; default 25)."""
+    get_settings = getattr(getattr(bot, "db", None), "get_game_settings", None)
+    if callable(get_settings):
+        try:
+            return int((await get_settings(int(guild_id))).get("win_xp") or 0)
+        except Exception:
+            pass
+    return DEFAULT_WIN_XP
+
+
 async def award_xp(bot: SocializeBot, user: discord.abc.User, channel: discord.abc.Messageable, amount: int) -> int:
-    """Award game XP. Returns the amount actually added (0 when the danger level is off)."""
+    """Award game XP. Returns the amount actually added (0 when the danger level is off).
+
+    A caller passing DEFAULT_WIN_XP means "a normal win": the server's own
+    XP-per-win (Games page) is used instead. Callers passing any other amount
+    (e.g. UNO's 50, HiLo's 10-per-streak) keep that exact amount.
+    """
     guild = getattr(channel, "guild", None) or getattr(user, "guild", None)
     if guild is None:
         return 0
     if int(guild.id) in getattr(bot, "levels_off_guilds", set()):
         return 0
+    if amount == DEFAULT_WIN_XP:
+        amount = await game_win_xp(bot, int(guild.id))
     old_xp, new_xp = await bot.db.add_xp(guild.id, user.id, amount)
     leveling = bot.get_cog("Leveling")
     if leveling is not None:

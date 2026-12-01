@@ -12,7 +12,19 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from dashboard import dashboard_url
 from site_pages import CONTACT_KEY, load_site_page, save_site_page
-from premium import PLANS, format_renewal, guild_access, owner_ids_from_env, plan_price_text, status_label
+from premium import (
+    ABN,
+    BUSINESS_DISCLOSURE,
+    CANCELLATION_POLICY,
+    PLANS,
+    TRIAL_DAYS,
+    format_renewal,
+    guild_access,
+    owner_ids_from_env,
+    plan_price_text,
+    status_label,
+    trial_available,
+)
 from stripe_billing import (
     OWNER_ACCOUNT_COUNTRY,
     OWNER_ACCOUNT_EMAIL,
@@ -25,7 +37,10 @@ from stripe_billing import (
     OWNER_WEBHOOK_SECRET,
     construct_event,
     create_checkout_session,
+    create_coupon as stripe_create_coupon,
     create_portal_session,
+    get_coupon as stripe_get_coupon,
+    list_coupons as stripe_list_coupons,
     ensure_stripe_prices,
     handle_stripe_event,
     is_stripe_configured,
@@ -73,6 +88,94 @@ async def _stripe_settings_for_admin(db) -> dict:
     }
 
 
+# --- Site cart ----------------------------------------------------------------
+# The cart lives in the signed session: the buyer sees the order on OUR site
+# (items, coupon discount, total), then pays via Stripe Checkout. One plan
+# per server (the product model), so adding a plan for a server replaces any
+# earlier plan for that same server. Checkout is one server at a time because
+# Stripe ties a subscription to a single server (guild_id metadata).
+
+def _cart(request: Request) -> list[dict]:
+    raw = request.session.get("cart") or []
+    items: list[dict] = []
+    for entry in raw:
+        if not isinstance(entry, dict) or str(entry.get("plan") or "") not in PLANS:
+            continue
+        items.append(
+            {
+                "plan": str(entry["plan"]),
+                "guild_id": int(entry.get("guild_id") or 0),
+                "guild_name": str(entry.get("guild_name") or ""),
+                "trial": bool(entry.get("trial")),
+            }
+        )
+    return items
+
+
+def _save_cart(request: Request, items: list[dict]) -> None:
+    request.session["cart"] = items
+
+
+def _cart_coupon(request: Request) -> dict | None:
+    raw = request.session.get("cart_coupon")
+    return raw if isinstance(raw, dict) and raw.get("code") else None
+
+
+def _save_cart_coupon(request: Request, coupon: dict | None) -> None:
+    if coupon:
+        request.session["cart_coupon"] = coupon
+    else:
+        request.session.pop("cart_coupon", None)
+
+
+def _cart_view(request: Request) -> dict:
+    from coupons import cart_totals
+
+    items = _cart(request)
+    enriched = []
+    for item in items:
+        plan = PLANS[item["plan"]]
+        enriched.append(
+            {
+                **item,
+                "plan_label": plan["label"],
+                "price_cents": int(plan["price_cents"]),
+                "period_label": plan["period_label"],
+                "trial_available": trial_available(item["plan"]),
+            }
+        )
+    totals = cart_totals(enriched, _cart_coupon(request))
+    return {"items": enriched, "coupon": _cart_coupon(request), "totals": totals}
+
+
+async def _resolve_coupon(request: Request, bot, code: str | None) -> dict | None:
+    """Validate a buyer-typed coupon code against Stripe (MEOWCHI100 works offline)."""
+    from coupons import meowchi100_coupon, normalize_coupon_code
+
+    wanted = normalize_coupon_code(code)
+    if not wanted:
+        return None
+    try:
+        creds = await load_stripe_credentials(getattr(bot, "db", None) if bot is not None else None)
+    except Exception:
+        creds = None
+    if wanted == "MEOWCHI100":
+        if creds is not None:
+            try:
+                found = await asyncio.to_thread(stripe_get_coupon, creds, wanted)
+                if found:
+                    return found
+            except Exception:
+                pass
+        return meowchi100_coupon()
+    if creds is None:
+        return None
+    try:
+        return await asyncio.to_thread(stripe_get_coupon, creds, wanted)
+    except Exception:
+        return None
+
+
 def register_billing_routes(app) -> None:
     from dashboard.routes import (
         _bot,
@@ -117,15 +220,163 @@ def register_billing_routes(app) -> None:
             "pricing.html",
             plans=PLANS,
             payments_ready=await is_stripe_configured(db),
+            trial_days=TRIAL_DAYS,
+            cancellation_policy=CANCELLATION_POLICY,
+            business_disclosure=BUSINESS_DISCLOSURE,
+            abn=ABN,
         )
 
     @app.get("/billing/success", response_class=HTMLResponse)
     async def billing_success(request: Request):
-        return render(request, "billing_success.html")
+        return render(
+            request,
+            "billing_success.html",
+            cancellation_policy=CANCELLATION_POLICY,
+            business_disclosure=BUSINESS_DISCLOSURE,
+            abn=ABN,
+        )
 
     @app.get("/billing/cancel", response_class=HTMLResponse)
     async def billing_cancel(request: Request):
         return render(request, "billing_cancel.html")
+
+    @app.get("/cart", response_class=HTMLResponse)
+    async def cart_get(request: Request):
+        user = require_user(request)
+        redir = _need_login(user)
+        if redir:
+            return redir
+        view = _cart_view(request)
+        return render(
+            request,
+            "cart.html",
+            cart_items=view["items"],
+            cart_coupon=view["coupon"],
+            cart_totals=view["totals"],
+            trial_days=TRIAL_DAYS,
+            cancellation_policy=CANCELLATION_POLICY,
+        )
+
+    @app.post("/cart")
+    async def cart_post(request: Request):
+        user = require_user(request)
+        redir = _need_login(user)
+        if redir:
+            return redir
+        form = await _form(request)
+        action = str(form.get("action") or "")
+        bot = _bot(request)
+        if action == "add":
+            plan = str(form.get("plan") or "monthly")
+            if plan not in PLANS:
+                plan = "monthly"
+            raw = str(form.get("guild_id") or "").strip()
+            if not raw.isdigit():
+                flash(request, "error", "Pick a server.")
+            elif not can_manage_guild(request, int(raw)):
+                flash(request, "error", "You need Administrator in that community.")
+            elif bot is None or bot.get_guild(int(raw)) is None:
+                flash(request, "error", "The bot is not in that server yet.")
+            else:
+                guild_id = int(raw)
+                live = bot.get_guild(guild_id)
+                items = [i for i in _cart(request) if i["guild_id"] != guild_id]
+                items.append(
+                    {
+                        "plan": plan,
+                        "guild_id": guild_id,
+                        "guild_name": live.name if live else "",
+                        "trial": str(form.get("trial") or "") in {"1", "on", "true"} and trial_available(plan),
+                    }
+                )
+                _save_cart(request, items)
+                flash(request, "ok", f"Added {PLANS[plan]['label']} for that server to your cart.")
+        elif action == "remove":
+            try:
+                idx = int(form.get("index") or -1)
+            except ValueError:
+                idx = -1
+            items = _cart(request)
+            if 0 <= idx < len(items):
+                removed = items.pop(idx)
+                _save_cart(request, items)
+                flash(request, "ok", f"Removed {PLANS[removed['plan']]['label']} from your cart.")
+        elif action == "clear":
+            _save_cart(request, [])
+            _save_cart_coupon(request, None)
+            flash(request, "ok", "Cart cleared.")
+        elif action == "coupon":
+            code = str(form.get("coupon_code") or "").strip()
+            coupon = await _resolve_coupon(request, bot, code)
+            if coupon is None:
+                flash(request, "error", f"Coupon code {code.upper()} is not valid. Check the code and try again.")
+            else:
+                _save_cart_coupon(request, coupon)
+                flash(request, "ok", f"Coupon {coupon['code']} applied.")
+        elif action == "remove_coupon":
+            _save_cart_coupon(request, None)
+            flash(request, "ok", "Coupon removed.")
+        return RedirectResponse("/cart", status_code=303)
+
+    @app.post("/cart/checkout")
+    async def cart_checkout(request: Request):
+        user = require_user(request)
+        redir = _need_login(user)
+        if redir:
+            return redir
+        form = await _form(request)
+        try:
+            idx = int(form.get("index") or 0)
+        except ValueError:
+            idx = 0
+        items = _cart(request)
+        if not (0 <= idx < len(items)):
+            flash(request, "error", "That cart item is gone. Pick a server again.")
+            return RedirectResponse("/cart", status_code=303)
+        item = items[idx]
+        plan = item["plan"]
+        guild_id = item["guild_id"]
+        if not can_manage_guild(request, guild_id):
+            flash(request, "error", "You need Administrator in that community.")
+            return RedirectResponse("/cart", status_code=303)
+        bot = _bot(request)
+        if bot is None or bot.get_guild(guild_id) is None:
+            flash(request, "error", "The bot is not in that server yet.")
+            return RedirectResponse("/cart", status_code=303)
+        creds = await load_stripe_credentials(getattr(bot, "db", None) if bot is not None else None)
+        if creds is None:
+            flash(request, "error", "Payments are not enabled yet.")
+            return RedirectResponse("/pricing", status_code=303)
+        coupon = _cart_coupon(request)
+        prices = getattr(bot, "stripe_prices", None) or {}
+        if not prices.get(plan):
+            try:
+                prices = await asyncio.to_thread(ensure_stripe_prices, creds)
+                bot.stripe_prices = prices
+            except Exception:
+                prices = {}
+        price_id = prices.get(plan)
+        if not price_id:
+            flash(request, "error", "Stripe prices are not ready yet. Try again in a moment.")
+            return RedirectResponse("/pricing", status_code=303)
+        base = dashboard_url(request)
+        try:
+            url = await asyncio.to_thread(
+                create_checkout_session,
+                creds=creds,
+                price_id=price_id,
+                plan=plan,
+                guild_id=guild_id,
+                payer_user_id=int(user["id"]),
+                success_url=f"{base}/billing/success?session_id={{CHECKOUT_SESSION_ID}}",
+                cancel_url=f"{base}/billing/cancel",
+                coupon=(coupon or {}).get("id") if coupon else None,
+                trial=bool(item["trial"]) and trial_available(plan),
+            )
+        except Exception:
+            flash(request, "error", "Could not start Stripe Checkout. Check the Stripe configuration.")
+            return RedirectResponse("/cart", status_code=303)
+        return RedirectResponse(url, status_code=303)
 
     @app.get("/subscribe", response_class=HTMLResponse)
     async def subscribe_get(request: Request, plan: str = "monthly"):
@@ -155,6 +406,9 @@ def register_billing_routes(app) -> None:
             plan_label=PLANS[plan]["label"],
             price=str(PLANS[plan]["price_dollars"]),
             servers=servers,
+            trial_days=TRIAL_DAYS,
+            trial_available=trial_available(plan),
+            cancellation_policy=CANCELLATION_POLICY,
         )
 
     @app.post("/subscribe/checkout")
@@ -183,6 +437,15 @@ def register_billing_routes(app) -> None:
         if creds is None:
             flash(request, "error", "Payments are not enabled yet.")
             return RedirectResponse("/pricing", status_code=303)
+        # Coupon typed on our site (optional). Invalid codes stop here, before Stripe.
+        coupon_code = str(form.get("coupon_code") or "").strip().upper() or None
+        coupon = None
+        if coupon_code:
+            coupon = await _resolve_coupon(request, bot, coupon_code)
+            if coupon is None:
+                flash(request, "error", f"Coupon code {coupon_code} is not valid. Check the code and try again.")
+                return RedirectResponse(f"/subscribe?plan={plan}", status_code=303)
+        want_trial = str(form.get("trial") or "") in {"1", "on", "true"} and trial_available(plan)
         prices = getattr(bot, "stripe_prices", None) or {}
         if not prices.get(plan):
             try:
@@ -205,6 +468,8 @@ def register_billing_routes(app) -> None:
                 payer_user_id=int(user["id"]),
                 success_url=f"{base}/billing/success?session_id={{CHECKOUT_SESSION_ID}}",
                 cancel_url=f"{base}/billing/cancel",
+                coupon=(coupon or {}).get("id") if coupon else None,
+                trial=want_trial,
             )
         except Exception:
             flash(request, "error", "Could not start Stripe Checkout. Check the Stripe configuration.")
@@ -229,6 +494,10 @@ def register_billing_routes(app) -> None:
         plan_text = plan_price_text(plan)
         if access.reason in {"manual_grant", "user_grant", "owner_server"}:
             plan_text = access.detail or "Manual grant"
+        try:
+            payments = await bot.db.list_payments(guild_id=guild.id, limit=50)
+        except Exception:
+            payments = []
         return render(
             request,
             "billing.html",
@@ -241,6 +510,10 @@ def register_billing_routes(app) -> None:
             is_lifetime=(plan == "lifetime"),
             payments_ready=await is_stripe_configured(getattr(bot, "db", None) if bot is not None else None),
             customer_id=(sub["stripe_customer_id"] if sub and sub["stripe_customer_id"] else None),
+            payments=payments,
+            cancellation_policy=CANCELLATION_POLICY,
+            business_disclosure=BUSINESS_DISCLOSURE,
+            abn=ABN,
         )
 
     @app.post("/servers/{guild_id}/billing/portal")
@@ -328,6 +601,25 @@ def register_billing_routes(app) -> None:
         else:
             grants, subs = [], []
         stripe_settings = await _stripe_settings_for_admin(db)
+        # Owner Portal: ALL payments (not just active subscriptions) + coupons.
+        payments = []
+        totals = {"count": 0, "paid_cents": 0, "refunded_cents": 0, "discount_cents": 0}
+        coupons = []
+        if db is not None:
+            try:
+                payments = await db.list_payments(limit=200)
+            except Exception:
+                payments = []
+            try:
+                totals = await db.payments_totals()
+            except Exception:
+                pass
+        creds = await load_stripe_credentials(db) if db is not None else None
+        if creds is not None:
+            try:
+                coupons = await asyncio.to_thread(stripe_list_coupons, creds, 50)
+            except Exception:
+                coupons = []
         return render(
             request,
             "admin.html",
@@ -339,6 +631,10 @@ def register_billing_routes(app) -> None:
             plans=PLANS,
             stripe_settings=stripe_settings,
             webhook_url=f"{dashboard_url(request)}/stripe/webhook",
+            payments=payments,
+            payment_totals=totals,
+            coupons=coupons,
+            cancellation_policy=CANCELLATION_POLICY,
         )
 
     @app.post("/admin")
@@ -465,6 +761,36 @@ def register_billing_routes(app) -> None:
                 await bot.db.delete_owner_setting(key)
             bot.stripe_prices = {}
             flash(request, "ok", "Stripe disconnected. Keys were deleted from the bot database. Existing subscriptions keep their Premium until they end; new checkouts are disabled until you reconnect.")
+        elif action == "create_coupon":
+            code = str(form.get("coupon_code") or "").strip()
+            duration = str(form.get("coupon_duration") or "once").strip() or "once"
+            if not code:
+                flash(request, "error", "Enter a coupon code.")
+            else:
+                creds = await load_stripe_credentials(bot.db)
+                if creds is None:
+                    flash(request, "error", "Connect Stripe first.")
+                else:
+                    try:
+                        pct_raw = str(form.get("coupon_percent") or "").strip()
+                        amt_raw = str(form.get("coupon_amount") or "").strip()
+                        if pct_raw:
+                            await asyncio.to_thread(
+                                stripe_create_coupon, creds,
+                                code=code, percent_off=int(pct_raw), duration=duration,
+                            )
+                        elif amt_raw:
+                            await asyncio.to_thread(
+                                stripe_create_coupon, creds,
+                                code=code, amount_off_cents=int(round(float(amt_raw) * 100)), duration=duration,
+                            )
+                        else:
+                            flash(request, "error", "Give the coupon a percent off or an amount off.")
+                            return RedirectResponse("/admin", status_code=303)
+                    except Exception as exc:
+                        flash(request, "error", f"Could not create coupon: {exc}")
+                    else:
+                        flash(request, "ok", f"Coupon {code.upper()} created in Stripe. Buyers can use it in the site cart or on Stripe's checkout page.")
         elif action == "save_page":
             key = str(form.get("page_key") or "").strip()
             body = str(form.get("body") or "")

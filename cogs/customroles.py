@@ -168,7 +168,7 @@ def gradient_preview_png(primary: discord.Colour | int, secondary: discord.Colou
 
 def attach_colour_preview(card: V2Card, primary: discord.Colour | int, secondary: discord.Colour | int | None = None) -> discord.File:
     value = _colour_value(primary)
-    if card.colour is None or embed.colour.value == 0:
+    if card.colour is None or card.colour.value == 0:
         card.colour = discord.Colour(value)
     card.set_image(url="attachment://gradient.png")
     return discord.File(gradient_preview_png(primary, secondary), filename="gradient.png")
