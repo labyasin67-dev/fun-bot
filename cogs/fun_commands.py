@@ -453,55 +453,54 @@ class FunCommands(commands.Cog):
         await ctx.send(embed=e.to_embed())
 
     # --- prefix commands ---
-    # Only a few popular ones are hybrid (slash + prefix) to stay under
-    # Discord's 100 global slash-command limit. Everything else is prefix-only.
+    # All fun commands are prefix-only (`.`) to stay under Discord's slash-command limit.
 
-    @commands.hybrid_command(name="slap", description="Slap someone!")
+    @commands.command(name="slap", description="Slap someone!")
     @commands.guild_only()
     async def slap(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "slap", target)
 
-    @commands.hybrid_command(name="kiss", description="Kiss someone!")
+    @commands.command(name="kiss", description="Kiss someone!")
     @commands.guild_only()
     async def kiss(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "kiss", target)
 
-    @commands.hybrid_command(name="hug", description="Hug someone!")
+    @commands.command(name="hug", description="Hug someone!")
     @commands.guild_only()
     async def hug(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "hug", target)
 
-    @commands.hybrid_command(name="tickle", description="Tickle someone!")
+    @commands.command(name="tickle", description="Tickle someone!")
     @commands.guild_only()
     async def tickle(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "tickle", target)
 
-    @commands.hybrid_command(name="bonk", description="Bonk someone on the head!")
+    @commands.command(name="bonk", description="Bonk someone on the head!")
     @commands.guild_only()
     async def bonk(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "bonk", target)
 
-    @commands.hybrid_command(name="pat", description="Pat someone!")
+    @commands.command(name="pat", description="Pat someone!")
     @commands.guild_only()
     async def pat(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "pat", target)
 
-    @commands.hybrid_command(name="wave", description="Wave at someone!")
+    @commands.command(name="wave", description="Wave at someone!")
     @commands.guild_only()
     async def wave(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "wave", target)
 
-    @commands.hybrid_command(name="wink", description="Wink at someone!")
+    @commands.command(name="wink", description="Wink at someone!")
     @commands.guild_only()
     async def wink(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "wink", target)
 
-    @commands.hybrid_command(name="poke", description="Poke someone!")
+    @commands.command(name="poke", description="Poke someone!")
     @commands.guild_only()
     async def poke(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "poke", target)
 
-    @commands.hybrid_command(name="dance", description="Dance with someone!")
+    @commands.command(name="dance", description="Dance with someone!")
     @commands.guild_only()
     async def dance(self, ctx: commands.Context, target: discord.Member | None = None) -> None:
         await self._do_action(ctx, "dance", target)
