@@ -195,7 +195,16 @@ def register_billing_routes(app) -> None:
         user = current_user(request)
         if not user:
             return False
-        return int(user["id"]) in _owner_ids(_bot(request))
+        bot = _bot(request)
+        uid = int(user["id"])
+        if uid in _owner_ids(bot):
+            return True
+        if bot is not None and getattr(bot, "db", None) is not None:
+            try:
+                return bool(await bot.db.is_admin_user(uid))
+            except Exception:
+                return False
+        return False
 
     def _parse_until(raw: str | None) -> float | None:
         if not raw:
@@ -627,6 +636,7 @@ def register_billing_routes(app) -> None:
             payment_totals=totals,
             coupons=coupons,
             cancellation_policy=CANCELLATION_POLICY,
+            admin_users=await db.list_admin_users(),
         )
 
     @app.post("/admin")
@@ -783,14 +793,136 @@ def register_billing_routes(app) -> None:
                         flash(request, "error", f"Could not create coupon: {exc}")
                     else:
                         flash(request, "ok", f"Coupon {code.upper()} created in Stripe. Buyers can use it in the site cart or on Stripe's checkout page.")
-        elif action == "save_page":
+        elif action == "add_admin":
+            raw = str(form.get("admin_user_id") or "").strip()
+            if not raw.isdigit():
+                flash(request, "error", "Enter a numeric Discord user ID.")
+            else:
+                uid = int(raw)
+                owner_ids = _owner_ids(bot)
+                if uid in owner_ids:
+                    flash(request, "error", "That user is already the bot owner.")
+                elif await bot.db.is_admin_user(uid):
+                    flash(request, "error", "That user is already an admin.")
+                else:
+                    granted_by = int(user["id"]) if user else None
+                    ok = await bot.db.add_admin_user(uid, granted_by)
+                    if ok:
+                        flash(request, "ok", f"Added <@{uid}> as an admin. They can access /admin-settings.")
+                    else:
+                        flash(request, "error", "Could not add admin (already exists?).")
+        elif action == "remove_admin":
+            raw = str(form.get("admin_user_id") or "").strip()
+            if not raw.isdigit():
+                flash(request, "error", "Enter a numeric Discord user ID.")
+            else:
+                uid = int(raw)
+                owner_ids = _owner_ids(bot)
+                if uid in owner_ids:
+                    flash(request, "error", "Cannot remove the bot owner from admins.")
+                elif await bot.db.remove_admin_user(uid):
+                    flash(request, "ok", f"Removed <@{uid}> from admins.")
+                else:
+                    flash(request, "error", "That user was not an admin.")
+        return RedirectResponse("/admin", status_code=303)
+
+    # --- shared admin settings page (owner + admins) ---
+
+    def _admin_settings_or_redirect(request: Request):
+        user = require_user(request)
+        if _need_login(user):
+            return _need_login(user)
+        bot = _bot(request)
+        if not _is_admin(request):
+            return HTMLResponse("You don't have access to this page.", status_code=403)
+        return None
+
+    @app.get("/admin-settings", response_class=HTMLResponse)
+    async def admin_settings_get(request: Request):
+        denied = _admin_settings_or_redirect(request)
+        if denied:
+            return denied
+        bot = _bot(request)
+        db = bot.db if bot is not None else None
+        servers = []
+        grants = []
+        subs = []
+        if bot is not None and db is not None:
+            owners = _owner_ids(bot)
+            for guild in bot.guilds:
+                access = await guild_access(db, guild.id, guild_owner_id=guild.owner_id, owner_ids=owners)
+                servers.append(
+                    {
+                        "id": guild.id,
+                        "name": guild.name,
+                        "access": access,
+                        "status": status_label(access),
+                        "renewal": format_renewal(access.renewal),
+                    }
+                )
+            servers.sort(key=lambda r: r["name"].lower())
+            grants = await db.list_premium_grants(active_only=True)
+            subs = [
+                s
+                for s in await db.list_subscriptions()
+                if s["status"] in {"active", "trialing", "past_due"}
+            ]
+        return render(
+            request,
+            "admin_settings.html",
+            servers=servers,
+            grants=grants,
+            stripe_subs=subs,
+            format_renewal=format_renewal,
+            contact_body=await load_site_page(db, CONTACT_KEY),
+            is_owner=bool(current_user(request) and int(current_user(request)["id"]) in _owner_ids(bot)),
+        )
+
+    @app.post("/admin-settings")
+    async def admin_settings_post(request: Request):
+        denied = _admin_settings_or_redirect(request)
+        if denied:
+            return denied
+        form = await _form(request)
+        bot = _bot(request)
+        if bot is None:
+            flash(request, "error", "The bot is not ready.")
+            return RedirectResponse("/admin-settings", status_code=303)
+        action = str(form.get("action") or "")
+        if action == "save_page":
             key = str(form.get("page_key") or "").strip()
             body = str(form.get("body") or "")
             if key != CONTACT_KEY:
                 flash(request, "error", "Unknown page.")
             elif not body.strip():
-                flash(request, "error", "That page cannot be empty. Paste the text you want to publish.")
+                flash(request, "error", "That page cannot be empty.")
             else:
                 await save_site_page(bot.db, key, body[:20000])
                 flash(request, "ok", "Contact Us page saved and published.")
-        return RedirectResponse("/admin", status_code=303)
+        elif action == "grant_guild":
+            raw = str(form.get("guild_id") or "").strip()
+            if not raw.isdigit():
+                flash(request, "error", "Enter a numeric guild ID.")
+            else:
+                expires = _parse_until(str(form.get("until") or ""))
+                note = str(form.get("note") or "").strip() or None
+                granted_by = int(current_user(request)["id"]) if current_user(request) else None
+                await bot.db.add_premium_grant(
+                    grant_type="guild",
+                    guild_id=int(raw),
+                    expires_at=expires,
+                    note=note,
+                    granted_by=granted_by,
+                )
+                flash(request, "ok", f"Granted Premium to guild {raw}.")
+        elif action == "revoke":
+            try:
+                grant_id = int(form.get("grant_id") or 0)
+            except ValueError:
+                grant_id = 0
+            if grant_id and await bot.db.revoke_premium_grant(grant_id):
+                flash(request, "ok", "Grant revoked.")
+            else:
+                flash(request, "error", "That grant was not found or was already revoked.")
+        return RedirectResponse("/admin-settings", status_code=303)
+

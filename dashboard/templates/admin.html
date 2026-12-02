@@ -234,6 +234,42 @@
   <p class="faint" style="margin-top:10px">{{ cancellation_policy }}</p>
 </div>
 <div class="uk-card card" style="margin-top:14px">
+  <h2>Admin users</h2>
+  <p class="faint">Grant other Discord users access to the shared admin settings page (/admin-settings). Admins can adjust settings that persist across updates, but cannot manage Stripe keys or premium grants by user (owner only).</p>
+  <form method="post" class="row" style="margin-top:12px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="add_admin">
+    <div class="field">
+      <label class="uk-form-label">Discord user ID</label>
+      <input class="uk-input" type="text" name="admin_user_id" inputmode="numeric" placeholder="e.g. 123456789012345678" required>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Add admin</button>
+  </form>
+  <div class="table-wrap" style="margin-top:12px">
+    <table class="uk-table uk-table-divider uk-table-hover table">
+      <tr><th>User ID</th><th>Added by</th><th>Added at</th><th></th></tr>
+      {% for a in admin_users %}
+        <tr>
+          <td data-label="User ID">@<{{ a.user_id }}>{{ a.user_id }}</td>
+          <td data-label="Added by" class="faint">{{ a.added_by }}</td>
+          <td data-label="Added at" class="faint">{{ format_renewal(a.added_at) }}</td>
+          <td data-label="">
+            <form method="post" onsubmit="return confirm('Remove admin access for <@{{ a.user_id }}>?')">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="action" value="remove_admin">
+              <input type="hidden" name="admin_user_id" value="{{ a.user_id }}">
+              <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      {% if not admin_users %}
+        <tr><td colspan="4" class="muted">No admins yet. Add one above.</td></tr>
+      {% endif %}
+    </table>
+  </div>
+</div>
+<div class="uk-card card" style="margin-top:14px">
   <h2>Contact page</h2>
   <p class="faint">This appears on the public Contact Us page (/contact). Use a line starting with # for a heading. Leave a blank line between paragraphs. Saving replaces the current published text.</p>
   <form method="post" style="margin-top:16px">

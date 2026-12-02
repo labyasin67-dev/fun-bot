@@ -243,6 +243,12 @@ CREATE TABLE IF NOT EXISTS owner_settings (
     updated_at REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS admin_users (
+    user_id INTEGER PRIMARY KEY,
+    added_by INTEGER NOT NULL,
+    added_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS customrole_settings (
     guild_id INTEGER PRIMARY KEY,
     enabled INTEGER NOT NULL DEFAULT 0,
@@ -2054,6 +2060,38 @@ class Database:
         cur = await self.db.execute("SELECT key, value FROM owner_settings")
         return {str(r["key"]): str(r["value"]) for r in await cur.fetchall()}
 
+    # --- admin users (shared admin access, stored in DB, survives updates) ---
+
+    async def add_admin_user(self, user_id: int, added_by: int) -> bool:
+        """Grant admin access to a user. Returns False if already an admin."""
+        import time
+        try:
+            await self.db.execute(
+                """
+                INSERT INTO admin_users (user_id, added_by, added_at) VALUES (?, ?, ?)
+                """,
+                (int(user_id), int(added_by), time.time()),
+            )
+            await self.db.commit()
+            return True
+        except Exception:
+            # UNIQUE constraint on user_id means they're already an admin
+            await self.db.rollback()
+            return False
+
+    async def remove_admin_user(self, user_id: int) -> bool:
+        """Revoke admin access. Returns False if user was not an admin."""
+        cur = await self.db.execute("DELETE FROM admin_users WHERE user_id = ?", (int(user_id),))
+        await self.db.commit()
+        return cur.rowcount > 0
+
+    async def list_admin_users(self) -> list[dict]:
+        cur = await self.db.execute("SELECT user_id, added_by, added_at FROM admin_users ORDER BY added_at DESC")
+        return [{"user_id": int(r["user_id"]), "added_by": int(r["added_by"]), "added_at": float(r["added_at"])} for r in await cur.fetchall()]
+
+    async def is_admin_user(self, user_id: int) -> bool:
+        cur = await self.db.execute("SELECT 1 FROM admin_users WHERE user_id = ?", (int(user_id),))
+        return cur.fetchone() is not None
 
 
 

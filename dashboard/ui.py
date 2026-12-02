@@ -123,6 +123,7 @@ def _nav_list(guild: Any, active: str | None, is_admin: bool, *, all_label: str)
     if is_admin:
         items.append(NavHeaderLi("Admin"))
         items.append(Li(A(_icon("admin"), Span("Admin"), href="/admin")))
+        items.append(Li(A(_icon("admin"), Span("Admin settings"), href="/admin-settings")))
     items.append(NavHeaderLi("Servers"))
     items.append(Li(A(_icon("servers"), Span(all_label), href="/servers")))
     return NavContainer(*items, cls=(NavT.secondary, "site-nav"))
@@ -141,6 +142,7 @@ def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, 
     right: list[Any] = [A("Pricing", href="/pricing", cls="top-link")]
     if is_admin:
         right.append(A("Admin", href="/admin", cls="top-link"))
+        right.append(A("Admin settings", href="/admin-settings", cls="top-link"))
     if user:
         chip: list[Any] = []
         if avatar_url:
