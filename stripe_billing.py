@@ -340,7 +340,10 @@ def create_checkout_session(
         "allow_promotion_codes": True,
     }
     if coupon:
+        # Stripe rejects discounts + allow_promotion_codes together, so a
+        # pre-applied coupon replaces the promo-code box for this session.
         kwargs["discounts"] = [{"coupon": str(coupon)}]
+        kwargs.pop("allow_promotion_codes", None)
     if plan_row["mode"] == "subscription":
         sub_data: dict[str, Any] = {"metadata": metadata}
         if trial and trial_available(plan_row["key"]):
@@ -677,3 +680,85 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                     clear_current_period_end=True,
                 )
         return
+
+
+# --- Promotion codes (customer-facing codes on top of coupons) ---------------
+
+def _promo_row(promo: Any, coupons: dict[str, dict] | None = None) -> dict:
+    if hasattr(promo, "to_dict"):
+        promo = promo.to_dict()
+    promo = dict(promo or {})
+    promotion = promo.get("promotion") or {}
+    coupon = promotion.get("coupon") or promo.get("coupon")
+    if isinstance(coupon, dict):
+        coupon_row = _coupon_row(coupon)
+    else:
+        coupon_row = (coupons or {}).get(str(coupon or "")) or {"id": str(coupon or "")}
+    return {
+        "id": str(promo.get("id") or ""),
+        "code": str(promo.get("code") or ""),
+        "active": bool(promo.get("active", True)),
+        "coupon_id": coupon_row.get("id", ""),
+        "percent_off": coupon_row.get("percent_off"),
+        "amount_off": coupon_row.get("amount_off"),
+        "duration": coupon_row.get("duration", ""),
+        "duration_in_months": coupon_row.get("duration_in_months"),
+        "max_redemptions": promo.get("max_redemptions"),
+        "times_redeemed": int(promo.get("times_redeemed") or 0),
+    }
+
+
+def list_promotion_codes(creds: StripeCredentials | None, limit: int = 100) -> list[dict]:
+    """Every promotion code in Stripe with its coupon terms, newest first."""
+    stripe = _stripe(creds)
+    try:
+        coupons: dict[str, dict] = {}
+        for c in (stripe.Coupon.list(limit=100).data or []):
+            row = _coupon_row(c)
+            raw = c.to_dict() if hasattr(c, "to_dict") else dict(c)
+            row["duration_in_months"] = raw.get("duration_in_months")
+            coupons[row["id"]] = row
+        page = stripe.PromotionCode.list(limit=int(limit))
+        return [_promo_row(p, coupons) for p in (page.data or [])]
+    except Exception:
+        log.exception("Could not list Stripe promotion codes")
+        return []
+
+
+def create_promotion_code(
+    creds: StripeCredentials | None,
+    *,
+    code: str,
+    percent_off: float,
+    duration: str = "once",
+    duration_in_months: int | None = None,
+    max_redemptions: int | None = None,
+) -> dict:
+    """Create a percent-off coupon (id = code) plus a customer-facing promo code."""
+    from coupons import normalize_coupon_code
+
+    wanted = normalize_coupon_code(code)
+    if not wanted:
+        raise ValueError("Enter a code.")
+    if not wanted.replace("-", "").isalnum():
+        raise ValueError("Codes can only use letters, numbers and dashes.")
+    pct = float(percent_off)
+    if not 0 < pct <= 100:
+        raise ValueError("Percent off must be between 1 and 100.")
+    if duration not in {"once", "repeating", "forever"}:
+        raise ValueError("Duration must be once, repeating or forever.")
+    stripe = _stripe(creds)
+    coupon_kwargs: dict[str, Any] = {"id": wanted, "name": f"{pct:g}% off", "percent_off": pct, "duration": duration}
+    if duration == "repeating":
+        if not duration_in_months or int(duration_in_months) < 1:
+            raise ValueError("Repeating coupons need a number of months.")
+        coupon_kwargs["duration_in_months"] = int(duration_in_months)
+    try:
+        coupon = stripe.Coupon.retrieve(wanted)
+    except Exception:
+        coupon = stripe.Coupon.create(**coupon_kwargs)
+    promo_kwargs: dict[str, Any] = {"code": wanted, "promotion": {"type": "coupon", "coupon": str(coupon.id)}}
+    if max_redemptions:
+        promo_kwargs["max_redemptions"] = int(max_redemptions)
+    promo = stripe.PromotionCode.create(**promo_kwargs)
+    return _promo_row(promo, {str(coupon.id): {**_coupon_row(coupon), "duration_in_months": coupon_kwargs.get("duration_in_months")}})
