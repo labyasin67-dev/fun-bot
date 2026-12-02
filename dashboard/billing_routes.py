@@ -191,7 +191,7 @@ def register_billing_routes(app) -> None:
         require_user,
     )
 
-    def _is_admin(request: Request) -> bool:
+    async def _is_admin(request: Request) -> bool:
         user = current_user(request)
         if not user:
             return False
@@ -563,17 +563,17 @@ def register_billing_routes(app) -> None:
             return JSONResponse({"error": "handler failed"}, status_code=500)
         return JSONResponse({"received": True})
 
-    def _admin_or_redirect(request: Request):
+    async def _admin_or_redirect(request: Request):
         user = require_user(request)
         if _need_login(user):
             return _need_login(user)
-        if not _is_admin(request):
+        if not await _is_admin(request):
             return HTMLResponse("You don't have access to this page.", status_code=403)
         return None
 
     @app.get("/admin", response_class=HTMLResponse)
     async def admin_get(request: Request):
-        denied = _admin_or_redirect(request)
+        denied = await _admin_or_redirect(request)
         if denied:
             return denied
         bot = _bot(request)
@@ -641,7 +641,7 @@ def register_billing_routes(app) -> None:
 
     @app.post("/admin")
     async def admin_post(request: Request):
-        denied = _admin_or_redirect(request)
+        denied = await _admin_or_redirect(request)
         if denied:
             return denied
         form = await _form(request)
@@ -828,18 +828,18 @@ def register_billing_routes(app) -> None:
 
     # --- shared admin settings page (owner + admins) ---
 
-    def _admin_settings_or_redirect(request: Request):
+    async def _admin_settings_or_redirect(request: Request):
         user = require_user(request)
         if _need_login(user):
             return _need_login(user)
         bot = _bot(request)
-        if not _is_admin(request):
+        if not await _is_admin(request):
             return HTMLResponse("You don't have access to this page.", status_code=403)
         return None
 
     @app.get("/admin-settings", response_class=HTMLResponse)
     async def admin_settings_get(request: Request):
-        denied = _admin_settings_or_redirect(request)
+        denied = await _admin_settings_or_redirect(request)
         if denied:
             return denied
         bot = _bot(request)
@@ -880,7 +880,7 @@ def register_billing_routes(app) -> None:
 
     @app.post("/admin-settings")
     async def admin_settings_post(request: Request):
-        denied = _admin_settings_or_redirect(request)
+        denied = await _admin_settings_or_redirect(request)
         if denied:
             return denied
         form = await _form(request)
