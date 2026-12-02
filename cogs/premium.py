@@ -11,11 +11,13 @@ from discord.ext import commands
 
 from premium import (
     CREDIT,
+    PLAN_KEYS,
     PremiumRequired,
     command_is_exempt,
     format_renewal,
     guild_access,
     owner_ids_from_env,
+    plan_price_text,
     premium_needed_message,
     premium_required,
     status_label,
@@ -196,7 +198,7 @@ class Premium(commands.Cog):
                 f"Secret key: `{mask_secret(creds.secret_key)}`",
                 f"Webhook secret: `{mask_secret(creds.webhook_secret) if creds.webhook_secret else '— not set —'}`",
                 f"Account: `{creds.account_id or '— run Test connection in /admin —'}` {creds.account_email or ''}".strip(),
-                f"Prices: Monthly / Yearly / Lifetime are ensured from Owner Settings on startup.",
+                "Prices: " + " · ".join(plan_price_text(k) for k in PLAN_KEYS) + ".",
             ]
             color = SUCCESS
         e = make_embed("Stripe connection", "\n".join(lines), color=color)

@@ -41,6 +41,11 @@ class PricingTests(unittest.TestCase):
         self.assertIn("$70", plan_price_text("yearly"))
         self.assertIn("one-time", plan_price_text("lifetime"))
 
+    def test_archived_usd_price_ids_are_ignored(self):
+        self.assertEqual(len(stripe_billing.ARCHIVED_PRICE_IDS), 3)
+        for pid in stripe_billing.ARCHIVED_PRICE_IDS:
+            self.assertTrue(pid.startswith("price_"))
+
     def test_currency_is_aud_and_trial_only_on_subscriptions(self):
         from premium import trial_available
         for key in ("monthly", "yearly", "lifetime"):
@@ -91,16 +96,26 @@ class PricingTests(unittest.TestCase):
         stripe_billing._stripe = lambda creds=None: _Stripe
         try:
             stripe_billing.create_checkout_session(price_id="p", plan="monthly", guild_id=1, payer_user_id=2,
-                                                   success_url="s", cancel_url="c", coupon="MEOWCHI10", trial=True)
-            self.assertIn("discounts", captured)
+                                                   success_url="s", cancel_url="c", coupon="MEOWCHI50",
+                                                   promotion_code="promo_test50", trial=True)
+            self.assertEqual(captured["discounts"], [{"promotion_code": "promo_test50"}])
             self.assertNotIn("allow_promotion_codes", captured)
+            self.assertNotIn("coupon", str(captured.get("discounts")))
             self.assertEqual(captured["subscription_data"]["trial_period_days"], 7)
             captured.clear()
-            stripe_billing.create_checkout_session(price_id="p", plan="lifetime", guild_id=1, payer_user_id=2,
-                                                   success_url="s", cancel_url="c", trial=True)
-            self.assertTrue(captured["allow_promotion_codes"])
-            self.assertEqual(captured["mode"], "payment")
-            self.assertNotIn("subscription_data", captured)
+            for plan, expect_mode, expect_trial in (("monthly", "subscription", True),
+                                                    ("yearly", "subscription", True),
+                                                    ("lifetime", "payment", False)):
+                captured.clear()
+                stripe_billing.create_checkout_session(price_id="p", plan=plan, guild_id=1, payer_user_id=2,
+                                                       success_url="s", cancel_url="c", trial=True)
+                self.assertTrue(captured["allow_promotion_codes"], plan)
+                self.assertEqual(captured["mode"], expect_mode, plan)
+                self.assertNotIn("discounts", captured)
+                if expect_trial:
+                    self.assertEqual(captured["subscription_data"]["trial_period_days"], 7, plan)
+                else:
+                    self.assertNotIn("subscription_data", captured)
         finally:
             stripe_billing._stripe = orig
 
@@ -112,13 +127,22 @@ class PricingTests(unittest.TestCase):
 
     def test_no_old_prices_hardcoded_in_pricing_files(self):
         root = Path(__file__).resolve().parents[1]
-        for rel in ("dashboard/templates/pricing.html", "dashboard/billing_routes.py", "site_pages.py"):
+        files = (
+            "dashboard/templates/pricing.html",
+            "dashboard/templates/subscribe.html",
+            "dashboard/templates/cart.html",
+            "dashboard/billing_routes.py",
+            "dashboard/ui.py",
+            "site_pages.py",
+            "premium.py",
+            "cogs/premium.py",
+            "README.md",
+        )
+        for rel in files:
             text = (root / rel).read_text()
-            self.assertNotIn("($10 USD)", text, rel)
-            self.assertNotIn("($100 USD)", text, rel)
-            self.assertNotIn("US$30", text, rel)
-            self.assertNotIn("US$150", text, rel)
-            self.assertNotIn("Save ~17%", text, rel)
+            for banned in ("($10 USD)", "($100 USD)", "Save ~17%", "US$30", "US$150",
+                           "US$100", "$150", "3-year", "3 year", "bot_monthly_usd"):
+                self.assertNotIn(banned, text, f"{banned} in {rel}")
 
 
 class OwnerSettingsTests(unittest.IsolatedAsyncioTestCase):

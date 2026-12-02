@@ -58,6 +58,14 @@ OWNER_PUBLISHABLE_KEY = "stripe_publishable_key"
 OWNER_PRICE_MONTHLY = "stripe_price_monthly"
 OWNER_PRICE_YEARLY = "stripe_price_yearly"
 OWNER_PRICE_LIFETIME = "stripe_price_lifetime"
+
+# Retired USD prices on Meowchi Premium. Left in Stripe (archived, not
+# deleted) so any historical invoices stay intact. Never charge these again.
+ARCHIVED_PRICE_IDS = frozenset({
+    "price_1UhqtOHmPqOq5ldriHNPRXin",  # US$30 / month
+    "price_1UhqquHmPqOq5ldr5hDK8QbQ",  # US$100 / year
+    "price_1UhqwYHmPqOq5ldrsEJImSYm",  # US$150 / 3 years
+})
 OWNER_ACCOUNT_ID = "stripe_account_id"
 OWNER_ACCOUNT_EMAIL = "stripe_account_email"
 OWNER_ACCOUNT_COUNTRY = "stripe_account_country"
@@ -254,7 +262,7 @@ def ensure_stripe_prices(creds: StripeCredentials | None = None) -> dict[str, st
             out[plan_key] = str(found_data[0].id)
             continue
         override = (overrides.get(plan_key) or "").strip()
-        if override:
+        if override and override not in ARCHIVED_PRICE_IDS:
             out[plan_key] = override
             continue
         out[plan_key] = _lookup_or_create_price(
@@ -306,14 +314,16 @@ def create_checkout_session(
     success_url: str,
     cancel_url: str,
     coupon: str | None = None,
+    promotion_code: str | None = None,
     trial: bool = False,
 ) -> str:
     """Create a Checkout Session. Monthly/Yearly = subscription, Lifetime = one-time payment.
 
-    coupon: a Stripe coupon id/code already validated against Stripe (see
-        billing_routes._resolve_coupon). It is pre-applied via discounts AND
-        the buyer can still type a Stripe promo code at checkout because
-        allow_promotion_codes is always on.
+    coupon: customer-facing code already validated (see
+        billing_routes._resolve_coupon). If a matching promotion code exists,
+        it is pre-applied as discounts=[{promotion_code}] so use limits count.
+        Stripe forbids combining discounts with allow_promotion_codes, so the
+        promo-code box is only shown when nothing was pre-applied.
     trial: start Monthly/Yearly with a TRIAL_DAYS free trial. Lifetime never
         gets a trial (one-time payment), even if trial=True is passed.
     """
@@ -335,15 +345,14 @@ def create_checkout_session(
         "cancel_url": cancel_url,
         "client_reference_id": str(guild_id),
         "metadata": metadata,
-        # Coupons live in Stripe: the buyer can type a promo code on Stripe's
-        # checkout page even when we did not pre-apply one from our site.
-        "allow_promotion_codes": True,
     }
-    if coupon:
-        # Stripe rejects discounts + allow_promotion_codes together, so a
-        # pre-applied coupon replaces the promo-code box for this session.
-        kwargs["discounts"] = [{"coupon": str(coupon)}]
-        kwargs.pop("allow_promotion_codes", None)
+    # Stripe rejects discounts + allow_promotion_codes in the same session.
+    # Pre-apply a promotion code (so max_redemptions counts) when the buyer
+    # already entered one on our site; otherwise leave the Checkout promo box on.
+    if promotion_code:
+        kwargs["discounts"] = [{"promotion_code": str(promotion_code)}]
+    else:
+        kwargs["allow_promotion_codes"] = True
     if plan_row["mode"] == "subscription":
         sub_data: dict[str, Any] = {"metadata": metadata}
         if trial and trial_available(plan_row["key"]):
@@ -390,6 +399,37 @@ def get_coupon(creds: StripeCredentials | None, code: str) -> dict | None:
     try:
         return _coupon_row(stripe.Coupon.retrieve(wanted))
     except Exception:
+        return None
+
+
+def get_promotion_code(creds: StripeCredentials | None, code: str) -> dict | None:
+    """Look up a customer-facing promotion code and its coupon terms."""
+    from coupons import normalize_coupon_code
+
+    wanted = normalize_coupon_code(code)
+    if not wanted:
+        return None
+    stripe = _stripe(creds)
+    try:
+        page = stripe.PromotionCode.list(code=wanted, active=True, limit=1)
+        data = list(page.data or [])
+        if not data:
+            return None
+        # Expand coupon terms so the cart can show the discount.
+        promo = data[0]
+        promotion = promo.get("promotion") if not hasattr(promo, "to_dict") else (promo.to_dict().get("promotion") or {})
+        if hasattr(promo, "to_dict"):
+            promotion = promo.to_dict().get("promotion") or {}
+        coupon_id = promotion.get("coupon") if isinstance(promotion, dict) else None
+        coupons = {}
+        if coupon_id:
+            try:
+                coupons[str(coupon_id)] = _coupon_row(stripe.Coupon.retrieve(str(coupon_id)))
+            except Exception:
+                pass
+        return _promo_row(promo, coupons)
+    except Exception:
+        log.exception("Could not look up promotion code %s", wanted)
         return None
 
 
