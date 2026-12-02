@@ -63,6 +63,47 @@ class PricingTests(unittest.TestCase):
         out = str(ui.pricing(plans=PLANS, payments_ready=True, trial_days=7, cancellation_policy="x", logged_in=False))
         self.assertIn("/login?next=", out)
 
+    def test_coupon_manager_is_fasthtml(self):
+        import fasthtml.common as fh
+        if not hasattr(fh, "to_xml") or not isinstance(fh.to_xml(fh.Div("x")), str):
+            self.skipTest("FastHTML is stubbed in this runner")
+        from dashboard import ui
+        promos = [{"code": "MEOWCHI10", "percent_off": 10.0, "duration": "once", "max_redemptions": None, "times_redeemed": 0, "active": True}]
+        html = str(ui.coupon_manager(promos=promos, csrf_token="t"))
+        for needle in ("MEOWCHI10", "10%", "First payment", 'action="/admin/coupons"', 'name="max_redemptions"', 'name="duration"'):
+            self.assertIn(needle, html)
+
+    def test_checkout_coupon_disables_promo_box(self):
+        captured = {}
+
+        class _Sess:
+            url = "https://checkout.example"
+
+        class _Stripe:
+            class checkout:
+                class Session:
+                    @staticmethod
+                    def create(**kw):
+                        captured.update(kw)
+                        return _Sess()
+
+        orig = stripe_billing._stripe
+        stripe_billing._stripe = lambda creds=None: _Stripe
+        try:
+            stripe_billing.create_checkout_session(price_id="p", plan="monthly", guild_id=1, payer_user_id=2,
+                                                   success_url="s", cancel_url="c", coupon="MEOWCHI10", trial=True)
+            self.assertIn("discounts", captured)
+            self.assertNotIn("allow_promotion_codes", captured)
+            self.assertEqual(captured["subscription_data"]["trial_period_days"], 7)
+            captured.clear()
+            stripe_billing.create_checkout_session(price_id="p", plan="lifetime", guild_id=1, payer_user_id=2,
+                                                   success_url="s", cancel_url="c", trial=True)
+            self.assertTrue(captured["allow_promotion_codes"])
+            self.assertEqual(captured["mode"], "payment")
+            self.assertNotIn("subscription_data", captured)
+        finally:
+            stripe_billing._stripe = orig
+
     def test_mask_never_reveals_full_secret(self):
         masked = stripe_billing.mask_secret("sk_live_abcdefgh1234")
         self.assertNotIn("abcdefgh", masked)

@@ -839,6 +839,52 @@ def register_billing_routes(app) -> None:
             return HTMLResponse("You don't have access to this page.", status_code=403)
         return None
 
+    @app.get("/admin/coupons", response_class=HTMLResponse)
+    async def admin_coupons_get(request: Request):
+        denied = await _admin_or_redirect(request)
+        if denied:
+            return denied
+        from stripe_billing import list_promotion_codes
+
+        bot = _bot(request)
+        creds = await load_stripe_credentials(bot.db if bot is not None else None)
+        promos = await asyncio.to_thread(list_promotion_codes, creds) if creds is not None else []
+        return render(request, "coupons.html", promos=promos, stripe_ready=creds is not None)
+
+    @app.post("/admin/coupons")
+    async def admin_coupons_post(request: Request):
+        denied = await _admin_or_redirect(request)
+        if denied:
+            return denied
+        from stripe_billing import create_promotion_code
+
+        form = await _form(request)
+        bot = _bot(request)
+        creds = await load_stripe_credentials(bot.db if bot is not None else None)
+        if creds is None:
+            flash(request, "error", "Connect Stripe first.")
+            return RedirectResponse("/admin/coupons", status_code=303)
+
+        def _int(name: str) -> int | None:
+            raw = str(form.get(name) or "").strip()
+            return int(raw) if raw.isdigit() else None
+
+        try:
+            promo = await asyncio.to_thread(
+                create_promotion_code,
+                creds,
+                code=str(form.get("code") or ""),
+                percent_off=float(str(form.get("percent_off") or "0") or 0),
+                duration=str(form.get("duration") or "once"),
+                duration_in_months=_int("duration_in_months"),
+                max_redemptions=_int("max_redemptions"),
+            )
+        except Exception as exc:
+            flash(request, "error", f"Could not create the code: {exc}")
+        else:
+            flash(request, "ok", f"Code {promo['code']} created in Stripe.")
+        return RedirectResponse("/admin/coupons", status_code=303)
+
     @app.get("/admin-settings", response_class=HTMLResponse)
     async def admin_settings_get(request: Request):
         denied = await _admin_settings_or_redirect(request)

@@ -29,6 +29,14 @@ from fasthtml.common import (
     Strong,
     Summary,
     Ul,
+    Select,
+    Option,
+    Table,
+    Thead,
+    Tbody,
+    Tr,
+    Th,
+    Td,
     to_xml,
 )
 from markupsafe import Markup
@@ -51,7 +59,7 @@ from monsterui.all import (
     UkIcon,
 )
 
-CSS_VERSION = "fh4"
+CSS_VERSION = "fh5"
 
 # (group, [(active key, label, path under /servers/{id})])
 NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
@@ -125,6 +133,7 @@ def _nav_list(guild: Any, active: str | None, is_admin: bool, *, all_label: str)
         items.append(NavHeaderLi("Admin"))
         items.append(Li(A(_icon("admin"), Span("Admin"), href="/admin")))
         items.append(Li(A(_icon("admin"), Span("Admin settings"), href="/admin-settings")))
+        items.append(Li(A(_icon("billing"), Span("Coupons"), href="/admin/coupons")))
     items.append(NavHeaderLi("Servers"))
     items.append(Li(A(_icon("servers"), Span(all_label), href="/servers")))
     return NavContainer(*items, cls=(NavT.secondary, "site-nav"))
@@ -144,6 +153,7 @@ def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, 
     if is_admin:
         right.append(A("Admin", href="/admin", cls="top-link"))
         right.append(A("Admin settings", href="/admin-settings", cls="top-link"))
+        right.append(A("Coupons", href="/admin/coupons", cls="top-link"))
     if user:
         chip: list[Any] = []
         if avatar_url:
@@ -403,6 +413,71 @@ def pricing(plans: dict, payments_ready: bool = True, trial_days: int = 7, cance
     return _html(Div(head_, cards, notice, faq, links, cls="pricing-x"))
 
 
+# ---------- admin coupon manager (FastHTML + MonsterUI only) ----------
+
+def _duration_text(row: dict) -> str:
+    d = row.get("duration") or ""
+    if d == "repeating" and row.get("duration_in_months"):
+        return f"{row['duration_in_months']} months"
+    return {"once": "First payment", "forever": "Forever"}.get(d, d or "—")
+
+
+def coupon_manager(promos: list[dict], csrf_token: str = "", stripe_ready: bool = True) -> Markup:
+    """Admin-only coupons page: create a coupon + promo code, list existing codes."""
+    field = lambda label, control, hint=None: Div(  # noqa: E731
+        Span(label, cls="cm-label"), control, Span(hint, cls="cm-hint") if hint else None, cls="cm-field"
+    )
+    form = Form(
+        Input(type="hidden", name="csrf_token", value=csrf_token),
+        Grid(
+            field("Code", Input(name="code", required=True, placeholder="SUMMER20", pattern="[A-Za-z0-9-]+", cls="uk-input")),
+            field("Percent off", Input(name="percent_off", type="number", min="1", max="100", step="1", required=True, placeholder="20", cls="uk-input")),
+            field(
+                "Duration",
+                Select(
+                    Option("Once (first payment)", value="once"),
+                    Option("Repeating (months)", value="repeating"),
+                    Option("Forever", value="forever"),
+                    name="duration",
+                    cls="uk-select",
+                ),
+            ),
+            field("Months", Input(name="duration_in_months", type="number", min="1", placeholder="3", cls="uk-input"), "Only for repeating"),
+            field("Max redemptions", Input(name="max_redemptions", type="number", min="1", placeholder="Unlimited", cls="uk-input"), "Optional"),
+            cols_sm=1, cols_md=2, cols_lg=5, cols_xl=5, gap=3,
+        ),
+        Div(Button("Create code", type="submit", cls=(ButtonT.primary, "cm-btn"), disabled=not stripe_ready), cls="cm-actions"),
+        method="post",
+        action="/admin/coupons",
+        cls="cm-form",
+    )
+    if promos:
+        rows = [
+            Tr(
+                Td(Code(p["code"], cls="cm-code")),
+                Td(f"{p['percent_off']:g}%" if p.get("percent_off") is not None else (f"${(p.get('amount_off') or 0) / 100:.2f}")),
+                Td(_duration_text(p)),
+                Td(f"{p['times_redeemed']} / {p['max_redemptions']}" if p.get("max_redemptions") else f"{p['times_redeemed']} / ∞"),
+                Td(Label("Active", cls=(LabelT.primary,)) if p.get("active") else Span("Inactive", cls="muted")),
+            )
+            for p in promos
+        ]
+        listing: Any = Div(
+            Table(Thead(Tr(Th("Code"), Th("Discount"), Th("Applies to"), Th("Used"), Th("Status"))), Tbody(*rows), cls="uk-table uk-table-divider cm-table"),
+            cls="table-wrap",
+        )
+    else:
+        listing = P("No promotion codes yet.", cls="muted")
+    return _html(
+        Div(
+            Div(H1("Coupons", cls="page-title"), P("Create Stripe coupons with a customer-facing code. Buyers type the code in the site cart or on Stripe Checkout.", cls="lede"), cls="cm-head"),
+            Card(H3("New code", cls="cm-title"), form, cls="cm-card") if stripe_ready else Alert("Connect Stripe in Admin first.", cls=AlertT.warning),
+            Card(H3("Existing codes", cls="cm-title"), listing, cls="cm-card"),
+            cls="coupons-x",
+        )
+    )
+
+
 class _UI:
     """Namespace exposed to Jinja as `ui`."""
 
@@ -419,6 +494,7 @@ class _UI:
     stat = staticmethod(stat)
     cat_icon = staticmethod(cat_icon)
     pricing = staticmethod(pricing)
+    coupon_manager = staticmethod(coupon_manager)
 
 
 def install(env: Any) -> None:
