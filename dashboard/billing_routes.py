@@ -38,6 +38,7 @@ from stripe_billing import (
     create_coupon as stripe_create_coupon,
     create_portal_session,
     get_coupon as stripe_get_coupon,
+    get_promotion_code as stripe_get_promotion_code,
     list_coupons as stripe_list_coupons,
     ensure_stripe_prices,
     handle_stripe_event,
@@ -147,7 +148,12 @@ def _cart_view(request: Request) -> dict:
 
 
 async def _resolve_coupon(request: Request, bot, code: str | None) -> dict | None:
-    """Validate a buyer-typed coupon code against Stripe (MEOWCHI100 works offline)."""
+    """Validate a buyer-typed code against Stripe promotion codes (then coupons).
+
+    The returned dict includes ``promotion_code`` (the promo_… id) when a
+    customer-facing promotion code exists, so Checkout can apply it with
+    discounts=[{promotion_code}] and the use limit is counted.
+    """
     from coupons import meowchi100_coupon, normalize_coupon_code
 
     wanted = normalize_coupon_code(code)
@@ -157,21 +163,30 @@ async def _resolve_coupon(request: Request, bot, code: str | None) -> dict | Non
         creds = await load_stripe_credentials(getattr(bot, "db", None) if bot is not None else None)
     except Exception:
         creds = None
+    if creds is not None:
+        try:
+            promo = await asyncio.to_thread(stripe_get_promotion_code, creds, wanted)
+            if promo:
+                return {
+                    "id": promo.get("coupon_id") or wanted,
+                    "code": promo.get("code") or wanted,
+                    "percent_off": promo.get("percent_off"),
+                    "amount_off": promo.get("amount_off"),
+                    "duration": promo.get("duration"),
+                    "valid": bool(promo.get("active", True)),
+                    "promotion_code": promo.get("id"),
+                }
+        except Exception:
+            pass
+        try:
+            found = await asyncio.to_thread(stripe_get_coupon, creds, wanted)
+            if found:
+                return found
+        except Exception:
+            pass
     if wanted == "MEOWCHI100":
-        if creds is not None:
-            try:
-                found = await asyncio.to_thread(stripe_get_coupon, creds, wanted)
-                if found:
-                    return found
-            except Exception:
-                pass
         return meowchi100_coupon()
-    if creds is None:
-        return None
-    try:
-        return await asyncio.to_thread(stripe_get_coupon, creds, wanted)
-    except Exception:
-        return None
+    return None
 
 
 def register_billing_routes(app) -> None:
@@ -373,7 +388,8 @@ def register_billing_routes(app) -> None:
                 payer_user_id=int(user["id"]),
                 success_url=f"{base}/billing/success?session_id={{CHECKOUT_SESSION_ID}}",
                 cancel_url=f"{base}/billing/cancel",
-                coupon=(coupon or {}).get("id") if coupon else None,
+                coupon=(coupon or {}).get("code") or (coupon or {}).get("id") if coupon else None,
+                promotion_code=(coupon or {}).get("promotion_code") if coupon else None,
                 trial=bool(item["trial"]) and trial_available(plan),
             )
         except Exception:
@@ -472,7 +488,8 @@ def register_billing_routes(app) -> None:
                 payer_user_id=int(user["id"]),
                 success_url=f"{base}/billing/success?session_id={{CHECKOUT_SESSION_ID}}",
                 cancel_url=f"{base}/billing/cancel",
-                coupon=(coupon or {}).get("id") if coupon else None,
+                coupon=(coupon or {}).get("code") or (coupon or {}).get("id") if coupon else None,
+                promotion_code=(coupon or {}).get("promotion_code") if coupon else None,
                 trial=want_trial,
             )
         except Exception:
