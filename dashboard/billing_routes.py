@@ -545,6 +545,7 @@ def register_billing_routes(app) -> None:
         return RedirectResponse(url, status_code=303)
 
     @app.post("/stripe/webhook")
+    @app.post("/api/stripe/webhook")  # the URL registered in the Stripe Dashboard
     async def stripe_webhook(request: Request):
         payload = await request.body()
         signature = request.headers.get("stripe-signature", "")
