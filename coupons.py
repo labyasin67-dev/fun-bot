@@ -14,7 +14,20 @@ Stripe yet, ``stripe_billing.ensure_meowchi100_coupon`` creates it.
 
 from __future__ import annotations
 
+import secrets
+
 from premium import COUPON_MEOWCHI100, COUPON_MEOWCHI100_PERCENT_OFF
+
+
+# Uppercase letters + digits, no lookalikes (0/O, 1/I, S/Z).
+PROMO_CODE_ALPHABET = "ABCDEFGHJKLMNPQRTUVWXY23456789"
+PROMO_CODE_LENGTH = 14
+
+
+def generate_promo_code(length: int = PROMO_CODE_LENGTH) -> str:
+    """Random unguessable customer-facing code, e.g. 7K4QX9M2PLRT style."""
+    n = max(12, int(length or PROMO_CODE_LENGTH))
+    return "".join(secrets.choice(PROMO_CODE_ALPHABET) for _ in range(n))
 
 
 def normalize_coupon_code(code: str | None) -> str:

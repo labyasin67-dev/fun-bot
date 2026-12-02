@@ -204,7 +204,7 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="muted">No coupons in Stripe yet. MEOWCHI100 (100% off, once) is created automatically the first time someone uses it.</p>
+  <p class="muted">No coupons in Stripe yet. Create one on the Coupons page. Codes are random and unguessable by default.</p>
   {% endif %}
   <form method="post" style="margin-top:12px">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -218,7 +218,7 @@
       <input class="uk-input" type="number" name="coupon_percent" min="1" max="100" placeholder="10" style="max-width:140px">
     </div>
     <div class="field">
-      <label class="uk-form-label">Amount off in USD (e.g. 5.00)</label>
+      <label class="uk-form-label">Amount off in AUD (e.g. 5.00)</label>
       <input class="uk-input" type="number" name="coupon_amount" min="0.01" step="0.01" placeholder="5.00" style="max-width:140px">
     </div>
     <div class="field">

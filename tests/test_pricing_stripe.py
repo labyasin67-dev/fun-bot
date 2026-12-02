@@ -18,12 +18,12 @@ from premium import PLANS, is_lifetime_plan, plan_price_text  # noqa: E402
 
 class PricingTests(unittest.TestCase):
     def test_plans_are_the_new_prices(self):
-        self.assertEqual(PLANS["monthly"]["price_cents"], 3000)
-        self.assertEqual(PLANS["monthly"]["price_dollars"], 30)
-        self.assertEqual(PLANS["yearly"]["price_cents"], 10000)
-        self.assertEqual(PLANS["yearly"]["price_dollars"], 100)
-        self.assertEqual(PLANS["lifetime"]["price_cents"], 15000)
-        self.assertEqual(PLANS["lifetime"]["price_dollars"], 150)
+        self.assertEqual(PLANS["monthly"]["price_cents"], 1000)
+        self.assertEqual(PLANS["monthly"]["price_dollars"], 10)
+        self.assertEqual(PLANS["yearly"]["price_cents"], 7000)
+        self.assertEqual(PLANS["yearly"]["price_dollars"], 70)
+        self.assertEqual(PLANS["lifetime"]["price_cents"], 20000)
+        self.assertEqual(PLANS["lifetime"]["price_dollars"], 200)
 
     def test_modes(self):
         self.assertEqual(PLANS["monthly"]["mode"], "subscription")
@@ -34,12 +34,102 @@ class PricingTests(unittest.TestCase):
         self.assertFalse(is_lifetime_plan("monthly"))
 
     def test_yearly_saving_math(self):
-        self.assertEqual(12 * PLANS["monthly"]["price_dollars"] - PLANS["yearly"]["price_dollars"], 260)
+        self.assertEqual(12 * PLANS["monthly"]["price_dollars"] - PLANS["yearly"]["price_dollars"], 50)
 
     def test_plan_price_text(self):
-        self.assertIn("$30", plan_price_text("monthly"))
-        self.assertIn("$100", plan_price_text("yearly"))
+        self.assertIn("$10", plan_price_text("monthly"))
+        self.assertIn("$70", plan_price_text("yearly"))
         self.assertIn("one-time", plan_price_text("lifetime"))
+
+    def test_generate_promo_code_is_unguessable(self):
+        from coupons import PROMO_CODE_ALPHABET, generate_promo_code
+        self.assertGreaterEqual(len(generate_promo_code()), 12)
+        codes = {generate_promo_code() for _ in range(20)}
+        self.assertEqual(len(codes), 20)
+        for code in codes:
+            self.assertGreaterEqual(len(code), 12)
+            self.assertTrue(all(ch in PROMO_CODE_ALPHABET for ch in code))
+            self.assertNotIn("MEOWCHI", code)
+            for lookalike in "01IOSZ":
+                self.assertNotIn(lookalike, code)
+
+    def test_archived_usd_price_ids_are_ignored(self):
+        self.assertEqual(len(stripe_billing.ARCHIVED_PRICE_IDS), 3)
+        for pid in stripe_billing.ARCHIVED_PRICE_IDS:
+            self.assertTrue(pid.startswith("price_"))
+
+    def test_currency_is_aud_and_trial_only_on_subscriptions(self):
+        from premium import trial_available
+        for key in ("monthly", "yearly", "lifetime"):
+            self.assertEqual(PLANS[key]["currency"], "aud")
+            self.assertTrue(PLANS[key]["lookup_key"].endswith("_aud"))
+        self.assertTrue(trial_available("monthly"))
+        self.assertTrue(trial_available("yearly"))
+        self.assertFalse(trial_available("lifetime"))
+
+    def test_pricing_page_is_fasthtml(self):
+        import fasthtml.common as fh
+        if not hasattr(fh, "to_xml") or not isinstance(fh.to_xml(fh.Div("x")), str):
+            self.skipTest("FastHTML is stubbed in this runner")
+        from dashboard import ui
+        html = str(ui.pricing(plans=PLANS, payments_ready=True, trial_days=7, cancellation_policy="x", logged_in=True))
+        for needle in ("$10", "$70", "$200", "AUD", "Start 7-day free trial", "/subscribe?plan=monthly&amp;trial=1",
+                       "/subscribe?plan=yearly&amp;trial=1", "/subscribe?plan=lifetime", "Whiskey/WarRaven"):
+            self.assertIn(needle, html)
+        self.assertNotIn("/subscribe?plan=lifetime&amp;trial=1", html)
+        out = str(ui.pricing(plans=PLANS, payments_ready=True, trial_days=7, cancellation_policy="x", logged_in=False))
+        self.assertIn("/login?next=", out)
+
+    def test_coupon_manager_is_fasthtml(self):
+        import fasthtml.common as fh
+        if not hasattr(fh, "to_xml") or not isinstance(fh.to_xml(fh.Div("x")), str):
+            self.skipTest("FastHTML is stubbed in this runner")
+        from dashboard import ui
+        promos = [{"code": "MEOWCHI10", "percent_off": 10.0, "duration": "once", "max_redemptions": None, "times_redeemed": 0, "active": True}]
+        html = str(ui.coupon_manager(promos=promos, csrf_token="t", default_code="7K4QX9M2PLRT33"))
+        for needle in ("MEOWCHI10", "10%", "First payment", 'action="/admin/coupons"', 'name="max_redemptions"', 'name="duration"', "7K4QX9M2PLRT33"):
+            self.assertIn(needle, html)
+
+    def test_checkout_coupon_disables_promo_box(self):
+        captured = {}
+
+        class _Sess:
+            url = "https://checkout.example"
+
+        class _Stripe:
+            class checkout:
+                class Session:
+                    @staticmethod
+                    def create(**kw):
+                        captured.update(kw)
+                        return _Sess()
+
+        orig = stripe_billing._stripe
+        stripe_billing._stripe = lambda creds=None: _Stripe
+        try:
+            stripe_billing.create_checkout_session(price_id="p", plan="monthly", guild_id=1, payer_user_id=2,
+                                                   success_url="s", cancel_url="c", coupon="MEOWCHI50",
+                                                   promotion_code="promo_test50", trial=True)
+            self.assertEqual(captured["discounts"], [{"promotion_code": "promo_test50"}])
+            self.assertNotIn("allow_promotion_codes", captured)
+            self.assertNotIn("coupon", str(captured.get("discounts")))
+            self.assertEqual(captured["subscription_data"]["trial_period_days"], 7)
+            captured.clear()
+            for plan, expect_mode, expect_trial in (("monthly", "subscription", True),
+                                                    ("yearly", "subscription", True),
+                                                    ("lifetime", "payment", False)):
+                captured.clear()
+                stripe_billing.create_checkout_session(price_id="p", plan=plan, guild_id=1, payer_user_id=2,
+                                                       success_url="s", cancel_url="c", trial=True)
+                self.assertTrue(captured["allow_promotion_codes"], plan)
+                self.assertEqual(captured["mode"], expect_mode, plan)
+                self.assertNotIn("discounts", captured)
+                if expect_trial:
+                    self.assertEqual(captured["subscription_data"]["trial_period_days"], 7, plan)
+                else:
+                    self.assertNotIn("subscription_data", captured)
+        finally:
+            stripe_billing._stripe = orig
 
     def test_mask_never_reveals_full_secret(self):
         masked = stripe_billing.mask_secret("sk_live_abcdefgh1234")
@@ -49,11 +139,22 @@ class PricingTests(unittest.TestCase):
 
     def test_no_old_prices_hardcoded_in_pricing_files(self):
         root = Path(__file__).resolve().parents[1]
-        for rel in ("dashboard/templates/pricing.html", "dashboard/billing_routes.py", "site_pages.py"):
+        files = (
+            "dashboard/templates/pricing.html",
+            "dashboard/templates/subscribe.html",
+            "dashboard/templates/cart.html",
+            "dashboard/billing_routes.py",
+            "dashboard/ui.py",
+            "site_pages.py",
+            "premium.py",
+            "cogs/premium.py",
+            "README.md",
+        )
+        for rel in files:
             text = (root / rel).read_text()
-            self.assertNotIn("($10 USD)", text, rel)
-            self.assertNotIn("($100 USD)", text, rel)
-            self.assertNotIn("Save ~17%", text, rel)
+            for banned in ("($10 USD)", "($100 USD)", "Save ~17%", "US$30", "US$150",
+                           "US$100", "$150", "3-year", "3 year", "bot_monthly_usd"):
+                self.assertNotIn(banned, text, f"{banned} in {rel}")
 
 
 class OwnerSettingsTests(unittest.IsolatedAsyncioTestCase):

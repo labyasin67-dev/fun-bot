@@ -50,20 +50,21 @@ COUPON_MEOWCHI100_PERCENT_OFF = 100
 
 # --- Pricing: SINGLE SOURCE OF TRUTH ---------------------------------------
 # Every price shown or charged anywhere in the bot / dashboard / Terms must
-# come from PLANS. Do not hard-code $30 / $100 / $150 (or cents) anywhere else.
-# Monthly $30, Yearly $100 (save $260/yr vs monthly), Lifetime $150 one-time.
+# come from PLANS. Do not hard-code prices (or cents) anywhere else.
+# Prices are in Australian dollars (AUD): Monthly $10, Yearly $70
+# (save $50/yr vs monthly), Lifetime $200 one-time.
 PLANS: dict[str, dict] = {
     "monthly": {
         "key": "monthly",
         "label": "Monthly",
-        "price_cents": 3000,
-        "price_dollars": 30,
-        "currency": "usd",
+        "price_cents": 1000,
+        "price_dollars": 10,
+        "currency": "aud",
         "mode": "subscription",  # Stripe Checkout mode
         "interval": "month",
-        "lookup_key": "bot_monthly_usd",
+        "lookup_key": "bot_monthly_aud",
         "product_name": "Meowchi Cafe Premium (Monthly)",
-        "period_label": "USD / month",
+        "period_label": "AUD / month",
         "tagline": "Try it for a month. Cancel anytime.",
         "saving": "Cancel anytime",
         "renewal_note": "Renews automatically each month. Cancel any time in the billing portal.",
@@ -71,14 +72,14 @@ PLANS: dict[str, dict] = {
     "yearly": {
         "key": "yearly",
         "label": "Yearly",
-        "price_cents": 10000,
-        "price_dollars": 100,
-        "currency": "usd",
+        "price_cents": 7000,
+        "price_dollars": 70,
+        "currency": "aud",
         "mode": "subscription",
         "interval": "year",
-        "lookup_key": "bot_yearly_usd",
+        "lookup_key": "bot_yearly_aud",
         "product_name": "Meowchi Cafe Premium (Yearly)",
-        "period_label": "USD / year",
+        "period_label": "AUD / year",
         "tagline": "Pay once a year. Save more.",
         "saving": "Save vs monthly",
         "renewal_note": "Renews automatically each year. Cancel any time in the billing portal.",
@@ -86,14 +87,14 @@ PLANS: dict[str, dict] = {
     "lifetime": {
         "key": "lifetime",
         "label": "Lifetime",
-        "price_cents": 15000,
-        "price_dollars": 150,
-        "currency": "usd",
+        "price_cents": 20000,
+        "price_dollars": 200,
+        "currency": "aud",
         "mode": "payment",  # one-time Stripe Checkout, NOT a subscription
         "interval": None,
-        "lookup_key": "bot_lifetime_usd",
+        "lookup_key": "bot_lifetime_aud",
         "product_name": "Meowchi Cafe Premium (Lifetime)",
-        "period_label": "USD once",
+        "period_label": "AUD once",
         "tagline": "Pay once. Own it forever.",
         "saving": "Best value overall",
         "renewal_note": "One-time payment. No renewal, no further charges for this server.",
@@ -133,13 +134,13 @@ def plan_label(plan: str | None) -> str:
 
 
 def plan_price_text(plan: str | None) -> str:
-    """E.g. 'Monthly ($30 USD)' / 'Lifetime ($150 USD, one-time)'."""
+    """E.g. 'Monthly ($10 AUD)' / 'Lifetime ($200 AUD, one-time)'."""
     row = plan_or_none(plan)
     if not row:
         return "—"
     if row["key"] == "lifetime":
-        return f"Lifetime (${row['price_dollars']} USD, one-time)"
-    return f"{row['label']} (${row['price_dollars']} USD)"
+        return f"Lifetime (${row['price_dollars']} AUD, one-time)"
+    return f"{row['label']} (${row['price_dollars']} AUD)"
 
 
 def is_lifetime_plan(plan: str | None) -> bool:

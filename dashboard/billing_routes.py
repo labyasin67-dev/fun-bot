@@ -38,6 +38,7 @@ from stripe_billing import (
     create_coupon as stripe_create_coupon,
     create_portal_session,
     get_coupon as stripe_get_coupon,
+    get_promotion_code as stripe_get_promotion_code,
     list_coupons as stripe_list_coupons,
     ensure_stripe_prices,
     handle_stripe_event,
@@ -147,8 +148,13 @@ def _cart_view(request: Request) -> dict:
 
 
 async def _resolve_coupon(request: Request, bot, code: str | None) -> dict | None:
-    """Validate a buyer-typed coupon code against Stripe (MEOWCHI100 works offline)."""
-    from coupons import meowchi100_coupon, normalize_coupon_code
+    """Validate a buyer-typed code against Stripe promotion codes (then coupons).
+
+    The returned dict includes ``promotion_code`` (the promo_… id) when a
+    customer-facing promotion code exists, so Checkout can apply it with
+    discounts=[{promotion_code}] and the use limit is counted.
+    """
+    from coupons import normalize_coupon_code
 
     wanted = normalize_coupon_code(code)
     if not wanted:
@@ -157,21 +163,28 @@ async def _resolve_coupon(request: Request, bot, code: str | None) -> dict | Non
         creds = await load_stripe_credentials(getattr(bot, "db", None) if bot is not None else None)
     except Exception:
         creds = None
-    if wanted == "MEOWCHI100":
-        if creds is not None:
-            try:
-                found = await asyncio.to_thread(stripe_get_coupon, creds, wanted)
-                if found:
-                    return found
-            except Exception:
-                pass
-        return meowchi100_coupon()
-    if creds is None:
-        return None
-    try:
-        return await asyncio.to_thread(stripe_get_coupon, creds, wanted)
-    except Exception:
-        return None
+    if creds is not None:
+        try:
+            promo = await asyncio.to_thread(stripe_get_promotion_code, creds, wanted)
+            if promo:
+                return {
+                    "id": promo.get("coupon_id") or wanted,
+                    "code": promo.get("code") or wanted,
+                    "percent_off": promo.get("percent_off"),
+                    "amount_off": promo.get("amount_off"),
+                    "duration": promo.get("duration"),
+                    "valid": bool(promo.get("active", True)),
+                    "promotion_code": promo.get("id"),
+                }
+        except Exception:
+            pass
+        try:
+            found = await asyncio.to_thread(stripe_get_coupon, creds, wanted)
+            if found:
+                return found
+        except Exception:
+            pass
+    return None
 
 
 def register_billing_routes(app) -> None:
@@ -373,7 +386,8 @@ def register_billing_routes(app) -> None:
                 payer_user_id=int(user["id"]),
                 success_url=f"{base}/billing/success?session_id={{CHECKOUT_SESSION_ID}}",
                 cancel_url=f"{base}/billing/cancel",
-                coupon=(coupon or {}).get("id") if coupon else None,
+                coupon=(coupon or {}).get("code") or (coupon or {}).get("id") if coupon else None,
+                promotion_code=(coupon or {}).get("promotion_code") if coupon else None,
                 trial=bool(item["trial"]) and trial_available(plan),
             )
         except Exception:
@@ -382,7 +396,7 @@ def register_billing_routes(app) -> None:
         return RedirectResponse(url, status_code=303)
 
     @app.get("/subscribe", response_class=HTMLResponse)
-    async def subscribe_get(request: Request, plan: str = "monthly"):
+    async def subscribe_get(request: Request, plan: str = "monthly", trial: str = ""):
         user = require_user(request)
         redir = _need_login(user)
         if redir:
@@ -411,6 +425,7 @@ def register_billing_routes(app) -> None:
             servers=servers,
             trial_days=TRIAL_DAYS,
             trial_available=trial_available(plan),
+            trial_selected=trial_available(plan) and str(trial).lower() in {"1", "on", "true"},
             cancellation_policy=CANCELLATION_POLICY,
         )
 
@@ -471,7 +486,8 @@ def register_billing_routes(app) -> None:
                 payer_user_id=int(user["id"]),
                 success_url=f"{base}/billing/success?session_id={{CHECKOUT_SESSION_ID}}",
                 cancel_url=f"{base}/billing/cancel",
-                coupon=(coupon or {}).get("id") if coupon else None,
+                coupon=(coupon or {}).get("code") or (coupon or {}).get("id") if coupon else None,
+                promotion_code=(coupon or {}).get("promotion_code") if coupon else None,
                 trial=want_trial,
             )
         except Exception:
@@ -544,6 +560,7 @@ def register_billing_routes(app) -> None:
         return RedirectResponse(url, status_code=303)
 
     @app.post("/stripe/webhook")
+    @app.post("/api/stripe/webhook")  # the URL registered in the Stripe Dashboard
     async def stripe_webhook(request: Request):
         payload = await request.body()
         signature = request.headers.get("stripe-signature", "")
@@ -836,6 +853,62 @@ def register_billing_routes(app) -> None:
         if not await _is_admin(request):
             return HTMLResponse("You don't have access to this page.", status_code=403)
         return None
+
+    @app.get("/admin/coupons", response_class=HTMLResponse)
+    async def admin_coupons_get(request: Request):
+        denied = await _admin_or_redirect(request)
+        if denied:
+            return denied
+        from stripe_billing import list_promotion_codes
+
+        bot = _bot(request)
+        creds = await load_stripe_credentials(bot.db if bot is not None else None)
+        promos = await asyncio.to_thread(list_promotion_codes, creds) if creds is not None else []
+        from coupons import generate_promo_code
+        return render(
+            request,
+            "coupons.html",
+            promos=promos,
+            stripe_ready=creds is not None,
+            default_code=generate_promo_code(),
+        )
+
+    @app.post("/admin/coupons")
+    async def admin_coupons_post(request: Request):
+        denied = await _admin_or_redirect(request)
+        if denied:
+            return denied
+        from stripe_billing import create_promotion_code
+
+        form = await _form(request)
+        bot = _bot(request)
+        creds = await load_stripe_credentials(bot.db if bot is not None else None)
+        if creds is None:
+            flash(request, "error", "Connect Stripe first.")
+            return RedirectResponse("/admin/coupons", status_code=303)
+
+        def _int(name: str) -> int | None:
+            raw = str(form.get(name) or "").strip()
+            return int(raw) if raw.isdigit() else None
+
+        from coupons import generate_promo_code
+
+        code = str(form.get("code") or "").strip() or generate_promo_code()
+        try:
+            promo = await asyncio.to_thread(
+                create_promotion_code,
+                creds,
+                code=code,
+                percent_off=float(str(form.get("percent_off") or "0") or 0),
+                duration=str(form.get("duration") or "once"),
+                duration_in_months=_int("duration_in_months"),
+                max_redemptions=_int("max_redemptions"),
+            )
+        except Exception as exc:
+            flash(request, "error", f"Could not create the code: {exc}")
+        else:
+            flash(request, "ok", f"Code {promo['code']} created in Stripe.")
+        return RedirectResponse("/admin/coupons", status_code=303)
 
     @app.get("/admin-settings", response_class=HTMLResponse)
     async def admin_settings_get(request: Request):

@@ -58,6 +58,14 @@ OWNER_PUBLISHABLE_KEY = "stripe_publishable_key"
 OWNER_PRICE_MONTHLY = "stripe_price_monthly"
 OWNER_PRICE_YEARLY = "stripe_price_yearly"
 OWNER_PRICE_LIFETIME = "stripe_price_lifetime"
+
+# Retired USD prices on Meowchi Premium. Left in Stripe (archived, not
+# deleted) so any historical invoices stay intact. Never charge these again.
+ARCHIVED_PRICE_IDS = frozenset({
+    "price_1UhqtOHmPqOq5ldriHNPRXin",  # US$30 / month
+    "price_1UhqquHmPqOq5ldr5hDK8QbQ",  # US$100 / year
+    "price_1UhqwYHmPqOq5ldrsEJImSYm",  # US$150 / 3 years
+})
 OWNER_ACCOUNT_ID = "stripe_account_id"
 OWNER_ACCOUNT_EMAIL = "stripe_account_email"
 OWNER_ACCOUNT_COUNTRY = "stripe_account_country"
@@ -211,6 +219,7 @@ def _lookup_or_create_price(
     interval: str | None,
     product_name: str,
     mode: str,
+    currency: str = "aud",
 ) -> str:
     found = stripe.Price.list(lookup_keys=[lookup_key], active=True, limit=1)
     data = list(found.data or [])
@@ -220,7 +229,7 @@ def _lookup_or_create_price(
     kwargs: dict[str, Any] = {
         "lookup_key": lookup_key,
         "unit_amount": unit_amount,
-        "currency": "usd",
+        "currency": currency,
         "product": product.id,
     }
     if mode == "subscription" and interval:
@@ -244,8 +253,16 @@ def ensure_stripe_prices(creds: StripeCredentials | None = None) -> dict[str, st
     stripe = _stripe(creds)
     out: dict[str, str] = {}
     for plan_key, plan in PLANS.items():
+        # The Stripe price tagged with this plan's lookup key (created to
+        # match PLANS) wins, so stale overrides pointing at old prices are
+        # ignored once the current price exists in Stripe.
+        found = stripe.Price.list(lookup_keys=[plan["lookup_key"]], active=True, limit=1)
+        found_data = list(found.data or [])
+        if found_data:
+            out[plan_key] = str(found_data[0].id)
+            continue
         override = (overrides.get(plan_key) or "").strip()
-        if override:
+        if override and override not in ARCHIVED_PRICE_IDS:
             out[plan_key] = override
             continue
         out[plan_key] = _lookup_or_create_price(
@@ -255,6 +272,7 @@ def ensure_stripe_prices(creds: StripeCredentials | None = None) -> dict[str, st
             interval=plan.get("interval"),
             product_name=str(plan["product_name"]),
             mode=str(plan["mode"]),
+            currency=str(plan.get("currency") or "aud"),
         )
     return out
 
@@ -296,14 +314,16 @@ def create_checkout_session(
     success_url: str,
     cancel_url: str,
     coupon: str | None = None,
+    promotion_code: str | None = None,
     trial: bool = False,
 ) -> str:
     """Create a Checkout Session. Monthly/Yearly = subscription, Lifetime = one-time payment.
 
-    coupon: a Stripe coupon id/code already validated against Stripe (see
-        billing_routes._resolve_coupon). It is pre-applied via discounts AND
-        the buyer can still type a Stripe promo code at checkout because
-        allow_promotion_codes is always on.
+    coupon: customer-facing code already validated (see
+        billing_routes._resolve_coupon). If a matching promotion code exists,
+        it is pre-applied as discounts=[{promotion_code}] so use limits count.
+        Stripe forbids combining discounts with allow_promotion_codes, so the
+        promo-code box is only shown when nothing was pre-applied.
     trial: start Monthly/Yearly with a TRIAL_DAYS free trial. Lifetime never
         gets a trial (one-time payment), even if trial=True is passed.
     """
@@ -325,12 +345,14 @@ def create_checkout_session(
         "cancel_url": cancel_url,
         "client_reference_id": str(guild_id),
         "metadata": metadata,
-        # Coupons live in Stripe: the buyer can type a promo code on Stripe's
-        # checkout page even when we did not pre-apply one from our site.
-        "allow_promotion_codes": True,
     }
-    if coupon:
-        kwargs["discounts"] = [{"coupon": str(coupon)}]
+    # Stripe rejects discounts + allow_promotion_codes in the same session.
+    # Pre-apply a promotion code (so max_redemptions counts) when the buyer
+    # already entered one on our site; otherwise leave the Checkout promo box on.
+    if promotion_code:
+        kwargs["discounts"] = [{"promotion_code": str(promotion_code)}]
+    else:
+        kwargs["allow_promotion_codes"] = True
     if plan_row["mode"] == "subscription":
         sub_data: dict[str, Any] = {"metadata": metadata}
         if trial and trial_available(plan_row["key"]):
@@ -380,6 +402,37 @@ def get_coupon(creds: StripeCredentials | None, code: str) -> dict | None:
         return None
 
 
+def get_promotion_code(creds: StripeCredentials | None, code: str) -> dict | None:
+    """Look up a customer-facing promotion code and its coupon terms."""
+    from coupons import normalize_coupon_code
+
+    wanted = normalize_coupon_code(code)
+    if not wanted:
+        return None
+    stripe = _stripe(creds)
+    try:
+        page = stripe.PromotionCode.list(code=wanted, active=True, limit=1)
+        data = list(page.data or [])
+        if not data:
+            return None
+        # Expand coupon terms so the cart can show the discount.
+        promo = data[0]
+        promotion = promo.get("promotion") if not hasattr(promo, "to_dict") else (promo.to_dict().get("promotion") or {})
+        if hasattr(promo, "to_dict"):
+            promotion = promo.to_dict().get("promotion") or {}
+        coupon_id = promotion.get("coupon") if isinstance(promotion, dict) else None
+        coupons = {}
+        if coupon_id:
+            try:
+                coupons[str(coupon_id)] = _coupon_row(stripe.Coupon.retrieve(str(coupon_id)))
+            except Exception:
+                pass
+        return _promo_row(promo, coupons)
+    except Exception:
+        log.exception("Could not look up promotion code %s", wanted)
+        return None
+
+
 def list_coupons(creds: StripeCredentials | None, limit: int = 50) -> list[dict]:
     stripe = _stripe(creds)
     try:
@@ -411,7 +464,7 @@ def create_coupon(
         kwargs["percent_off"] = int(percent_off)
     else:
         kwargs["amount_off"] = int(amount_off_cents or 0)
-        kwargs["currency"] = "usd"
+        kwargs["currency"] = str(PLANS["monthly"].get("currency") or "aud")
     return _coupon_row(stripe.Coupon.create(**kwargs))
 
 
@@ -556,7 +609,7 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                         plan=plan or None,
                         status="paid",
                         amount_cents=obj.get("amount_total"),
-                        currency=str(obj.get("currency") or "usd"),
+                        currency=str(obj.get("currency") or "aud"),
                         amount_discount_cents=details.get("amount_discount") or 0,
                         coupon_code=coupon_code,
                         stripe_customer_id=str(customer) if customer else None,
@@ -599,7 +652,7 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                     plan=str(existing["plan"]) if existing is not None else None,
                     status="paid",
                     amount_cents=obj.get("amount_paid"),
-                    currency=str(obj.get("currency") or "usd"),
+                    currency=str(obj.get("currency") or "aud"),
                     amount_discount_cents=(obj.get("total_discount_amounts") or [{}])[0].get("amount") if obj.get("total_discount_amounts") else 0,
                     stripe_customer_id=str(obj.get("customer")) if obj.get("customer") else None,
                     stripe_payment_intent_id=str(obj.get("payment_intent")) if obj.get("payment_intent") else None,
@@ -620,7 +673,7 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                     plan=str(existing0["plan"]) if existing0 is not None else None,
                     status="failed",
                     amount_cents=obj.get("amount_due"),
-                    currency=str(obj.get("currency") or "usd"),
+                    currency=str(obj.get("currency") or "aud"),
                     stripe_customer_id=str(obj.get("customer")) if obj.get("customer") else None,
                 )
             except Exception:
@@ -650,7 +703,7 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                         stripe_payment_intent_id=str(payment_intent),
                         status="refunded",
                         amount_cents=obj.get("amount_refunded"),
-                        currency=str(obj.get("currency") or "usd"),
+                        currency=str(obj.get("currency") or "aud"),
                     )
                 except Exception:
                     pass
@@ -667,3 +720,87 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                     clear_current_period_end=True,
                 )
         return
+
+
+# --- Promotion codes (customer-facing codes on top of coupons) ---------------
+
+def _promo_row(promo: Any, coupons: dict[str, dict] | None = None) -> dict:
+    if hasattr(promo, "to_dict"):
+        promo = promo.to_dict()
+    promo = dict(promo or {})
+    promotion = promo.get("promotion") or {}
+    coupon = promotion.get("coupon") or promo.get("coupon")
+    if isinstance(coupon, dict):
+        coupon_row = _coupon_row(coupon)
+    else:
+        coupon_row = (coupons or {}).get(str(coupon or "")) or {"id": str(coupon or "")}
+    return {
+        "id": str(promo.get("id") or ""),
+        "code": str(promo.get("code") or ""),
+        "active": bool(promo.get("active", True)),
+        "coupon_id": coupon_row.get("id", ""),
+        "percent_off": coupon_row.get("percent_off"),
+        "amount_off": coupon_row.get("amount_off"),
+        "duration": coupon_row.get("duration", ""),
+        "duration_in_months": coupon_row.get("duration_in_months"),
+        "max_redemptions": promo.get("max_redemptions"),
+        "times_redeemed": int(promo.get("times_redeemed") or 0),
+    }
+
+
+def list_promotion_codes(creds: StripeCredentials | None, limit: int = 100) -> list[dict]:
+    """Every promotion code in Stripe with its coupon terms, newest first."""
+    stripe = _stripe(creds)
+    try:
+        coupons: dict[str, dict] = {}
+        for c in (stripe.Coupon.list(limit=100).data or []):
+            row = _coupon_row(c)
+            raw = c.to_dict() if hasattr(c, "to_dict") else dict(c)
+            row["duration_in_months"] = raw.get("duration_in_months")
+            coupons[row["id"]] = row
+        page = stripe.PromotionCode.list(limit=int(limit))
+        return [_promo_row(p, coupons) for p in (page.data or [])]
+    except Exception:
+        log.exception("Could not list Stripe promotion codes")
+        return []
+
+
+def create_promotion_code(
+    creds: StripeCredentials | None,
+    *,
+    code: str,
+    percent_off: float,
+    duration: str = "once",
+    duration_in_months: int | None = None,
+    max_redemptions: int | None = None,
+) -> dict:
+    """Create a percent-off coupon (id = code) plus a customer-facing promo code."""
+    from coupons import normalize_coupon_code
+
+    from coupons import generate_promo_code
+
+    wanted = normalize_coupon_code(code) or generate_promo_code()
+    if not wanted:
+        raise ValueError("Enter a code.")
+    if not wanted.replace("-", "").isalnum():
+        raise ValueError("Codes can only use letters, numbers and dashes.")
+    pct = float(percent_off)
+    if not 0 < pct <= 100:
+        raise ValueError("Percent off must be between 1 and 100.")
+    if duration not in {"once", "repeating", "forever"}:
+        raise ValueError("Duration must be once, repeating or forever.")
+    stripe = _stripe(creds)
+    coupon_kwargs: dict[str, Any] = {"id": wanted, "name": f"{pct:g}% off", "percent_off": pct, "duration": duration}
+    if duration == "repeating":
+        if not duration_in_months or int(duration_in_months) < 1:
+            raise ValueError("Repeating coupons need a number of months.")
+        coupon_kwargs["duration_in_months"] = int(duration_in_months)
+    try:
+        coupon = stripe.Coupon.retrieve(wanted)
+    except Exception:
+        coupon = stripe.Coupon.create(**coupon_kwargs)
+    promo_kwargs: dict[str, Any] = {"code": wanted, "promotion": {"type": "coupon", "coupon": str(coupon.id)}}
+    if max_redemptions:
+        promo_kwargs["max_redemptions"] = int(max_redemptions)
+    promo = stripe.PromotionCode.create(**promo_kwargs)
+    return _promo_row(promo, {str(coupon.id): {**_coupon_row(coupon), "duration_in_months": coupon_kwargs.get("duration_in_months")}})
