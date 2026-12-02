@@ -422,7 +422,7 @@ def _duration_text(row: dict) -> str:
     return {"once": "First payment", "forever": "Forever"}.get(d, d or "—")
 
 
-def coupon_manager(promos: list[dict], csrf_token: str = "", stripe_ready: bool = True) -> Markup:
+def coupon_manager(promos: list[dict], csrf_token: str = "", stripe_ready: bool = True, default_code: str = "") -> Markup:
     """Admin-only coupons page: create a coupon + promo code, list existing codes."""
     field = lambda label, control, hint=None: Div(  # noqa: E731
         Span(label, cls="cm-label"), control, Span(hint, cls="cm-hint") if hint else None, cls="cm-field"
@@ -430,7 +430,7 @@ def coupon_manager(promos: list[dict], csrf_token: str = "", stripe_ready: bool 
     form = Form(
         Input(type="hidden", name="csrf_token", value=csrf_token),
         Grid(
-            field("Code", Input(name="code", required=True, placeholder="SUMMER20", pattern="[A-Za-z0-9-]+", cls="uk-input")),
+            field("Code", Input(name="code", required=True, value=default_code or None, placeholder="Generated automatically if you clear this", pattern="[A-Za-z0-9-]+", cls="uk-input"), "Random unguessable code. You can replace it."),
             field("Percent off", Input(name="percent_off", type="number", min="1", max="100", step="1", required=True, placeholder="20", cls="uk-input")),
             field(
                 "Duration",

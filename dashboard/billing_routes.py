@@ -154,7 +154,7 @@ async def _resolve_coupon(request: Request, bot, code: str | None) -> dict | Non
     customer-facing promotion code exists, so Checkout can apply it with
     discounts=[{promotion_code}] and the use limit is counted.
     """
-    from coupons import meowchi100_coupon, normalize_coupon_code
+    from coupons import normalize_coupon_code
 
     wanted = normalize_coupon_code(code)
     if not wanted:
@@ -184,8 +184,6 @@ async def _resolve_coupon(request: Request, bot, code: str | None) -> dict | Non
                 return found
         except Exception:
             pass
-    if wanted == "MEOWCHI100":
-        return meowchi100_coupon()
     return None
 
 
@@ -866,7 +864,14 @@ def register_billing_routes(app) -> None:
         bot = _bot(request)
         creds = await load_stripe_credentials(bot.db if bot is not None else None)
         promos = await asyncio.to_thread(list_promotion_codes, creds) if creds is not None else []
-        return render(request, "coupons.html", promos=promos, stripe_ready=creds is not None)
+        from coupons import generate_promo_code
+        return render(
+            request,
+            "coupons.html",
+            promos=promos,
+            stripe_ready=creds is not None,
+            default_code=generate_promo_code(),
+        )
 
     @app.post("/admin/coupons")
     async def admin_coupons_post(request: Request):
@@ -886,11 +891,14 @@ def register_billing_routes(app) -> None:
             raw = str(form.get(name) or "").strip()
             return int(raw) if raw.isdigit() else None
 
+        from coupons import generate_promo_code
+
+        code = str(form.get("code") or "").strip() or generate_promo_code()
         try:
             promo = await asyncio.to_thread(
                 create_promotion_code,
                 creds,
-                code=str(form.get("code") or ""),
+                code=code,
                 percent_off=float(str(form.get("percent_off") or "0") or 0),
                 duration=str(form.get("duration") or "once"),
                 duration_in_months=_int("duration_in_months"),

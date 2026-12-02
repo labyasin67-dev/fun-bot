@@ -57,13 +57,13 @@
 
 <div class="uk-card card" style="margin-top:14px">
   <h2>Coupon code</h2>
-  <p class="faint">Coupons live in Stripe. Enter one here to see the discount before checkout — or type a Stripe promo code on Stripe's checkout page. Try MEOWCHI100 for 100% off.</p>
+  <p class="faint">Coupons live in Stripe. Enter one here to see the discount before checkout — or type a Stripe promo code on Stripe's checkout page. Enter a promo code from the bot owner.</p>
   <form method="post" action="/cart">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="coupon">
     <div class="field">
       <label class="uk-form-label">Coupon code</label>
-      <input class="uk-input" type="text" name="coupon_code" placeholder="e.g. MEOWCHI100" style="max-width:280px" required>
+      <input class="uk-input" type="text" name="coupon_code" placeholder="Enter a promo code" style="max-width:280px" required>
     </div>
     <button class="uk-btn uk-btn-primary btn" type="submit">Apply coupon</button>
   </form>

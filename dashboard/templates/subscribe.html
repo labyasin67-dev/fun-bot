@@ -25,7 +25,7 @@
     {% endif %}
     <div class="field">
       <label class="uk-form-label">Coupon code (optional)</label>
-      <input class="uk-input" type="text" name="coupon_code" placeholder="e.g. MEOWCHI100" style="max-width:280px">
+      <input class="uk-input" type="text" name="coupon_code" placeholder="Enter a promo code" style="max-width:280px">
       <span class="faint">Coupons live in Stripe. You can also type a Stripe promo code on Stripe's checkout page.</span>
     </div>
     <button class="uk-btn uk-btn-primary btn" type="submit">{% if plan == 'lifetime' %}Pay once with Stripe{% else %}Continue to Stripe{% endif %}</button>

@@ -777,7 +777,9 @@ def create_promotion_code(
     """Create a percent-off coupon (id = code) plus a customer-facing promo code."""
     from coupons import normalize_coupon_code
 
-    wanted = normalize_coupon_code(code)
+    from coupons import generate_promo_code
+
+    wanted = normalize_coupon_code(code) or generate_promo_code()
     if not wanted:
         raise ValueError("Enter a code.")
     if not wanted.replace("-", "").isalnum():

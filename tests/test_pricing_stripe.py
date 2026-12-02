@@ -41,6 +41,18 @@ class PricingTests(unittest.TestCase):
         self.assertIn("$70", plan_price_text("yearly"))
         self.assertIn("one-time", plan_price_text("lifetime"))
 
+    def test_generate_promo_code_is_unguessable(self):
+        from coupons import PROMO_CODE_ALPHABET, generate_promo_code
+        self.assertGreaterEqual(len(generate_promo_code()), 12)
+        codes = {generate_promo_code() for _ in range(20)}
+        self.assertEqual(len(codes), 20)
+        for code in codes:
+            self.assertGreaterEqual(len(code), 12)
+            self.assertTrue(all(ch in PROMO_CODE_ALPHABET for ch in code))
+            self.assertNotIn("MEOWCHI", code)
+            for lookalike in "01IOSZ":
+                self.assertNotIn(lookalike, code)
+
     def test_archived_usd_price_ids_are_ignored(self):
         self.assertEqual(len(stripe_billing.ARCHIVED_PRICE_IDS), 3)
         for pid in stripe_billing.ARCHIVED_PRICE_IDS:
@@ -74,8 +86,8 @@ class PricingTests(unittest.TestCase):
             self.skipTest("FastHTML is stubbed in this runner")
         from dashboard import ui
         promos = [{"code": "MEOWCHI10", "percent_off": 10.0, "duration": "once", "max_redemptions": None, "times_redeemed": 0, "active": True}]
-        html = str(ui.coupon_manager(promos=promos, csrf_token="t"))
-        for needle in ("MEOWCHI10", "10%", "First payment", 'action="/admin/coupons"', 'name="max_redemptions"', 'name="duration"'):
+        html = str(ui.coupon_manager(promos=promos, csrf_token="t", default_code="7K4QX9M2PLRT33"))
+        for needle in ("MEOWCHI10", "10%", "First payment", 'action="/admin/coupons"', 'name="max_redemptions"', 'name="duration"', "7K4QX9M2PLRT33"):
             self.assertIn(needle, html)
 
     def test_checkout_coupon_disables_promo_box(self):
