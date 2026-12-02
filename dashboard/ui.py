@@ -28,6 +28,7 @@ from fasthtml.common import (
     Span,
     Strong,
     Summary,
+    Ul,
     to_xml,
 )
 from markupsafe import Markup
@@ -50,7 +51,7 @@ from monsterui.all import (
     UkIcon,
 )
 
-CSS_VERSION = "fh3"
+CSS_VERSION = "fh4"
 
 # (group, [(active key, label, path under /servers/{id})])
 NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
@@ -323,6 +324,85 @@ def cat_icon(key: str) -> Markup:
     return _html(Span(UkIcon(NAV_ICONS.get(key, key), height=18, width=18), cls="cat-icon"))
 
 
+# ---------- pricing page (FastHTML + MonsterUI only) ----------
+
+PLAN_FEATURES: dict[str, tuple[str, ...]] = {
+    "monthly": ("All Premium commands for one server", "Full web dashboard", "Cancel anytime"),
+    "yearly": ("Everything in Monthly", "One payment a year", "Cancel anytime"),
+    "lifetime": ("Everything in Yearly", "Pay once, never renews", "No further charges"),
+}
+
+
+def _plan_href(plan: str, logged_in: bool, trial: bool = False) -> str:
+    target = f"/subscribe?plan={plan}" + ("&trial=1" if trial else "")
+    if logged_in:
+        return target
+    from urllib.parse import quote
+
+    return "/login?next=" + quote(target, safe="")
+
+
+def _plan_card(row: dict, *, featured: bool, payments_ready: bool, trial_days: int, logged_in: bool) -> Any:
+    key = row["key"]
+    is_sub = row.get("mode") == "subscription"
+    unit = {"monthly": "/ month", "yearly": "/ year"}.get(key, "one-time")
+    top = Div(
+        Span(row["label"], cls="pc-name"),
+        Label(row.get("saving", ""), cls=(LabelT.primary, "pc-pill")) if featured or key == "lifetime" else None,
+        cls="pc-top",
+    )
+    price = Div(Span(f"${row['price_dollars']}", cls="pc-amount"), Span(f"AUD {unit}", cls="pc-unit"), cls="pc-price")
+    feats = Ul(*[Li(UkIcon("check", height=14, width=14, cls="pc-check"), Span(f)) for f in PLAN_FEATURES.get(key, ())], cls="pc-feats")
+    if payments_ready:
+        actions: list[Any] = []
+        if is_sub:
+            actions.append(
+                A(f"Start {trial_days}-day free trial", href=_plan_href(key, logged_in, trial=True),
+                  cls=(ButtonT.primary, "uk-btn", "pc-btn"))
+            )
+            actions.append(
+                A(f"Subscribe {row['label'].lower()}", href=_plan_href(key, logged_in),
+                  cls=(ButtonT.ghost, "uk-btn", "pc-btn"))
+            )
+            note = P(f"{trial_days} days free, then ${row['price_dollars']} AUD {unit}. Cancel before it ends and you pay nothing.", cls="pc-note")
+        else:
+            actions.append(A("Buy Lifetime", href=_plan_href(key, logged_in), cls=(ButtonT.primary, "uk-btn", "pc-btn")))
+            note = P("One payment. No trial, no renewal.", cls="pc-note")
+    else:
+        actions = [Button("Payments not connected yet", disabled=True, cls=(ButtonT.secondary, "pc-btn"))]
+        note = None
+    return Card(top, price, P(row.get("tagline", ""), cls="pc-tag"), feats, Div(*actions, cls="pc-actions"), note,
+                cls=("pc-card", "pc-featured" if featured else ""))
+
+
+def pricing(plans: dict, payments_ready: bool = True, trial_days: int = 7, cancellation_policy: str = "", logged_in: bool = False) -> Markup:
+    """Public pricing page: three plans, 7-day trial buttons. FastHTML + MonsterUI components only."""
+    order = [k for k in ("monthly", "yearly", "lifetime") if k in plans]
+    head_ = Section(
+        Label("Meowchi Cafe Premium", cls=(LabelT.primary, "hero-badge")),
+        H1("Simple pricing", cls="pc-title"),
+        P(f"One plan per Discord server. Monthly and Yearly start with a {trial_days}-day free trial.", cls="pc-sub"),
+        cls="pc-head",
+    )
+    cards = Grid(
+        *[_plan_card(plans[k], featured=(k == "yearly"), payments_ready=payments_ready, trial_days=trial_days, logged_in=logged_in) for k in order],
+        cols_sm=1, cols_md=3, cols_lg=3, cols_xl=3, gap=4, cls="pc-grid",
+    )
+    faq = Section(
+        Grid(
+            Div(H3("Free trial", cls="pc-faq-q"), P(f"Monthly and Yearly include {trial_days} days free. Your card is not charged until the trial ends.", cls="muted")),
+            Div(H3("Payments", cls="pc-faq-q"), P("Handled securely by Stripe. Prices in Australian dollars.", cls="muted")),
+            Div(H3("Cancellation", cls="pc-faq-q"), P(cancellation_policy, cls="muted")),
+            cols_sm=1, cols_md=3, cols_lg=3, cols_xl=3, gap=4,
+        ),
+        cls="pc-faq",
+    )
+    notice = None if payments_ready else P("Payments are not connected on this instance yet.", cls="pc-note")
+    links = P(A("Terms", href="/terms"), " · ", A("Privacy", href="/privacy"), " · ", A("Contact", href="/contact"),
+              " · Made by Whiskey/WarRaven", cls="pc-links")
+    return _html(Div(head_, cards, notice, faq, links, cls="pricing-x"))
+
+
 class _UI:
     """Namespace exposed to Jinja as `ui`."""
 
@@ -338,6 +418,7 @@ class _UI:
     page_head = staticmethod(page_head)
     stat = staticmethod(stat)
     cat_icon = staticmethod(cat_icon)
+    pricing = staticmethod(pricing)
 
 
 def install(env: Any) -> None:

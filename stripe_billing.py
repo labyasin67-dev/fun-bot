@@ -211,6 +211,7 @@ def _lookup_or_create_price(
     interval: str | None,
     product_name: str,
     mode: str,
+    currency: str = "aud",
 ) -> str:
     found = stripe.Price.list(lookup_keys=[lookup_key], active=True, limit=1)
     data = list(found.data or [])
@@ -220,7 +221,7 @@ def _lookup_or_create_price(
     kwargs: dict[str, Any] = {
         "lookup_key": lookup_key,
         "unit_amount": unit_amount,
-        "currency": "usd",
+        "currency": currency,
         "product": product.id,
     }
     if mode == "subscription" and interval:
@@ -244,6 +245,14 @@ def ensure_stripe_prices(creds: StripeCredentials | None = None) -> dict[str, st
     stripe = _stripe(creds)
     out: dict[str, str] = {}
     for plan_key, plan in PLANS.items():
+        # The Stripe price tagged with this plan's lookup key (created to
+        # match PLANS) wins, so stale overrides pointing at old prices are
+        # ignored once the current price exists in Stripe.
+        found = stripe.Price.list(lookup_keys=[plan["lookup_key"]], active=True, limit=1)
+        found_data = list(found.data or [])
+        if found_data:
+            out[plan_key] = str(found_data[0].id)
+            continue
         override = (overrides.get(plan_key) or "").strip()
         if override:
             out[plan_key] = override
@@ -255,6 +264,7 @@ def ensure_stripe_prices(creds: StripeCredentials | None = None) -> dict[str, st
             interval=plan.get("interval"),
             product_name=str(plan["product_name"]),
             mode=str(plan["mode"]),
+            currency=str(plan.get("currency") or "aud"),
         )
     return out
 
@@ -411,7 +421,7 @@ def create_coupon(
         kwargs["percent_off"] = int(percent_off)
     else:
         kwargs["amount_off"] = int(amount_off_cents or 0)
-        kwargs["currency"] = "usd"
+        kwargs["currency"] = str(PLANS["monthly"].get("currency") or "aud")
     return _coupon_row(stripe.Coupon.create(**kwargs))
 
 
@@ -556,7 +566,7 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                         plan=plan or None,
                         status="paid",
                         amount_cents=obj.get("amount_total"),
-                        currency=str(obj.get("currency") or "usd"),
+                        currency=str(obj.get("currency") or "aud"),
                         amount_discount_cents=details.get("amount_discount") or 0,
                         coupon_code=coupon_code,
                         stripe_customer_id=str(customer) if customer else None,
@@ -599,7 +609,7 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                     plan=str(existing["plan"]) if existing is not None else None,
                     status="paid",
                     amount_cents=obj.get("amount_paid"),
-                    currency=str(obj.get("currency") or "usd"),
+                    currency=str(obj.get("currency") or "aud"),
                     amount_discount_cents=(obj.get("total_discount_amounts") or [{}])[0].get("amount") if obj.get("total_discount_amounts") else 0,
                     stripe_customer_id=str(obj.get("customer")) if obj.get("customer") else None,
                     stripe_payment_intent_id=str(obj.get("payment_intent")) if obj.get("payment_intent") else None,
@@ -620,7 +630,7 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                     plan=str(existing0["plan"]) if existing0 is not None else None,
                     status="failed",
                     amount_cents=obj.get("amount_due"),
-                    currency=str(obj.get("currency") or "usd"),
+                    currency=str(obj.get("currency") or "aud"),
                     stripe_customer_id=str(obj.get("customer")) if obj.get("customer") else None,
                 )
             except Exception:
@@ -650,7 +660,7 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                         stripe_payment_intent_id=str(payment_intent),
                         status="refunded",
                         amount_cents=obj.get("amount_refunded"),
-                        currency=str(obj.get("currency") or "usd"),
+                        currency=str(obj.get("currency") or "aud"),
                     )
                 except Exception:
                     pass

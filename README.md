@@ -45,9 +45,9 @@ Same as V1: `Dockerfile`, `Procfile`, and `render.yaml` are unchanged.
 
 | Plan | Price | Billing |
 | --- | --- | --- |
-| Monthly | $30 USD | Renews every month |
-| Yearly | $100 USD | Renews every year — saves $260/yr vs Monthly |
-| Lifetime | $150 USD | One-time, never renews |
+| Monthly | $10 AUD | Renews every month (7-day free trial available) |
+| Yearly | $70 AUD | Renews every year — saves $50/yr vs Monthly (7-day free trial available) |
+| Lifetime | $200 AUD | One-time, never renews |
 
 ### Connecting the owner's Stripe account (no credentials in the site)
 

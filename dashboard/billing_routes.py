@@ -382,7 +382,7 @@ def register_billing_routes(app) -> None:
         return RedirectResponse(url, status_code=303)
 
     @app.get("/subscribe", response_class=HTMLResponse)
-    async def subscribe_get(request: Request, plan: str = "monthly"):
+    async def subscribe_get(request: Request, plan: str = "monthly", trial: str = ""):
         user = require_user(request)
         redir = _need_login(user)
         if redir:
@@ -411,6 +411,7 @@ def register_billing_routes(app) -> None:
             servers=servers,
             trial_days=TRIAL_DAYS,
             trial_available=trial_available(plan),
+            trial_selected=trial_available(plan) and str(trial).lower() in {"1", "on", "true"},
             cancellation_policy=CANCELLATION_POLICY,
         )
 

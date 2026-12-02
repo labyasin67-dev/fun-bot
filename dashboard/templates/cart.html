@@ -40,7 +40,7 @@
     </form>
   </p>
   {% endif %}
-  <p><strong>Total:</strong> ${{ "%.2f"|format(cart_totals.total_cents / 100) }} USD</p>
+  <p><strong>Total:</strong> ${{ "%.2f"|format(cart_totals.total_cents / 100) }} AUD</p>
   <p class="faint">The coupon discount is applied again by Stripe at checkout, so what you see here is what Stripe charges.</p>
 
   <form method="post" action="/cart" style="margin-top:12px">

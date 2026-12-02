@@ -18,12 +18,12 @@ from premium import PLANS, is_lifetime_plan, plan_price_text  # noqa: E402
 
 class PricingTests(unittest.TestCase):
     def test_plans_are_the_new_prices(self):
-        self.assertEqual(PLANS["monthly"]["price_cents"], 3000)
-        self.assertEqual(PLANS["monthly"]["price_dollars"], 30)
-        self.assertEqual(PLANS["yearly"]["price_cents"], 10000)
-        self.assertEqual(PLANS["yearly"]["price_dollars"], 100)
-        self.assertEqual(PLANS["lifetime"]["price_cents"], 15000)
-        self.assertEqual(PLANS["lifetime"]["price_dollars"], 150)
+        self.assertEqual(PLANS["monthly"]["price_cents"], 1000)
+        self.assertEqual(PLANS["monthly"]["price_dollars"], 10)
+        self.assertEqual(PLANS["yearly"]["price_cents"], 7000)
+        self.assertEqual(PLANS["yearly"]["price_dollars"], 70)
+        self.assertEqual(PLANS["lifetime"]["price_cents"], 20000)
+        self.assertEqual(PLANS["lifetime"]["price_dollars"], 200)
 
     def test_modes(self):
         self.assertEqual(PLANS["monthly"]["mode"], "subscription")
@@ -34,12 +34,34 @@ class PricingTests(unittest.TestCase):
         self.assertFalse(is_lifetime_plan("monthly"))
 
     def test_yearly_saving_math(self):
-        self.assertEqual(12 * PLANS["monthly"]["price_dollars"] - PLANS["yearly"]["price_dollars"], 260)
+        self.assertEqual(12 * PLANS["monthly"]["price_dollars"] - PLANS["yearly"]["price_dollars"], 50)
 
     def test_plan_price_text(self):
-        self.assertIn("$30", plan_price_text("monthly"))
-        self.assertIn("$100", plan_price_text("yearly"))
+        self.assertIn("$10", plan_price_text("monthly"))
+        self.assertIn("$70", plan_price_text("yearly"))
         self.assertIn("one-time", plan_price_text("lifetime"))
+
+    def test_currency_is_aud_and_trial_only_on_subscriptions(self):
+        from premium import trial_available
+        for key in ("monthly", "yearly", "lifetime"):
+            self.assertEqual(PLANS[key]["currency"], "aud")
+            self.assertTrue(PLANS[key]["lookup_key"].endswith("_aud"))
+        self.assertTrue(trial_available("monthly"))
+        self.assertTrue(trial_available("yearly"))
+        self.assertFalse(trial_available("lifetime"))
+
+    def test_pricing_page_is_fasthtml(self):
+        import fasthtml.common as fh
+        if not hasattr(fh, "to_xml") or not isinstance(fh.to_xml(fh.Div("x")), str):
+            self.skipTest("FastHTML is stubbed in this runner")
+        from dashboard import ui
+        html = str(ui.pricing(plans=PLANS, payments_ready=True, trial_days=7, cancellation_policy="x", logged_in=True))
+        for needle in ("$10", "$70", "$200", "AUD", "Start 7-day free trial", "/subscribe?plan=monthly&amp;trial=1",
+                       "/subscribe?plan=yearly&amp;trial=1", "/subscribe?plan=lifetime", "Whiskey/WarRaven"):
+            self.assertIn(needle, html)
+        self.assertNotIn("/subscribe?plan=lifetime&amp;trial=1", html)
+        out = str(ui.pricing(plans=PLANS, payments_ready=True, trial_days=7, cancellation_policy="x", logged_in=False))
+        self.assertIn("/login?next=", out)
 
     def test_mask_never_reveals_full_secret(self):
         masked = stripe_billing.mask_secret("sk_live_abcdefgh1234")
@@ -53,6 +75,8 @@ class PricingTests(unittest.TestCase):
             text = (root / rel).read_text()
             self.assertNotIn("($10 USD)", text, rel)
             self.assertNotIn("($100 USD)", text, rel)
+            self.assertNotIn("US$30", text, rel)
+            self.assertNotIn("US$150", text, rel)
             self.assertNotIn("Save ~17%", text, rel)
 
 
