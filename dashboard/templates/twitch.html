@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Twitch alerts · Meowchi Cafe{% endblock %}
+{% block body %}
+{% if panel %}{{ ui.twitch_panel(panel) }}{% else %}{{ ui.twitch_servers(servers) }}{% endif %}
+{% endblock %}

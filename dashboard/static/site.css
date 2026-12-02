@@ -701,3 +701,14 @@ body.site .content > .card + .card, body.site .content > .uk-card + .uk-card { m
 .cm-hint { font-size: 12px; color: hsl(var(--muted-foreground)); }
 .cm-actions { margin-top: 16px; }
 .cm-code { font-weight: 600; letter-spacing: .04em; }
+
+/* Twitch alerts (member page) */
+.tw-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.tw-link { text-decoration: none; color: inherit; }
+.tw-link .cm-card { transition: border-color .15s; }
+.tw-link:hover .cm-card { border-color: hsl(var(--primary)); }
+.tw-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 4px 0 8px; }
+.tw-inline { display: inline-flex; align-items: center; gap: 8px; }
+.tw-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tw-nojs { display: none; }
+.coupons-x .cm-form + .cm-actions { margin-top: 12px; }

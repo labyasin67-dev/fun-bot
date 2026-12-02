@@ -61,6 +61,7 @@ EXTENSIONS = (
     "cogs.premium",
     "cogs.reports",
     "cogs.roles",
+    "cogs.twitch_alerts",
     "cogs.uno",
     "cogs.voice",
     "cogs.welcome",

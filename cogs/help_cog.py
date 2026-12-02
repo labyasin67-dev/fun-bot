@@ -133,6 +133,14 @@ HELP_SECTIONS = [
         "Also on the dashboard under **Creator Integration**. No YouTube login needed.",
     ),
     (
+        "Twitch alerts",
+        "Members link their own Twitch channel and get a live alert when they go on stream.\n"
+        "• `/twitch link <username or twitch.tv link>` / `/twitch unlink` / `/twitch me`\n"
+        "• `/twitch ended on|off` — update your alert when your stream ends (default on)\n"
+        "Admins (Manage Server): `/twitch setup [#channel] [everyone|here|@role|none]`, `/twitch list`, `/twitch remove`, `/twitch message`, `/twitch test`.\n"
+        "Members manage their link on the dashboard under **Twitch**.",
+    ),
+    (
         "Fun",
         "These take `@user` and track how often each action is used.\n"
         "• `.slap` `.kiss` `.laugh` `.boot` `.yeet` `.tickle`\n"
