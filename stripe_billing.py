@@ -351,6 +351,8 @@ def create_checkout_session(
     # already entered one on our site; otherwise leave the Checkout promo box on.
     if promotion_code:
         kwargs["discounts"] = [{"promotion_code": str(promotion_code)}]
+    elif coupon:
+        kwargs["discounts"] = [{"coupon": str(coupon).upper()}]
     else:
         kwargs["allow_promotion_codes"] = True
     if plan_row["mode"] == "subscription":

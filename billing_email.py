@@ -1,14 +1,18 @@
-""""You're subscribed" email, sent after a successful checkout.
+"""Outbound email: "you're subscribed" + Contact Us form.
 
-Stripe already emails a receipt for every Checkout payment. This is the
-*extra* confirmation from us ("you're subscribed, here's what happens next").
-It only sends when SMTP is configured on the host::
+Stripe already emails a receipt for every Checkout payment. The subscribed
+email is the *extra* confirmation from us. The contact form (pricing Q&A and
+/contact) sends to the site owner with the visitor's address as Reply-To.
+
+Both only send when SMTP is configured on the host::
 
     SMTP_HOST, SMTP_PORT (default 587), SMTP_USER, SMTP_PASSWORD,
     SMTP_FROM (defaults to SMTP_USER), SMTP_USE_TLS (default "1")
+    CONTACT_EMAIL (where contact-form mail goes; defaults to SMTP_USER)
 
-When SMTP is not configured this is a no-op (returns False) -- checkout never
-fails because email is missing. The webhook calls it best-effort in a thread.
+When SMTP is not configured sending is a no-op (returns False) -- checkout
+never fails because email is missing, and the contact form button is
+disabled instead of silently swallowing the message.
 """
 
 from __future__ import annotations
@@ -25,6 +29,23 @@ log = logging.getLogger("socialize")
 
 def smtp_configured() -> bool:
     return bool(os.getenv("SMTP_HOST", "").strip() and os.getenv("SMTP_USER", "").strip())
+
+
+def contact_recipient() -> str:
+    """Where contact-form mail goes: CONTACT_EMAIL, else the SMTP inbox."""
+    return os.getenv("CONTACT_EMAIL", "").strip() or os.getenv("SMTP_USER", "").strip()
+
+
+def _send_via_smtp(msg: EmailMessage) -> bool:
+    host = os.getenv("SMTP_HOST", "").strip()
+    port = int(os.getenv("SMTP_PORT", "587") or 587)
+    use_tls = os.getenv("SMTP_USE_TLS", "1").strip() not in {"0", "false", "no"}
+    with smtplib.SMTP(host, port, timeout=20) as smtp:
+        if use_tls:
+            smtp.starttls()
+        smtp.login(os.getenv("SMTP_USER", "").strip(), os.getenv("SMTP_PASSWORD", ""))
+        smtp.send_message(msg)
+    return True
 
 
 def build_subscribed_email(*, to_email: str, plan: str, guild_id: int | None, trial: bool = False) -> EmailMessage:
@@ -60,15 +81,48 @@ def send_subscribed_email(*, to_email: str, plan: str, guild_id: int | None = No
         return False
     try:
         msg = build_subscribed_email(to_email=to_email, plan=plan, guild_id=guild_id, trial=trial)
-        host = os.getenv("SMTP_HOST", "").strip()
-        port = int(os.getenv("SMTP_PORT", "587") or 587)
-        use_tls = os.getenv("SMTP_USE_TLS", "1").strip() not in {"0", "false", "no"}
-        with smtplib.SMTP(host, port, timeout=20) as smtp:
-            if use_tls:
-                smtp.starttls()
-            smtp.login(os.getenv("SMTP_USER", "").strip(), os.getenv("SMTP_PASSWORD", ""))
-            smtp.send_message(msg)
-        return True
+        return _send_via_smtp(msg)
     except Exception:
         log.exception("Could not send subscribed email to %s", to_email)
+        return False
+
+
+# --- Contact Us form ---------------------------------------------------------
+
+CONTACT_TOPIC_LABELS = {
+    "free_trial": "Free trial",
+    "payments": "Payments",
+    "cancellation": "Cancellation",
+    "other": "Something else",
+}
+
+
+def build_contact_email(*, from_name: str, from_email: str, topic: str, message: str) -> EmailMessage:
+    """Contact-form mail to the owner, with the visitor's address as Reply-To."""
+    topic_label = CONTACT_TOPIC_LABELS.get(topic, "Something else")
+    sender = (from_name or "Someone").strip() or "Someone"
+    msg = EmailMessage()
+    msg["Subject"] = f"[Meowchi Cafe contact] {topic_label} - {sender}"
+    msg["From"] = os.getenv("SMTP_FROM", "").strip() or os.getenv("SMTP_USER", "").strip()
+    msg["To"] = contact_recipient()
+    msg["Reply-To"] = from_email
+    msg.set_content(
+        f"Contact form submission from the Meowchi Cafe site.\n\n"
+        f"Name: {sender}\n"
+        f"Email: {from_email}\n"
+        f"Topic: {topic_label}\n\n"
+        f"Message:\n{message}\n"
+    )
+    return msg
+
+
+def send_contact_email(*, from_name: str, from_email: str, topic: str, message: str) -> bool:
+    """Send a contact-form message. Returns True if sent, False otherwise (never raises)."""
+    if not from_email or not smtp_configured() or not contact_recipient():
+        return False
+    try:
+        msg = build_contact_email(from_name=from_name, from_email=from_email, topic=topic, message=message)
+        return _send_via_smtp(msg)
+    except Exception:
+        log.exception("Could not send contact email from %s", from_email)
         return False

@@ -10,7 +10,7 @@
   <canvas id="space-bg" aria-hidden="true"></canvas>
   {% set nav_active = active if active is defined else None %}
   <div class="wrap">
-    {{ ui.topbar(user=user, guild=(guild if guild is defined else None), is_admin=is_admin, avatar_url=avatar_url, csrf_token=csrf_token) }}
+    {{ ui.topbar(user=user, guild=(guild if guild is defined else None), is_admin=is_admin, avatar_url=avatar_url, csrf_token=csrf_token, on_pricing=(on_pricing if on_pricing is defined else False)) }}
     {% if guild is defined %}
     {{ ui.mobile_nav(guild, nav_active, is_admin) }}
     {% endif %}

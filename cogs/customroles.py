@@ -93,6 +93,30 @@ def is_staff_role(role: discord.Role) -> bool:
     )
 
 
+
+def parse_role_create_syntax(name: str | None, colour: str | None, colour2: str | None, extra: str | None = None) -> tuple[str | None, str | None, str | None, str | None]:
+    """Parse `.role create` arguments. Pure - used by tests.
+
+    Returns (mode, role_name, primary_raw, secondary_raw).
+    mode is "gradient" / "single" when the first word is gradient/single,
+    otherwise None (legacy: name, colour, colour2).
+    """
+    first = (name or "").strip()
+    lowered = first.lower()
+    if lowered in ("gradient", "single"):
+        if lowered == "single":
+            return ("single", (extra or "").strip() or None, colour, None)
+        return ("gradient", (extra or "").strip() or None, colour, colour2)
+    return (None, first or None, colour, colour2)
+
+
+def paginate_custom_roles(rows, page: int, per_page: int = 25) -> tuple[list, int, int]:
+    """Paginate custom-role rows. Pure - used by tests."""
+    total = max(1, (len(rows) + per_page - 1) // per_page)
+    page = max(1, min(page, total))
+    start = (page - 1) * per_page
+    return rows[start:start + per_page], total, page
+
 def validate_custom_role_name(name: str, guild: discord.Guild | None = None) -> str | None:
     cleaned = name.strip()
     if not cleaned or len(cleaned) > 32:
@@ -915,6 +939,7 @@ class CustomRoles(commands.Cog):
         await ctx.send(view=(make_embed(
                 "Role commands",
                 "• `.role create <name> [#hex1] [#hex2]` — make your custom role; two colours make a gradient\n"
+                "• `.role create gradient #hex1 #hex2 <name>` / `.role create single #hex <name>` — colour-first; no name opens the form, and if you already have a role it edits it\n"
                 "• `.role create` — open a form for the name and colours\n"
                 "• `.role name <new name>` / `.role colour <hex>` / `.role gradient #hex1 #hex2`\n"
                 "• `.role delete` / `.role remove` — delete your own custom role\n"
@@ -926,16 +951,17 @@ class CustomRoles(commands.Cog):
                 "• `.role restrict @user [reason]` / `.role unrestrict @user`\n"
                 "• `.role remove @user` — (manage roles) take away their custom role\n"
                 "• `.role manage` — hide roles from your `.profile`\n"
-                "• `.role list` — show custom roles and restrictions",
+                "• `.role list [page]` — show custom roles (public; staff get restrictions privately)",
             )).to_layout(), allowed_mentions=NO_MENTIONS)
 
     @role.command(name="create", description="Create your one custom role.")
     @commands.guild_only()
     @commands.bot_has_guild_permissions(manage_roles=True)
     @app_commands.describe(
-        name="Name of your custom role. Leave empty to open the Customize Role form.",
+        name="Name of your custom role, or 'gradient'/'single' for colour-first. Leave empty to open the Customize Role form.",
         colour="Optional hex colour, like #ff0000.",
         colour2="Optional second hex colour to make a gradient.",
+        extra="Role name when using gradient/single first, e.g. `.role create gradient #ff0000 #0000ff MyRole`.",
     )
     async def role_create(
         self,
@@ -943,13 +969,43 @@ class CustomRoles(commands.Cog):
         name: str | None = None,
         colour: str | None = None,
         colour2: str | None = None,
+        extra: str | None = None,
     ) -> None:
         assert ctx.guild and isinstance(ctx.author, discord.Member)
+        mode, role_name, primary_raw, secondary_raw = parse_role_create_syntax(name, colour, colour2, extra)
+        if mode in ("gradient", "single"):
+            # Colour-first: if you already have a role, this edits it. If not, it
+            # creates it (or opens the form when the name is missing).
+            existing_row = await self.bot.db.get_custom_role(ctx.guild.id, ctx.author.id)
+            if existing_row is not None:
+                existing_role = ctx.guild.get_role(int(existing_row["role_id"]))
+                if existing_role is None:
+                    await self.bot.db.delete_custom_role(ctx.guild.id, ctx.author.id)
+                else:
+                    await self._apply_create_colours(ctx, existing_role, primary_raw, secondary_raw, mode)
+                    return
+            if role_name is None:
+                await reply(
+                    ctx,
+                    make_embed(
+                        "Customize Role",
+                        "Pick colours for your custom role, then enter the name in the next step.",
+                    ),
+                    view=RoleColorPickerView(self, default_name="", default_colour1=primary_raw, default_colour2=secondary_raw if mode == "gradient" else None),
+                    ephemeral=True,
+                )
+                return
+            blocked = await self.creation_block_reason(ctx.guild, ctx.author)
+            if blocked:
+                await reply(ctx, make_embed("Can't create a custom role", blocked, color=DANGER), ephemeral=True)
+                return
+            await self.complete_create(ctx, name=role_name, colour=primary_raw, colour2=secondary_raw)
+            return
         blocked = await self.creation_block_reason(ctx.guild, ctx.author)
         if blocked:
             await reply(ctx, make_embed("Can't create a custom role", blocked, color=DANGER), ephemeral=True)
             return
-        wants_form = not colour
+        wants_form = not primary_raw
         if wants_form:
             await reply(
                 ctx,
@@ -957,14 +1013,47 @@ class CustomRoles(commands.Cog):
                     "Customize Role",
                     "Pick colours for your custom role, then enter the name in the next step.",
                 ),
-                view=RoleColorPickerView(self, default_name=name),
+                view=RoleColorPickerView(self, default_name=role_name),
                 ephemeral=True,
             )
             return
-        if not name:
+        if not role_name:
             await reply(ctx, make_embed("Missing name", "Give the role a name, or run `.role create` with no arguments to open the Customize Role form.", color=DANGER), ephemeral=True)
             return
-        await self.complete_create(ctx, name=name, colour=colour, colour2=colour2)
+        await self.complete_create(ctx, name=role_name, colour=primary_raw, colour2=secondary_raw)
+
+    async def _apply_create_colours(self, ctx, role, primary_raw, secondary_raw, mode: str) -> None:
+        """Edit an existing role from `.role create gradient/single ...`."""
+        assert ctx.guild and isinstance(ctx.author, discord.Member)
+        primary = parse_hex_colour(primary_raw) if primary_raw else None
+        if primary_raw and primary is None:
+            await reply(ctx, make_embed("Invalid colour", "Use a 6-digit hex colour such as `#ff0000`.", color=DANGER), ephemeral=True)
+            return
+        secondary = None
+        if mode == "gradient" and secondary_raw:
+            secondary = parse_hex_colour(secondary_raw)
+            if secondary is None:
+                await reply(ctx, make_embed("Invalid colour", "The second colour must also be a 6-digit hex, such as `#0000ff`.", color=DANGER), ephemeral=True)
+                return
+        if primary is None:
+            primary = discord.Colour.default()
+        try:
+            used = await edit_role_colours(role, primary=primary, secondary=secondary, reason=f"Colour changed by {ctx.author} via .role create")
+        except discord.HTTPException:
+            await reply(ctx, make_embed("Couldn't change that colour", "Check my permissions and try again.", color=DANGER), ephemeral=True)
+            return
+        if mode == "gradient" and secondary is not None and not used:
+            await self.bot.db.set_custom_role_secondary(ctx.guild.id, ctx.author.id, None)
+            embed = make_embed("Gradient not available", f"{role.mention} is now `{colour_hex(primary)}`. {GRADIENT_BOOST_NOTE}", color=WARNING)
+            await reply(ctx, embed, file=attach_colour_preview(embed, primary))
+            return
+        await self.bot.db.set_custom_role_secondary(ctx.guild.id, ctx.author.id, secondary.value if (used and secondary is not None) else None)
+        if mode == "gradient" and secondary is not None:
+            embed = make_embed("Gradient updated", f"{role.mention} is now {format_colour_pair(primary, secondary)}.", color=SUCCESS)
+            await reply(ctx, embed, file=attach_colour_preview(embed, primary, secondary))
+        else:
+            embed = make_embed("Colour updated", f"{role.mention} is now `{colour_hex(primary)}`.", color=SUCCESS)
+            await reply(ctx, embed, file=attach_colour_preview(embed, primary))
 
     async def creation_block_reason(self, guild: discord.Guild, member: discord.Member) -> str | None:
         settings = await self.bot.db.get_customrole_settings(guild.id)
@@ -1545,36 +1634,41 @@ class CustomRoles(commands.Cog):
             view=RemoveGivenRolesView(self, ctx.author, items),
         )
 
-    @role.command(name="list", description="List custom roles and restrictions in this server.")
+    @role.command(name="list", description="List custom roles in this server.")
     @commands.guild_only()
-    @commands.has_guild_permissions(manage_roles=True)
-    async def role_list(self, ctx: commands.Context) -> None:
+    @app_commands.describe(page="Page number (25 roles per page).")
+    async def role_list(self, ctx: commands.Context, page: int = 1) -> None:
         assert ctx.guild
         settings = await self.bot.db.get_customrole_settings(ctx.guild.id)
         rows = await self.bot.db.list_custom_roles(ctx.guild.id)
-        restricted = await self.bot.db.list_custom_role_restrictions(ctx.guild.id)
         state = "on" if int(settings["enabled"] or 0) else "off"
         give_state = "on" if int(settings["give_enabled"] if "give_enabled" in settings.keys() else 1) else "off"
+        page_items, total, clamped = paginate_custom_roles(rows, page)
         lines = [f"Feature is **{state}**. Giving roles is **{give_state}**. Minimum level: **{int(settings['min_level'] or 0)}**."]
         if rows:
             lines.append("\n**Custom roles**")
-            for row in rows[:25]:
+            for row in page_items:
                 role = ctx.guild.get_role(int(row["role_id"]))
                 mention = role.mention if role else f"deleted (`{row['role_id']}`)"
                 held_by = holder_id_of(row)
                 owner_id = int(row["user_id"])
                 extra = f" (held by <@{held_by}>)" if held_by != owner_id else ""
                 lines.append(f"• <@{owner_id}> — {mention}{extra}")
-            if len(rows) > 25:
-                lines.append(f"…and {len(rows) - 25} more")
+            lines.append(f"\nPage {clamped}/{total} · {len(rows)} custom role(s).")
         else:
             lines.append("\nNo custom roles yet.")
-        if restricted:
-            lines.append("\n**Restricted members**")
-            for row in restricted[:15]:
-                reason = f" — {row['reason']}" if row["reason"] else ""
-                lines.append(f"• <@{int(row['user_id'])}>{reason}")
         await ctx.send(view=(make_embed("Custom roles", "\n".join(lines))).to_layout(), allowed_mentions=NO_MENTIONS)
+        # Restrictions stay staff-only: sent privately, never in the public list.
+        if ctx.author.guild_permissions.manage_roles:
+            restricted = await self.bot.db.list_custom_role_restrictions(ctx.guild.id)
+            if restricted:
+                rlines = ["**Restricted members** (staff only)"]
+                for row in restricted[:15]:
+                    reason = f" — {row['reason']}" if row["reason"] else ""
+                    rlines.append(f"• <@{int(row['user_id'])}>{reason}")
+                if len(restricted) > 15:
+                    rlines.append(f"…and {len(restricted) - 15} more")
+                await ctx.send(view=(make_embed("Custom role restrictions", "\n".join(rlines))).to_layout(), ephemeral=True, allowed_mentions=NO_MENTIONS)
 
     async def _owned_role(self, ctx: commands.Context) -> discord.Role | None:
         assert ctx.guild and isinstance(ctx.author, discord.Member)

@@ -1,8 +1,10 @@
-"""Creator Integration: YouTube upload alerts per server (no API key, no logins).
+"""Creator Integration: upload alerts per server for YouTube, Twitch, TikTok,
+Dailymotion, Spotify and Google News.
 
-Admins paste a channel link, @handle or channel ID, pick a Discord channel and an
-optional ping. The bot polls the public RSS feed and posts new uploads.
-Works from both the dashboard (Creator Integration page) and the `.creator` commands.
+Admins paste a channel link, @handle or channel ID (or a Google query / Spotify
+link), pick a Discord channel and an optional ping. The bot polls each platform
+and posts new uploads. Works from both the dashboard (Creator Integration page)
+and the `.creator` commands, e.g. `.creator twitch add <link> #channel`.
 """
 
 from __future__ import annotations
@@ -20,6 +22,15 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from cogs.creator_platforms import (
+    PLATFORMS,
+    PlatformError,
+    fetch_platform,
+    normalize_platform,
+    parse_creator_input,
+    platform_label,
+    source_url,
+)
 from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, text_layout
 
 if TYPE_CHECKING:
@@ -52,6 +63,7 @@ CREATE TABLE IF NOT EXISTS creator_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id INTEGER NOT NULL,
     num INTEGER NOT NULL,
+    platform TEXT NOT NULL DEFAULT 'youtube',
     yt_channel_id TEXT NOT NULL,
     yt_name TEXT NOT NULL DEFAULT '',
     discord_channel_id INTEGER NOT NULL,
@@ -61,7 +73,7 @@ CREATE TABLE IF NOT EXISTS creator_alerts (
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at REAL NOT NULL,
     UNIQUE (guild_id, num),
-    UNIQUE (guild_id, yt_channel_id)
+    UNIQUE (guild_id, platform, yt_channel_id)
 );
 CREATE TABLE IF NOT EXISTS creator_seen (
     alert_id INTEGER NOT NULL,
@@ -87,6 +99,44 @@ class Video:
 class Feed:
     channel_name: str
     videos: list[Video]  # newest first, as YouTube lists them
+
+
+def _alert_platform(alert: Any) -> str:
+    try:
+        return (alert["platform"] or "youtube") if alert["platform"] else "youtube"
+    except Exception:
+        return "youtube"
+
+
+def _detect_platform_from_link(link: str) -> str:
+    low = (link or "").lower()
+    if "twitch.tv" in low or low.startswith("twitch:"):
+        return "twitch"
+    if "tiktok.com" in low or low.startswith("tiktok:"):
+        return "tiktok"
+    if "dailymotion.com" in low:
+        return "dailymotion"
+    if "spotify.com" in low or low.startswith("spotify:"):
+        return "spotify"
+    return "youtube"
+
+
+def _split_platform_target(target: str) -> tuple[str | None, str | None]:
+    """Split 'twitch #1' / 'twitch: #1' / 'twitch' into (platform, rest).
+
+    Returns (None, target) when no platform prefix is present, and
+    (platform, None) when the target is just a platform name.
+    """
+    text = (target or "").strip()
+    if not text:
+        return None, None
+    parts = re.split(r"[\s:]+", text, maxsplit=1)
+    plat = normalize_platform(parts[0]) if parts else None
+    if plat is None:
+        return None, text
+    if len(parts) == 1:
+        return plat, None
+    return plat, parts[1].strip() or None
 
 
 # ---------------------------------------------------------------- pure helpers
@@ -243,6 +293,11 @@ class CreatorAlerts(commands.Cog):
     # -- lifecycle
     async def cog_load(self) -> None:
         await self.bot.db.db.executescript(SCHEMA)
+        # Migration for servers that already have YouTube-only alerts.
+        cur = await self.bot.db.db.execute("PRAGMA table_info(creator_alerts)")
+        cols = {r[1] for r in await cur.fetchall()}
+        if "platform" not in cols:
+            await self.bot.db.db.execute("ALTER TABLE creator_alerts ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'")
         await self.bot.db.db.commit()
         self.poll.start()
 
@@ -285,6 +340,27 @@ class CreatorAlerts(commands.Cog):
         xml_text = await self._get_text(FEED_URL.format(cid=channel_id))
         return parse_feed(xml_text)
 
+    async def resolve_for_platform(self, platform: str, text: str) -> str:
+        plat = normalize_platform(platform) or "youtube"
+        if plat == "youtube":
+            return await self.resolve_channel(text)
+        key, err = parse_creator_input(plat, text)
+        if err or not key:
+            raise CreatorError(err or "I could not read that.")
+        return key
+
+    async def fetch_feed_for_platform(self, platform: str, key: str) -> Feed:
+        plat = normalize_platform(platform) or "youtube"
+        if plat == "youtube":
+            return await self.fetch_feed(key)
+        try:
+            pfeed = await fetch_platform(self._http(), plat, key)
+        except PlatformError as err:
+            raise CreatorError(str(err)) from err
+        except Exception as err:
+            raise CreatorError("I could not reach that platform right now. Try again in a moment.") from err
+        return Feed(channel_name=pfeed.channel_name, videos=[Video(video_id=i.item_id, title=i.title, url=i.url, published=i.published) for i in pfeed.items])
+
     # -- storage
     async def list_alerts(self, guild_id: int) -> list[Any]:
         cur = await self.bot.db.db.execute("SELECT * FROM creator_alerts WHERE guild_id = ? ORDER BY num", (guild_id,))
@@ -313,23 +389,25 @@ class CreatorAlerts(commands.Cog):
         ping_type: str = "none",
         role_id: int | None = None,
         message: str | None = None,
+        platform: str = "youtube",
     ) -> tuple[Any, list[str]]:
+        plat = normalize_platform(platform) or "youtube"
         ping_type = self._check_ping(guild, ping_type, role_id)
         existing = await self.list_alerts(guild.id)
         if len(existing) >= MAX_ALERTS_PER_GUILD:
             raise CreatorError(f"This server already has {MAX_ALERTS_PER_GUILD} alerts. Remove one first.")
-        cid = await self.resolve_channel(link)
-        if any(r["yt_channel_id"] == cid for r in existing):
-            raise CreatorError("That YouTube channel already has an alert here. Edit or remove it instead.")
-        feed = await self.fetch_feed(cid)
+        cid = await self.resolve_for_platform(plat, link)
+        if any(_alert_platform(r) == plat and r["yt_channel_id"] == cid for r in existing):
+            raise CreatorError(f"That {platform_label(plat)} channel already has an alert here. Edit or remove it instead.")
+        feed = await self.fetch_feed_for_platform(plat, cid)
         message = self._clean_message(message)
         num = max([int(r["num"]) for r in existing], default=0) + 1
         db = self.bot.db.db
         cur = await db.execute(
             """INSERT INTO creator_alerts
-               (guild_id, num, yt_channel_id, yt_name, discord_channel_id, ping_type, ping_role_id, message, enabled, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
-            (guild.id, num, cid, feed.channel_name or cid, channel.id, ping_type, role_id if ping_type == "role" else None, message, time.time()),
+               (guild_id, num, platform, yt_channel_id, yt_name, discord_channel_id, ping_type, ping_role_id, message, enabled, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+            (guild.id, num, plat, cid, feed.channel_name or cid, channel.id, ping_type, role_id if ping_type == "role" else None, message, time.time()),
         )
         await db.commit()
         # Record what already exists so old videos are never posted.
@@ -386,19 +464,51 @@ class CreatorAlerts(commands.Cog):
         await self.bot.db.db.commit()
         return True
 
-    async def find_alert(self, guild_id: int, target: str) -> Any:
-        """Look an alert up by its number (3 or #3) or by the channel link it was made from."""
+    async def find_alert(self, guild_id: int, target: str, platform: str | None = None) -> Any:
+        """Look an alert up by its number (3 or #3) or by the channel link it was made from.
+
+        `target` may carry a platform prefix ('twitch #1', 'twitch: <link>');
+        `platform` pins the lookup to one platform.
+        """
         t = (target or "").strip()
-        num_text = t.lstrip("#")
+        plat_arg, rest = _split_platform_target(t)
+        plat = normalize_platform(platform) or plat_arg
+        lookup = rest if rest is not None else t
+        # A bare platform name with no target is not a lookup.
+        if plat is not None and rest is None and normalize_platform(t) is not None:
+            raise CreatorError("Say which alert: a number like #1, or the channel link.")
+        num_text = (lookup or "").lstrip("#")
         if num_text.isdigit():
             alert = await self.get_alert(guild_id, int(num_text))
             if alert is None:
                 raise CreatorError(f"There's no alert #{num_text}. Use `.creator list` to see them.")
+            if plat is not None and _alert_platform(alert) != plat:
+                raise CreatorError(f"Alert #{num_text} is not a {platform_label(plat)} alert.")
             return alert
-        cid = await self.resolve_channel(t)
-        for r in await self.list_alerts(guild_id):
-            if r["yt_channel_id"] == cid:
-                return r
+        rows = await self.list_alerts(guild_id)
+        if plat is not None:
+            cid = await self.resolve_for_platform(plat, lookup)
+            for r in rows:
+                if _alert_platform(r) == plat and r["yt_channel_id"] == cid:
+                    return r
+            raise CreatorError(f"This server has no {platform_label(plat)} alert for that channel. Use `.creator list` to see them.")
+        # No platform given: try YouTube first, then the other platforms' parsers (no network).
+        try:
+            cid = await self.resolve_channel(lookup)
+        except CreatorError:
+            cid = None
+        if cid is not None:
+            for r in rows:
+                if r["yt_channel_id"] == cid:
+                    return r
+        for other in PLATFORMS:
+            if other == "youtube":
+                continue
+            key, _err = parse_creator_input(other, lookup)
+            if key:
+                for r in rows:
+                    if _alert_platform(r) == other and r["yt_channel_id"] == key:
+                        return r
         raise CreatorError("This server has no alert for that channel. Use `.creator list` to see them.")
 
     # -- display / posting helpers
@@ -438,7 +548,7 @@ class CreatorAlerts(commands.Cog):
             raise CreatorError("Discord rejected the message. Try again in a moment.") from err
 
     async def send_test(self, guild: discord.Guild, alert: Any) -> Video:
-        feed = await self.fetch_feed(alert["yt_channel_id"])
+        feed = await self.fetch_feed_for_platform(_alert_platform(alert), alert["yt_channel_id"])
         if not feed.videos:
             raise CreatorError("That channel has no public videos yet.")
         video = feed.videos[0]
@@ -454,17 +564,17 @@ class CreatorAlerts(commands.Cog):
         except Exception:
             log.exception("Creator alerts: could not read alerts")
             return
-        by_channel: dict[str, list[Any]] = {}
+        by_channel: dict[tuple[str, str], list[Any]] = {}
         for r in rows:
-            by_channel.setdefault(r["yt_channel_id"], []).append(r)
-        for cid, alerts in by_channel.items():
+            by_channel.setdefault((_alert_platform(r), r["yt_channel_id"]), []).append(r)
+        for (plat, cid), alerts in by_channel.items():
             try:
-                feed = await self.fetch_feed(cid)
+                feed = await self.fetch_feed_for_platform(plat, cid)
             except CreatorError as err:
-                log.info("Creator alerts: feed %s skipped (%s)", cid, err)
+                log.info("Creator alerts: feed %s:%s skipped (%s)", plat, cid, err)
                 continue
             except Exception:
-                log.exception("Creator alerts: feed %s failed", cid)
+                log.exception("Creator alerts: feed %s:%s failed", plat, cid)
                 continue
             for alert in alerts:
                 try:
@@ -521,42 +631,19 @@ class CreatorAlerts(commands.Cog):
         else:
             ping = {"none": "no ping", "everyone": "@everyone", "here": "@here"}[a["ping_type"]]
         state = "on" if a["enabled"] else "**off**"
-        return f"`#{a['num']}` **{a['yt_name'] or a['yt_channel_id']}** → {where} · {ping} · {state}"
+        plat = _alert_platform(a)
+        label = f"[{platform_label(plat)}] " if plat != "youtube" else ""
+        return f"`#{a['num']}` {label}**{a['yt_name'] or a['yt_channel_id']}** → {where} · {ping} · {state}"
 
     async def _fail(self, ctx: commands.Context, err: CreatorError) -> None:
         await ctx.send(view=(make_embed("Creator Integration", str(err), color=DANGER)).to_layout(), ephemeral=True)
 
-    @commands.hybrid_group(
-        name="creator",
-        description="YouTube upload alerts for this server (Creator Integration).",
-        invoke_without_command=True,
-    )
-    @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
-    async def creator(self, ctx: commands.Context) -> None:
-        await ctx.send(view=(make_embed(
-                "Creator Integration",
-                "Post new YouTube uploads in a channel, with an optional @everyone, @here or role ping.\n\n"
-                "• `.creator add <channel link or @handle> #channel [everyone|here|@role|none]`\n"
-                "• `.creator list`\n"
-                "• `.creator remove <link or #number>`\n"
-                "• `.creator message <link or #number> <text>` — placeholders: " + PLACEHOLDERS + "\n"
-                "• `.creator ping <link or #number> <everyone|here|@role|none>`\n"
-                "• `.creator toggle <link or #number> on|off`\n"
-                "• `.creator test <link or #number>` — posts the latest video now, without a ping\n\n"
-                "You can also manage alerts on the dashboard under **Creator Integration**.",
-            )).to_layout(), ephemeral=True)
-
-    @creator.command(name="add", description="Post new uploads from a YouTube channel in a Discord channel.")
-    @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(link="YouTube channel link, @handle or channel ID", channel="Where to post", ping="none, everyone, here or a role")
-    async def creator_add(self, ctx: commands.Context, link: str, channel: discord.TextChannel, ping: str = "none") -> None:
+    async def _add_for_platform(self, ctx: commands.Context, platform: str, link: str, channel: discord.TextChannel, ping: str = "none") -> None:
         assert ctx.guild
         async with ctx.typing():
             try:
                 ping_type, role_id = self._parse_ping(ctx.guild, ping)
-                alert, warns = await self.add_alert(ctx.guild, link, channel, ping_type, role_id)
+                alert, warns = await self.add_alert(ctx.guild, link, channel, ping_type, role_id, platform=platform)
             except CreatorError as err:
                 await self._fail(ctx, err)
                 return
@@ -565,44 +652,104 @@ class CreatorAlerts(commands.Cog):
             text += "\n\n⚠️ " + "\n⚠️ ".join(warns)
         await ctx.send(view=(make_embed("Alert added", text, color=WARNING if warns else SUCCESS)).to_layout(), allowed_mentions=discord.AllowedMentions.none())
 
-    @creator.command(name="remove", description="Remove an alert.")
-    @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(target="Channel link, @handle, or the alert number")
-    async def creator_remove(self, ctx: commands.Context, target: str) -> None:
+    async def _list_for_platform(self, ctx: commands.Context, platform: str | None) -> None:
+        assert ctx.guild
+        rows = await self.list_alerts(ctx.guild.id)
+        if platform is not None:
+            rows = [r for r in rows if _alert_platform(r) == (normalize_platform(platform) or "youtube")]
+        if not rows:
+            label = f"No {platform_label(platform)} alerts yet." if platform else "No alerts yet."
+            hint = f"Add one with `.creator {platform} add <link> #channel`." if platform else "Add one with `.creator add <link> #channel`."
+            await ctx.send(view=(make_embed("Creator Integration", f"{label} {hint}", color=COLOR)).to_layout(), ephemeral=True)
+            return
+        lines = [self._describe(ctx.guild, r) for r in rows]
+        for r in rows:
+            for w in self.warnings_for(ctx.guild, r):
+                lines.append(f"⚠️ `#{r['num']}` {w}")
+        title = f"{platform_label(platform)} alerts" if platform else "Creator alerts"
+        await ctx.send(view=(make_embed(title, "\n".join(lines)[:4000], color=COLOR)).to_layout(), allowed_mentions=discord.AllowedMentions.none())
+
+    async def _remove_for_platform(self, ctx: commands.Context, platform: str | None, target: str) -> None:
         assert ctx.guild
         try:
-            alert = await self.find_alert(ctx.guild.id, target)
+            alert = await self.find_alert(ctx.guild.id, target, platform=platform)
         except CreatorError as err:
             await self._fail(ctx, err)
             return
         await self.remove_alert(ctx.guild.id, int(alert["num"]))
         await ctx.send(view=(make_embed("Alert removed", f"Stopped alerts for **{alert['yt_name']}**.", color=SUCCESS)).to_layout())
 
-    @creator.command(name="list", description="Show this server's YouTube alerts.")
+    async def _test_for_platform(self, ctx: commands.Context, platform: str | None, target: str) -> None:
+        assert ctx.guild
+        async with ctx.typing():
+            try:
+                alert = await self.find_alert(ctx.guild.id, target, platform=platform)
+                video = await self.send_test(ctx.guild, alert)
+            except CreatorError as err:
+                await self._fail(ctx, err)
+                return
+        await ctx.send(view=(make_embed("Test sent", f"Posted **{video.title}** in <#{alert['discord_channel_id']}> (no ping).", color=SUCCESS)).to_layout(), ephemeral=True)
+
+    @commands.hybrid_group(
+        name="creator",
+        description="Creator upload alerts for this server (Creator Integration).",
+        invoke_without_command=True,
+    )
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator(self, ctx: commands.Context) -> None:
+        await ctx.send(view=(make_embed(
+                "Creator Integration",
+                "Post new uploads in a channel, with an optional @everyone, @here or role ping. Platforms: **YouTube, Twitch, TikTok, Dailymotion, Spotify, Google News**.\n\n"
+                "• `.creator <platform> add <link or @handle or query> #channel [everyone|here|@role|none]` — e.g. `.creator twitch add twitch.tv/shroud #streams`\n"
+                "• `.creator <platform> list` / `.creator <platform> remove <#number>` / `.creator <platform> test <#number>`\n"
+                "• `.creator add <link> #channel` — YouTube (or auto-detected from the link)\n"
+                "• `.creator list` — all platforms\n"
+                "• `.creator remove <link or #number>` / `.creator test <link or #number>`\n"
+                "• `.creator message <platform> <#number> <text>` — placeholders: " + PLACEHOLDERS + "\n"
+                "• `.creator ping <platform> <#number> <everyone|here|@role|none>`\n"
+                "• `.creator toggle <platform> <#number> on|off`\n\n"
+                "Google uses a search query instead of a link (`.creator google add cats #news`). Spotify takes an artist / show / playlist / album link. Twitch and Spotify alerts need their API credentials set on the bot (see dashboard), otherwise Twitch only checks live status and Spotify only checks the public page.\n\n"
+                "You can also manage alerts on the dashboard under **Creator Integration**.",
+            )).to_layout(), ephemeral=True)
+
+    @creator.command(name="add", description="Post new uploads in a Discord channel (platform auto-detected from the link).")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(link="Channel link, @handle, Spotify link or Google query", channel="Where to post", ping="none, everyone, here or a role")
+    async def creator_add(self, ctx: commands.Context, link: str, channel: discord.TextChannel, ping: str = "none") -> None:
+        await self._add_for_platform(ctx, _detect_platform_from_link(link), link, channel, ping)
+
+    @creator.command(name="remove", description="Remove an alert.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link, @handle, or the alert number (optionally 'platform #number')")
+    async def creator_remove(self, ctx: commands.Context, target: str, extra: str | None = None) -> None:
+        if extra is not None and _split_platform_target(target)[1] is None:
+            target = extra
+        await self._remove_for_platform(ctx, None, target)
+
+    @creator.command(name="list", description="Show this server's creator alerts (all platforms).")
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
     async def creator_list(self, ctx: commands.Context) -> None:
-        assert ctx.guild
-        rows = await self.list_alerts(ctx.guild.id)
-        if not rows:
-            await ctx.send(view=(make_embed("Creator Integration", "No alerts yet. Add one with `.creator add <link> #channel`.", color=COLOR)).to_layout(), ephemeral=True)
-            return
-        lines = [self._describe(ctx.guild, r) for r in rows]
-        for r in rows:
-            for w in self.warnings_for(ctx.guild, r):
-                lines.append(f"⚠️ `#{r['num']}` {w}")
-        await ctx.send(view=(make_embed("YouTube alerts", "\n".join(lines)[:4000], color=COLOR)).to_layout(), allowed_mentions=discord.AllowedMentions.none())
+        await self._list_for_platform(ctx, None)
 
     @creator.command(name="message", description="Set the alert message. Use {title} {url} {channel} {ping}.")
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(target="Channel link or alert number", text="Message. Placeholders: {title} {url} {channel} {ping}")
+    @app_commands.describe(target="Channel link or alert number (optionally 'platform #number')", text="Message. Placeholders: {title} {url} {channel} {ping}")
     async def creator_message(self, ctx: commands.Context, target: str, *, text: str) -> None:
         assert ctx.guild
+        plat, rest = _split_platform_target(target)
+        if plat is not None and rest is None:
+            parts = (text or "").strip().split(None, 1)
+            if not parts:
+                await self._fail(ctx, CreatorError("Say which alert: `.creator message twitch #1 <text>`.")); return
+            target = parts[0]; text = parts[1] if len(parts) > 1 else ""
         try:
-            alert = await self.find_alert(ctx.guild.id, target)
-            new = text.strip()
+            alert = await self.find_alert(ctx.guild.id, target, platform=plat)
+            new = (text or "").strip()
             if new.lower() in {"default", "reset"}:
                 new = ""
             await self.update_alert(ctx.guild, int(alert["num"]), message=new)
@@ -614,11 +761,14 @@ class CreatorAlerts(commands.Cog):
     @creator.command(name="ping", description="Choose who gets pinged: none, everyone, here or a role.")
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(target="Channel link or alert number", option="none, everyone, here or a role")
-    async def creator_ping(self, ctx: commands.Context, target: str, option: str) -> None:
+    @app_commands.describe(target="Channel link or alert number (optionally 'platform #number')", option="none, everyone, here or a role")
+    async def creator_ping(self, ctx: commands.Context, target: str, option: str, extra: str | None = None) -> None:
         assert ctx.guild
+        plat, rest = _split_platform_target(target)
+        if plat is not None and rest is None and extra is not None:
+            target, option = option, extra
         try:
-            alert = await self.find_alert(ctx.guild.id, target)
+            alert = await self.find_alert(ctx.guild.id, target, platform=plat)
             ping_type, role_id = self._parse_ping(ctx.guild, option)
             alert = await self.update_alert(ctx.guild, int(alert["num"]), ping_type=ping_type, ping_role_id=role_id)
         except CreatorError as err:
@@ -633,14 +783,17 @@ class CreatorAlerts(commands.Cog):
     @creator.command(name="toggle", description="Turn an alert on or off.")
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(target="Channel link or alert number", state="on or off")
-    async def creator_toggle(self, ctx: commands.Context, target: str, state: str) -> None:
+    @app_commands.describe(target="Channel link or alert number (optionally 'platform #number')", state="on or off")
+    async def creator_toggle(self, ctx: commands.Context, target: str, state: str, extra: str | None = None) -> None:
         assert ctx.guild
+        plat, rest = _split_platform_target(target)
+        if plat is not None and rest is None and extra is not None:
+            target, state = state, extra
         if state.lower() not in {"on", "off"}:
             await self._fail(ctx, CreatorError("Say `on` or `off`."))
             return
         try:
-            alert = await self.find_alert(ctx.guild.id, target)
+            alert = await self.find_alert(ctx.guild.id, target, platform=plat)
             alert = await self.update_alert(ctx.guild, int(alert["num"]), enabled=1 if state.lower() == "on" else 0)
         except CreatorError as err:
             await self._fail(ctx, err)
@@ -650,17 +803,245 @@ class CreatorAlerts(commands.Cog):
     @creator.command(name="test", description="Post the channel's latest video now, as a test (no ping).")
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link or alert number (optionally 'platform #number')")
+    async def creator_test(self, ctx: commands.Context, target: str, extra: str | None = None) -> None:
+        if extra is not None and _split_platform_target(target)[1] is None:
+            target = extra
+        await self._test_for_platform(ctx, None, target)
+
+    @creator.group(name="youtube", description="YouTube alerts.", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_youtube(self, ctx: commands.Context) -> None:
+        await ctx.send(view=(make_embed(
+                "YouTube alerts",
+                "• `.creator youtube add <link or @handle> #channel [everyone|here|@role|none]`\n"
+                "• `.creator youtube list`\n"
+                "• `.creator youtube remove <link or #number>`\n"
+                "• `.creator youtube test <link or #number>` — posts the latest item now, without a ping",
+            )).to_layout(), ephemeral=True)
+
+    @creator_youtube.command(name="add", description="Post new YouTube uploads in a Discord channel.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(link="YouTube channel link, @handle or channel ID", channel="Where to post", ping="none, everyone, here or a role")
+    async def creator_youtube_add(self, ctx: commands.Context, link: str, channel: discord.TextChannel, ping: str = "none") -> None:
+        await self._add_for_platform(ctx, "youtube", link, channel, ping)
+
+    @creator_youtube.command(name="list", description="Show this server's YouTube alerts.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_youtube_list(self, ctx: commands.Context) -> None:
+        await self._list_for_platform(ctx, "youtube")
+
+    @creator_youtube.command(name="remove", description="Remove a YouTube alert.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link, @handle, or the alert number")
+    async def creator_youtube_remove(self, ctx: commands.Context, target: str) -> None:
+        await self._remove_for_platform(ctx, "youtube", target)
+
+    @creator_youtube.command(name="test", description="Post the latest YouTube item now, as a test (no ping).")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
     @app_commands.describe(target="Channel link or alert number")
-    async def creator_test(self, ctx: commands.Context, target: str) -> None:
-        assert ctx.guild
-        async with ctx.typing():
-            try:
-                alert = await self.find_alert(ctx.guild.id, target)
-                video = await self.send_test(ctx.guild, alert)
-            except CreatorError as err:
-                await self._fail(ctx, err)
-                return
-        await ctx.send(view=(make_embed("Test sent", f"Posted **{video.title}** in <#{alert['discord_channel_id']}>.", color=SUCCESS)).to_layout(), ephemeral=True)
+    async def creator_youtube_test(self, ctx: commands.Context, target: str) -> None:
+        await self._test_for_platform(ctx, "youtube", target)
+
+    @creator.group(name="twitch", description="Twitch alerts.", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_twitch(self, ctx: commands.Context) -> None:
+        await ctx.send(view=(make_embed(
+                "Twitch alerts",
+                "• `.creator twitch add <link or @handle> #channel [everyone|here|@role|none]`\n"
+                "• `.creator twitch list`\n"
+                "• `.creator twitch remove <link or #number>`\n"
+                "• `.creator twitch test <link or #number>` — posts the latest item now, without a ping",
+            )).to_layout(), ephemeral=True)
+
+    @creator_twitch.command(name="add", description="Post new Twitch uploads in a Discord channel.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(link="Twitch channel link or name, e.g. twitch.tv/shroud", channel="Where to post", ping="none, everyone, here or a role")
+    async def creator_twitch_add(self, ctx: commands.Context, link: str, channel: discord.TextChannel, ping: str = "none") -> None:
+        await self._add_for_platform(ctx, "twitch", link, channel, ping)
+
+    @creator_twitch.command(name="list", description="Show this server's Twitch alerts.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_twitch_list(self, ctx: commands.Context) -> None:
+        await self._list_for_platform(ctx, "twitch")
+
+    @creator_twitch.command(name="remove", description="Remove a Twitch alert.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link, @handle, or the alert number")
+    async def creator_twitch_remove(self, ctx: commands.Context, target: str) -> None:
+        await self._remove_for_platform(ctx, "twitch", target)
+
+    @creator_twitch.command(name="test", description="Post the latest Twitch item now, as a test (no ping).")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link or alert number")
+    async def creator_twitch_test(self, ctx: commands.Context, target: str) -> None:
+        await self._test_for_platform(ctx, "twitch", target)
+
+    @creator.group(name="tiktok", description="TikTok alerts.", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_tiktok(self, ctx: commands.Context) -> None:
+        await ctx.send(view=(make_embed(
+                "TikTok alerts",
+                "• `.creator tiktok add <link or @handle> #channel [everyone|here|@role|none]`\n"
+                "• `.creator tiktok list`\n"
+                "• `.creator tiktok remove <link or #number>`\n"
+                "• `.creator tiktok test <link or #number>` — posts the latest item now, without a ping",
+            )).to_layout(), ephemeral=True)
+
+    @creator_tiktok.command(name="add", description="Post new TikTok uploads in a Discord channel.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(link="TikTok link or @handle", channel="Where to post", ping="none, everyone, here or a role")
+    async def creator_tiktok_add(self, ctx: commands.Context, link: str, channel: discord.TextChannel, ping: str = "none") -> None:
+        await self._add_for_platform(ctx, "tiktok", link, channel, ping)
+
+    @creator_tiktok.command(name="list", description="Show this server's TikTok alerts.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_tiktok_list(self, ctx: commands.Context) -> None:
+        await self._list_for_platform(ctx, "tiktok")
+
+    @creator_tiktok.command(name="remove", description="Remove a TikTok alert.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link, @handle, or the alert number")
+    async def creator_tiktok_remove(self, ctx: commands.Context, target: str) -> None:
+        await self._remove_for_platform(ctx, "tiktok", target)
+
+    @creator_tiktok.command(name="test", description="Post the latest TikTok item now, as a test (no ping).")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link or alert number")
+    async def creator_tiktok_test(self, ctx: commands.Context, target: str) -> None:
+        await self._test_for_platform(ctx, "tiktok", target)
+
+    @creator.group(name="dailymotion", description="Dailymotion alerts.", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_dailymotion(self, ctx: commands.Context) -> None:
+        await ctx.send(view=(make_embed(
+                "Dailymotion alerts",
+                "• `.creator dailymotion add <link or @handle> #channel [everyone|here|@role|none]`\n"
+                "• `.creator dailymotion list`\n"
+                "• `.creator dailymotion remove <link or #number>`\n"
+                "• `.creator dailymotion test <link or #number>` — posts the latest item now, without a ping",
+            )).to_layout(), ephemeral=True)
+
+    @creator_dailymotion.command(name="add", description="Post new Dailymotion uploads in a Discord channel.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(link="Dailymotion link or username", channel="Where to post", ping="none, everyone, here or a role")
+    async def creator_dailymotion_add(self, ctx: commands.Context, link: str, channel: discord.TextChannel, ping: str = "none") -> None:
+        await self._add_for_platform(ctx, "dailymotion", link, channel, ping)
+
+    @creator_dailymotion.command(name="list", description="Show this server's Dailymotion alerts.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_dailymotion_list(self, ctx: commands.Context) -> None:
+        await self._list_for_platform(ctx, "dailymotion")
+
+    @creator_dailymotion.command(name="remove", description="Remove a Dailymotion alert.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link, @handle, or the alert number")
+    async def creator_dailymotion_remove(self, ctx: commands.Context, target: str) -> None:
+        await self._remove_for_platform(ctx, "dailymotion", target)
+
+    @creator_dailymotion.command(name="test", description="Post the latest Dailymotion item now, as a test (no ping).")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link or alert number")
+    async def creator_dailymotion_test(self, ctx: commands.Context, target: str) -> None:
+        await self._test_for_platform(ctx, "dailymotion", target)
+
+    @creator.group(name="spotify", description="Spotify alerts.", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_spotify(self, ctx: commands.Context) -> None:
+        await ctx.send(view=(make_embed(
+                "Spotify alerts",
+                "• `.creator spotify add <link or @handle> #channel [everyone|here|@role|none]`\n"
+                "• `.creator spotify list`\n"
+                "• `.creator spotify remove <link or #number>`\n"
+                "• `.creator spotify test <link or #number>` — posts the latest item now, without a ping",
+            )).to_layout(), ephemeral=True)
+
+    @creator_spotify.command(name="add", description="Post new Spotify uploads in a Discord channel.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(link="Spotify artist / show / playlist / album link", channel="Where to post", ping="none, everyone, here or a role")
+    async def creator_spotify_add(self, ctx: commands.Context, link: str, channel: discord.TextChannel, ping: str = "none") -> None:
+        await self._add_for_platform(ctx, "spotify", link, channel, ping)
+
+    @creator_spotify.command(name="list", description="Show this server's Spotify alerts.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_spotify_list(self, ctx: commands.Context) -> None:
+        await self._list_for_platform(ctx, "spotify")
+
+    @creator_spotify.command(name="remove", description="Remove a Spotify alert.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link, @handle, or the alert number")
+    async def creator_spotify_remove(self, ctx: commands.Context, target: str) -> None:
+        await self._remove_for_platform(ctx, "spotify", target)
+
+    @creator_spotify.command(name="test", description="Post the latest Spotify item now, as a test (no ping).")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link or alert number")
+    async def creator_spotify_test(self, ctx: commands.Context, target: str) -> None:
+        await self._test_for_platform(ctx, "spotify", target)
+
+    @creator.group(name="google", description="Google News alerts.", invoke_without_command=True)
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_google(self, ctx: commands.Context) -> None:
+        await ctx.send(view=(make_embed(
+                "Google News alerts",
+                "• `.creator google add <link or @handle> #channel [everyone|here|@role|none]`\n"
+                "• `.creator google list`\n"
+                "• `.creator google remove <link or #number>`\n"
+                "• `.creator google test <link or #number>` — posts the latest item now, without a ping",
+            )).to_layout(), ephemeral=True)
+
+    @creator_google.command(name="add", description="Post new Google News uploads in a Discord channel.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(link="Google News search query, e.g. cats", channel="Where to post", ping="none, everyone, here or a role")
+    async def creator_google_add(self, ctx: commands.Context, link: str, channel: discord.TextChannel, ping: str = "none") -> None:
+        await self._add_for_platform(ctx, "google", link, channel, ping)
+
+    @creator_google.command(name="list", description="Show this server's Google News alerts.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def creator_google_list(self, ctx: commands.Context) -> None:
+        await self._list_for_platform(ctx, "google")
+
+    @creator_google.command(name="remove", description="Remove a Google News alert.")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link, @handle, or the alert number")
+    async def creator_google_remove(self, ctx: commands.Context, target: str) -> None:
+        await self._remove_for_platform(ctx, "google", target)
+
+    @creator_google.command(name="test", description="Post the latest Google News item now, as a test (no ping).")
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    @app_commands.describe(target="Channel link or alert number")
+    async def creator_google_test(self, ctx: commands.Context, target: str) -> None:
+        await self._test_for_platform(ctx, "google", target)
 
 
 async def setup(bot: SocializeBot) -> None:

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Pricing · Meowchi Cafe Premium{% endblock %}
+{% block title %}Pricings · Meowchi Cafe Premium{% endblock %}
 {% block body %}
-{{ ui.pricing(plans=plans, payments_ready=payments_ready, trial_days=trial_days, cancellation_policy=cancellation_policy, logged_in=(user is not none and user)) }}
+{{ ui.pricing(plans=plans, payments_ready=payments_ready, trial_days=trial_days, cancellation_policy=cancellation_policy, logged_in=(user is not none and user), csrf_token=csrf_token, contact_ready=(contact_ready if contact_ready is defined else True)) }}
 {% endblock %}

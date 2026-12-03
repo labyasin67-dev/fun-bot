@@ -74,11 +74,67 @@ class PricingTests(unittest.TestCase):
         from dashboard import ui
         html = str(ui.pricing(plans=PLANS, payments_ready=True, trial_days=7, cancellation_policy="x", logged_in=True))
         for needle in ("$10", "$70", "$200", "AUD", "Start 7-day free trial", "/subscribe?plan=monthly&amp;trial=1",
-                       "/subscribe?plan=yearly&amp;trial=1", "/subscribe?plan=lifetime", "Whiskey/WarRaven"):
+                       "/subscribe?plan=yearly&amp;trial=1", "/subscribe?plan=lifetime"):
             self.assertIn(needle, html)
         self.assertNotIn("/subscribe?plan=lifetime&amp;trial=1", html)
         out = str(ui.pricing(plans=PLANS, payments_ready=True, trial_days=7, cancellation_policy="x", logged_in=False))
         self.assertIn("/login?next=", out)
+
+    def test_pricing_heading_qa_and_redundant_text(self):
+        import fasthtml.common as fh
+        if not hasattr(fh, "to_xml") or not isinstance(fh.to_xml(fh.Div("x")), str):
+            self.skipTest("FastHTML is stubbed in this runner")
+        from dashboard import ui
+        html = str(ui.pricing(plans=PLANS, payments_ready=True, trial_days=7,
+                              cancellation_policy="7-day cancellation policy: cancel within 7 days for a full refund.",
+                              logged_in=True, csrf_token="t"))
+        # Heading rename + removed one-plan/trial line.
+        self.assertIn("Pricings", html)
+        self.assertNotIn("Simple pricing", html)
+        self.assertNotIn("One plan per Discord server", html)
+        # Redundant footer row is gone from the pricing page.
+        self.assertNotIn("pc-links", html)
+        self.assertNotIn("Made by Whiskey/WarRaven", html)
+        # Q&A: stacked, collapsed-by-default <details> boxes, not the old 3-col grid.
+        self.assertIn("How does the free trial work?", html)
+        self.assertIn("How do payments work?", html)
+        self.assertIn("How do I cancel? Will I get a refund?", html)
+        self.assertIn("pc-faq-item", html)
+        self.assertIn("<details", html)
+        self.assertNotIn("<details open", html)
+        # Bolding: key words stand out.
+        self.assertIn("<strong>7 days free</strong>", html)
+        self.assertIn("<strong>not charged</strong>", html)
+        self.assertIn("<strong>pay nothing</strong>", html)
+        self.assertIn("<strong>Stripe</strong>", html)
+        self.assertIn("<strong>full refund</strong>", html)
+        # Contact Us email submission form under the Q&A.
+        self.assertIn('action="/contact"', html)
+        self.assertIn('name="email"', html)
+        self.assertIn('name="message"', html)
+        self.assertIn('name="topic"', html)
+        self.assertIn("Send message", html)
+        self.assertIn('id="contact"', html)
+
+    def test_topbar_shows_home_on_pricing(self):
+        import fasthtml.common as fh
+        if not hasattr(fh, "to_xml") or not isinstance(fh.to_xml(fh.Div("x")), str):
+            self.skipTest("FastHTML is stubbed in this runner")
+        from dashboard import ui
+        on_pricing = str(ui.topbar(on_pricing=True))
+        self.assertIn(">Home<", on_pricing)
+        self.assertIn('href="/"', on_pricing)
+        self.assertNotIn(">Pricing<", on_pricing)
+        elsewhere = str(ui.topbar(on_pricing=False))
+        self.assertIn(">Pricing<", elsewhere)
+        self.assertIn('href="/pricing"', elsewhere)
+
+    def test_footer_has_no_made_by_credit(self):
+        import fasthtml.common as fh
+        if not hasattr(fh, "to_xml") or not isinstance(fh.to_xml(fh.Div("x")), str):
+            self.skipTest("FastHTML is stubbed in this runner")
+        from dashboard import ui
+        self.assertNotIn("Made by Whiskey/WarRaven", str(ui.footer()))
 
     def test_coupon_manager_is_fasthtml(self):
         import fasthtml.common as fh

@@ -1,14 +1,20 @@
 {% from "_macros.html" import chansel %}
 {% if creator_ready %}
 <div class="uk-card card creator-add">
-  <h2>YouTube upload alerts</h2>
-  <p class="faint">Paste a channel link, @handle or channel ID. No YouTube login is needed. New uploads are checked about every 5 minutes, and videos that already exist are never posted.</p>
+  <h2>Creator alerts</h2>
+  <p class="faint">Pick a platform, then paste a channel link, @handle, Spotify link, or — for Google — a search query. No YouTube login is needed. New uploads are checked about every 5 minutes, and items that already exist are never posted. Twitch and Spotify alerts work best when the bot has their API credentials set; without them, Twitch only checks live status and Spotify only checks the public page.</p>
   <form method="post" action="/servers/{{ guild.id }}/creator" class="creator-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="add">
     <div class="field">
-      <label class="uk-form-label">YouTube channel</label>
-      <input class="uk-input" type="text" name="link" placeholder="https://youtube.com/@name, @name or UC… channel ID" required maxlength="300">
+      <label class="uk-form-label">Platform</label>
+      <select class="uk-select" name="platform">
+        {% for v, l in creator_platforms %}<option value="{{ v }}" {% if v == 'youtube' %}selected{% endif %}>{{ l }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Channel / link / query</label>
+      <input class="uk-input" type="text" name="link" placeholder="YouTube: https://youtube.com/@name, @name or UC… ID · Twitch: twitch.tv/name · TikTok: tiktok.com/@handle · Dailymotion: dailymotion.com/name · Spotify: open.spotify.com/… link · Google: a search query" required maxlength="300">
     </div>
     <div class="field">
       <label class="uk-form-label">Post in</label>
@@ -50,8 +56,9 @@
         <strong>{{ a.name }}</strong>
         <span class="pill {% if a.enabled %}on{% else %}bad{% endif %}">{% if a.enabled %}On{% else %}Off{% endif %}</span>
         <span class="pill">#{{ a.num }}</span>
+        {% if a.platform_label %}<span class="pill">{{ a.platform_label }}</span>{% endif %}
       </div>
-      <a class="faint" href="{{ a.yt_url }}" target="_blank" rel="noopener noreferrer">View channel</a>
+      <a class="faint" href="{{ a.yt_url }}" target="_blank" rel="noopener noreferrer">View on {{ a.platform_label or "YouTube" }}</a>
     </div>
     <p class="creator-meta">
       Posts in <strong>{% if a.channel_name %}#{{ a.channel_name }}{% else %}a missing channel{% endif %}</strong>
@@ -111,6 +118,6 @@
   </div>
   {% endfor %}
 </div>
-<p class="faint" style="margin-top:10px">Commands: <code>.creator add</code>, <code>list</code>, <code>remove</code>, <code>message</code>, <code>ping</code>, <code>toggle</code>, <code>test</code>. @everyone needs the bot to have Mention Everyone in that channel.</p>
+<p class="faint" style="margin-top:10px">Commands: <code>.creator &lt;platform&gt; add</code>, <code>list</code>, <code>remove</code>, <code>test</code> — e.g. <code>.creator twitch add twitch.tv/shroud #streams</code> — plus <code>.creator message</code>, <code>ping</code>, <code>toggle</code>. @everyone needs the bot to have Mention Everyone in that channel.</p>
 <div style="height:14px"></div>
 {% endif %}

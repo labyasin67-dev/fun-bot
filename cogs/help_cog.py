@@ -79,12 +79,14 @@ HELP_SECTIONS = [
     (
         "Roles",
         "• `.role create <name> [#hex1] [#hex2]` — one custom role; two colours make a gradient\n"
+        "• `.role create gradient #hex1 #hex2 <name>` / `.role create single #hex <name>` — colour-first; no name opens the form, and if you already have a role it edits it\n"
         "• `.role create` — open a form for the name and colours\n"
         "• `.role name` / `.role colour` / `.role gradient` / `.role delete` / `.role info`\n"
         "• `.role manage` — hide roles from your `.profile`\n"
         "• `.profile [@user]` — show a member's profile and roles\n"
         "• `.roleremoveme` — drop a custom role someone else gave you\n"
-        "• `.role toggle` / `.role minlevel` / `.role list` — (manage roles)\n"
+        "• `.role toggle` / `.role minlevel` — (manage roles)\n"
+        "• `.role list [page]` — anyone can see the list; restrictions are shown privately to staff\n"
         "• `.role give @user @role` / `.role take @user` — hand over or take back a custom role\n"
         "• `.role restrict @user [reason]` / `.role unrestrict @user`\n"
         "• `.role remove` — delete your own custom role\n"
@@ -123,14 +125,31 @@ HELP_SECTIONS = [
     ),
     (
         "Creator Integration",
-        "Post new YouTube uploads in a channel, with an optional @everyone, @here or role ping. Needs Manage Server.\n"
-        "• `.creator add <channel link or @handle> #channel [everyone|here|@role|none]`\n"
+        "Post new uploads in a channel, with an optional @everyone, @here or role ping. Needs Manage Server. Platforms: YouTube, Twitch, TikTok, Dailymotion, Spotify, Google News.\n"
+        "• `.creator <platform> add <link or @handle or query> #channel [everyone|here|@role|none]` — e.g. `.creator twitch add twitch.tv/shroud #streams`\n"
+        "• `.creator <platform> list` / `.creator <platform> remove <link or #number>` / `.creator <platform> test <link or #number>`\n"
+        "• `.creator add <link> #channel` — YouTube, or auto-detected from the link\n"
         "• `.creator list` / `.creator remove <link or #number>`\n"
-        "• `.creator message <link or #number> <text>` — placeholders: `{title}` `{url}` `{channel}` `{ping}`\n"
-        "• `.creator ping <link or #number> <everyone|here|@role|none>`\n"
-        "• `.creator toggle <link or #number> on|off`\n"
-        "• `.creator test <link or #number>` — posts the latest video now, without a ping\n"
+        "• `.creator message <platform> <#number> <text>` — placeholders: `{title}` `{url}` `{channel}` `{ping}`\n"
+        "• `.creator ping <platform> <#number> <everyone|here|@role|none>`\n"
+        "• `.creator toggle <platform> <#number> on|off`\n"
+        "• `.creator test <link or #number>` — posts the latest item now, without a ping\n"
         "Also on the dashboard under **Creator Integration**. No YouTube login needed.",
+    ),
+    (
+        "Respect",
+        "Give or take respect from another member. One vote per person per 10 minutes.\n"
+        "• `+respect @user` / `-respect @user`\n"
+        "• `.respect [@user]` — see a score\n"
+        "• `.respect top` / `.respect bottom` — paginated leaderboards",
+    ),
+    (
+        "Troll",
+        "Staff-only: apply a timed message effect to a member. Their messages are deleted and re-posted as themselves with the effect applied; mentions, links and emoji are kept intact.\n"
+        "• `.troll @user <effect> [minutes]` — default 60, max 1440\n"
+        "• Effects: `drunk` `uwu` `farter` `weirdcaps` `scrambled` `reversed` `upsidedown` `invisible` `wubba` `rickroller`\n"
+        "• `.troll @user off` / `.troll clear @user` — clear it early\n"
+        "• `.troll list` — show active trolls",
     ),
     (
         "Fun",

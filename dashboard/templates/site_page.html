@@ -4,4 +4,7 @@
 <article class="uk-card legal card">
   {{ body_html | safe }}
 </article>
+{% if page_title == "Contact Us" %}
+{{ ui.contact_form(csrf_token=csrf_token, next_url="/contact", contact_ready=(contact_ready if contact_ready is defined else True)) }}
+{% endif %}
 {% endblock %}

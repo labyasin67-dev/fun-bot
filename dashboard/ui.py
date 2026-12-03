@@ -22,6 +22,7 @@ from fasthtml.common import (
     Header,
     Img,
     Input,
+    Textarea,
     Li,
     Link,
     Nav,
@@ -77,7 +78,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
         ("games", "Games", "/games"),
         ("channels", "Channels", "/channels"),
     )),
-    ("Creator Integration", (("youtube", "Creator Integration", "/youtube"),)),
+    ("Creator Integration", (("integrations", "Creator Integration", "/integrations"),)),
     ("Premium & Billing", (("billing", "Billing", "/billing"),)),
 )
 
@@ -95,6 +96,7 @@ NAV_ICONS = {
     "games": "gamepad-2",
     "channels": "hash",
     "youtube": "youtube",
+    "integrations": "youtube",
     "billing": "credit-card",
     "admin": "settings",
     "servers": "arrow-left",
@@ -139,7 +141,7 @@ def _nav_list(guild: Any, active: str | None, is_admin: bool, *, all_label: str)
     return NavContainer(*items, cls=(NavT.secondary, "site-nav"))
 
 
-def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, avatar_url: str | None = None, csrf_token: str = "") -> Markup:
+def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, avatar_url: str | None = None, csrf_token: str = "", on_pricing: bool = False) -> Markup:
     brand = A(
         Span(UkIcon("coffee", height=17, width=17), cls="brand-mark"),
         Span("Meowchi Cafe"),
@@ -149,7 +151,9 @@ def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, 
     left: list[Any] = [brand]
     if guild is not None:
         left += [Span("/", cls="crumb-sep"), Strong(guild.name, cls="crumb-guild")]
-    right: list[Any] = [A("Pricing", href="/pricing", cls="top-link")]
+    # On /pricing the Pricing link would just reload the same page, so it
+    # becomes Home instead ("/" sends logged-in users to /servers).
+    right: list[Any] = [A("Home", href="/", cls="top-link")] if on_pricing else [A("Pricing", href="/pricing", cls="top-link")]
     if is_admin:
         right.append(A("Admin", href="/admin", cls="top-link"))
         right.append(A("Admin settings", href="/admin-settings", cls="top-link"))
@@ -231,7 +235,6 @@ def footer() -> Markup:
                 cls="footer-groups",
                 aria_label="Site",
             ),
-            Div("Made by Whiskey/WarRaven", cls="footer-credit"),
             Div("Meowchi Cafe is operated as a legal business in Australia · ABN 20 663 730 704", cls="footer-credit"),
             cls="site-footer",
         )
@@ -242,7 +245,7 @@ def footer() -> Markup:
 
 FEATURES: tuple[tuple[str, str, str], ...] = (
     ("shield", "Moderation & Safety", "Mod log, warnings, alt detection, member reports and per-event audit logs sent to the channel you pick."),
-    ("youtube", "Creator Integration", "Post an alert the moment a YouTube channel uploads, with your own message and @everyone, role or no ping."),
+    ("integrations", "Creator Integration", "Post an alert the moment a YouTube, Twitch, TikTok, Dailymotion, Spotify or Google News channel posts, with your own message and @everyone, role or no ping."),
     ("palette", "Roles", "Member-made custom roles with gradients, plus button self-roles for your community."),
     ("message-square", "Messages", "Welcome, leave and ban messages with placeholders, all edited from one screen."),
     ("gamepad-2", "Games & channels", "Games, counting and every assigned channel in one place, no slash commands needed."),
@@ -374,10 +377,14 @@ def _plan_card(row: dict, *, featured: bool, payments_ready: bool, trial_days: i
                 A(f"Subscribe {row['label'].lower()}", href=_plan_href(key, logged_in),
                   cls=(ButtonT.ghost, "uk-btn", "pc-btn"))
             )
-            note = P(f"{trial_days} days free, then ${row['price_dollars']} AUD {unit}. Cancel before it ends and you pay nothing.", cls="pc-note")
+            note = P(
+                Strong(f"{trial_days} days free"), f", then ${row['price_dollars']} AUD {unit}. ",
+                "Cancel before it ends and you ", Strong("pay nothing"), ".",
+                cls="pc-note",
+            )
         else:
             actions.append(A("Buy Lifetime", href=_plan_href(key, logged_in), cls=(ButtonT.primary, "uk-btn", "pc-btn")))
-            note = P("One payment. No trial, no renewal.", cls="pc-note")
+            note = P(Strong("One payment"), ". ", Strong("No trial"), ", ", Strong("no renewal"), ".", cls="pc-note")
     else:
         actions = [Button("Payments not connected yet", disabled=True, cls=(ButtonT.secondary, "pc-btn"))]
         note = None
@@ -385,13 +392,121 @@ def _plan_card(row: dict, *, featured: bool, payments_ready: bool, trial_days: i
                 cls=("pc-card", "pc-featured" if featured else ""))
 
 
-def pricing(plans: dict, payments_ready: bool = True, trial_days: int = 7, cancellation_policy: str = "", logged_in: bool = False) -> Markup:
-    """Public pricing page: three plans, 7-day trial buttons. FastHTML + MonsterUI components only."""
+def _rich_text(text: str, bold_phrases: tuple[str, ...]) -> list[Any]:
+    """Split plain text into [str, Strong(...), str, ...], bolding each phrase once per split.
+
+    Longest phrases first, so e.g. "7-day cancellation policy" wins over "7 days".
+    The source text stays the single source of truth; only the emphasis is added here.
+    """
+    parts: list[Any] = [text]
+    for phrase in sorted(bold_phrases, key=len, reverse=True):
+        if not phrase:
+            continue
+        nxt: list[Any] = []
+        for part in parts:
+            if isinstance(part, str) and phrase in part:
+                before, _, after = part.partition(phrase)
+                if before:
+                    nxt.append(before)
+                nxt.append(Strong(phrase))
+                if after:
+                    nxt.append(after)
+            else:
+                nxt.append(part)
+        parts = nxt
+    return parts
+
+
+def _faq_item(question: str, *answer: Any) -> Any:
+    """One stacked, collapsed-by-default Q&A box. Native <details> = no JS, keyboard friendly."""
+    return Details(
+        Summary(
+            Span(question, cls="pc-faq-q"),
+            UkIcon("chevron-down", height=16, width=16, cls="pc-faq-chev"),
+            cls="pc-faq-summary",
+        ),
+        Div(*answer, cls="pc-faq-a"),
+        cls="pc-faq-item",
+    )
+
+
+CONTACT_TOPICS: tuple[tuple[str, str], ...] = (
+    ("free_trial", "Free trial"),
+    ("payments", "Payments"),
+    ("cancellation", "Cancellation"),
+    ("other", "Something else"),
+)
+
+
+def contact_form(csrf_token: str = "", next_url: str = "/contact", contact_ready: bool = True) -> Any:
+    """Contact Us email submission form. POSTs to /contact (see dashboard/routes.py).
+
+    The visitor's email is the reply-to, so the owner can answer them directly.
+    When email delivery is not configured on this instance the button is
+    disabled instead of silently swallowing the message.
+    """
+    return Div(
+        Div("Still have a question? Contact us", cls="pc-contact-title"),
+        P(
+            "Tell us what you need help with and we will reply to the email you enter. ",
+            Strong("Do not include passwords, payment card details, or Discord tokens."),
+            cls="pc-contact-lede",
+        ),
+        Form(
+            Input(type="hidden", name="csrf_token", value=csrf_token),
+            Input(type="hidden", name="next", value=next_url),
+            # Honeypot: real users leave this blank; bots usually fill it.
+            Input(type="text", name="company", value="", tabindex="-1", autocomplete="off", aria_hidden="true", cls="pc-honeypot"),
+            Div(
+                Div(
+                    Span("Your name", cls="pc-label"),
+                    Input(name="name", type="text", maxlength="80", placeholder="Your name (optional)", autocomplete="name", cls="pc-input"),
+                    cls="pc-field",
+                ),
+                Div(
+                    Span("Your email", cls="pc-label"),
+                    Input(name="email", type="email", required=True, maxlength="254", placeholder="you@example.com", autocomplete="email", cls="pc-input"),
+                    cls="pc-field",
+                ),
+                cls="pc-contact-row",
+            ),
+            Div(
+                Span("Topic", cls="pc-label"),
+                Select(*[Option(label, value=value) for value, label in CONTACT_TOPICS], name="topic", cls="pc-input pc-select"),
+                cls="pc-field",
+            ),
+            Div(
+                Span("Message", cls="pc-label"),
+                Textarea("", name="message", required=True, maxlength="2000", rows="4",
+                         placeholder="What do you need help with? Include your server name or server ID if it is about a subscription.",
+                         cls="pc-input pc-textarea"),
+                cls="pc-field",
+            ),
+            Div(
+                Button("Send message", type="submit", cls=(ButtonT.primary, "uk-btn", "pc-btn", "pc-contact-btn"), disabled=not contact_ready),
+                cls="pc-contact-actions",
+            ),
+            P(
+                "Email delivery is not configured on this instance yet, so this form cannot send right now."
+                if not contact_ready else
+                "Sending goes to the site owner.",
+                cls="pc-contact-note",
+            ),
+            method="post",
+            action="/contact",
+            cls="pc-contact-form",
+        ),
+        cls="pc-contact",
+        id="contact",
+    )
+
+
+def pricing(plans: dict, payments_ready: bool = True, trial_days: int = 7, cancellation_policy: str = "", logged_in: bool = False, csrf_token: str = "", contact_ready: bool = True) -> Markup:
+    """Public pricing page: three plans, collapsed Q&A, contact form. FastHTML + MonsterUI only."""
     order = [k for k in ("monthly", "yearly", "lifetime") if k in plans]
     head_ = Section(
         Label("Meowchi Cafe Premium", cls=(LabelT.primary, "hero-badge")),
-        H1("Simple pricing", cls="pc-title"),
-        P(f"One plan per Discord server. Monthly and Yearly start with a {trial_days}-day free trial.", cls="pc-sub"),
+        H1("Pricings", cls="pc-title"),
         cls="pc-head",
     )
     cards = Grid(
@@ -399,18 +514,61 @@ def pricing(plans: dict, payments_ready: bool = True, trial_days: int = 7, cance
         cols_sm=1, cols_md=3, cols_lg=3, cols_xl=3, gap=4, cls="pc-grid",
     )
     faq = Section(
-        Grid(
-            Div(H3("Free trial", cls="pc-faq-q"), P(f"Monthly and Yearly include {trial_days} days free. Your card is not charged until the trial ends.", cls="muted")),
-            Div(H3("Payments", cls="pc-faq-q"), P("Handled securely by Stripe. Prices in Australian dollars.", cls="muted")),
-            Div(H3("Cancellation", cls="pc-faq-q"), P(cancellation_policy, cls="muted")),
-            cols_sm=1, cols_md=3, cols_lg=3, cols_xl=3, gap=4,
+        Div(
+            Div("Questions & answers", cls="pc-faq-title"),
+            P("Tap a question to open it. Tap it again to close it.", cls="pc-faq-lede"),
+            cls="pc-faq-head",
         ),
+        Div(
+            _faq_item(
+                "How does the free trial work?",
+                P(
+                    "Monthly and Yearly include ", Strong(f"{trial_days} days free"),
+                    ". Your card is ", Strong("not charged"), " until the trial ends. "
+                    "If you cancel before it ends, you ", Strong("pay nothing"), ".",
+                ),
+                P(
+                    Strong("Lifetime"), " has ", Strong("no trial"),
+                    " — it is a one-time payment, so there is nothing to try free.",
+                ),
+            ),
+            _faq_item(
+                "How do payments work?",
+                P(
+                    "Payments are handled securely by ", Strong("Stripe"),
+                    ". Prices are in ", Strong("Australian dollars (AUD)"), ".",
+                ),
+                P(
+                    "One plan covers ", Strong("one Discord server"),
+                    ". You can enter a coupon code in the site cart before checkout, "
+                    "or type a ", Strong("Stripe promo code"), " on Stripe's checkout page.",
+                ),
+            ),
+            _faq_item(
+                "How do I cancel? Will I get a refund?",
+                P(*_rich_text(cancellation_policy, (
+                    "7-day cancellation policy",
+                    "current billing period is not refunded",
+                    "Australian Consumer Law",
+                    "future charges stop",
+                    "full refund",
+                    "Billing page",
+                    "Contact page",
+                    "7 days",
+                ))),
+                P(
+                    Strong("Lifetime"), " never renews, so there is ",
+                    Strong("nothing to cancel"), " and no further charges.",
+                ),
+            ),
+            cls="pc-faq-list",
+        ),
+        contact_form(csrf_token=csrf_token, next_url="/pricing#contact", contact_ready=contact_ready),
         cls="pc-faq",
+        id="qa",
     )
     notice = None if payments_ready else P("Payments are not connected on this instance yet.", cls="pc-note")
-    links = P(A("Terms", href="/terms"), " · ", A("Privacy", href="/privacy"), " · ", A("Contact", href="/contact"),
-              " · Made by Whiskey/WarRaven", cls="pc-links")
-    return _html(Div(head_, cards, notice, faq, links, cls="pricing-x"))
+    return _html(Div(head_, cards, notice, faq, cls="pricing-x"))
 
 
 # ---------- admin coupon manager (FastHTML + MonsterUI only) ----------
@@ -494,6 +652,7 @@ class _UI:
     stat = staticmethod(stat)
     cat_icon = staticmethod(cat_icon)
     pricing = staticmethod(pricing)
+    contact_form = staticmethod(contact_form)
     coupon_manager = staticmethod(coupon_manager)
 
 

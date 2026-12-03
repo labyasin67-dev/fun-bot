@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -74,6 +75,7 @@ def render(request: Request, name: str, **ctx: Any) -> HTMLResponse:
     is_admin = bool(user and int(user["id"]) in owner_ids)
     access = getattr(request.state, "premium_access", None)
     from premium import premium_required as _prem_required
+    from billing_email import smtp_configured as _smtp_configured
     ctx.update(
         {
             "request": request,
@@ -87,6 +89,10 @@ def render(request: Request, name: str, **ctx: Any) -> HTMLResponse:
             "premium_required_flag": _prem_required(),
             "premium_ok": True if access is None else access.allowed,
             "pricing_url": "/pricing",
+            # Topbar: on /pricing the Pricing link becomes Home.
+            "on_pricing": getattr(getattr(request, "url", None), "path", "") == "/pricing",
+            # Contact form (pricing Q&A + /contact): disabled when email is not configured.
+            "contact_ready": _smtp_configured(),
         }
     )
     return TEMPLATES.TemplateResponse(request, name, ctx)
@@ -425,6 +431,43 @@ def register_routes(app: FastAPI) -> None:
     @app.get("/contact", response_class=HTMLResponse)
     async def contact_page(request: Request):
         return await _public_page(request, CONTACT_KEY, "Contact Us")
+
+    @app.post("/contact")
+    async def contact_submit(request: Request):
+        """Contact Us email submission form (pricing Q&A + /contact page)."""
+        form = await _form(request)
+        # Only our own pages: never redirect a form submit off-site.
+        raw_next = str(form.get("next") or "/contact")
+        next_url = raw_next if raw_next in {"/contact", "/contact#contact", "/pricing", "/pricing#contact"} else "/contact"
+        # Honeypot: pretend success so bots cannot tell the submission was dropped.
+        if str(form.get("company") or "").strip():
+            flash(request, "ok", "Thanks — your message was sent. We'll reply to the email you entered.")
+            return RedirectResponse(next_url, status_code=302)
+        name = str(form.get("name") or "").strip()[:80]
+        email = str(form.get("email") or "").strip()[:254]
+        topic = str(form.get("topic") or "other").strip()
+        if topic not in {"free_trial", "payments", "cancellation", "other"}:
+            topic = "other"
+        message = str(form.get("message") or "").strip()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+            flash(request, "error", "Enter a valid email address so we can reply to you.")
+            return RedirectResponse(next_url, status_code=302)
+        if len(message) < 10:
+            flash(request, "error", "Write a message of at least 10 characters so we know what you need.")
+            return RedirectResponse(next_url, status_code=302)
+        if len(message) > 2000:
+            flash(request, "error", "Keep your message under 2000 characters.")
+            return RedirectResponse(next_url, status_code=302)
+        from billing_email import send_contact_email, smtp_configured
+        if not smtp_configured():
+            flash(request, "error", "Email sending is not configured on this instance yet, so your message was not sent. Please try again later.")
+            return RedirectResponse(next_url, status_code=302)
+        sent = await asyncio.to_thread(send_contact_email, from_name=name, from_email=email, topic=topic, message=message)
+        if sent:
+            flash(request, "ok", f"Thanks — your message was sent. We'll reply to {email}.")
+        else:
+            flash(request, "error", "Couldn't send your message. Please try again in a moment.")
+        return RedirectResponse(next_url, status_code=302)
 
     @app.get("/login")
     async def login(request: Request, next: str = "/servers"):
@@ -1083,7 +1126,11 @@ def register_routes(app: FastAPI) -> None:
         return RedirectResponse(f"/servers/{guild_id}/games", status_code=303)
 
     @app.get("/servers/{guild_id}/youtube", response_class=HTMLResponse)
-    async def youtube_get(request: Request, guild_id: int):
+    async def youtube_redirect(request: Request, guild_id: int):
+        return RedirectResponse(f"/servers/{guild_id}/integrations", status_code=302)
+
+    @app.get("/servers/{guild_id}/integrations", response_class=HTMLResponse)
+    async def integrations_get(request: Request, guild_id: int):
         redir, guild, _user = await _guild_or_redirect(request, guild_id)
         if redir:
             return redir
@@ -1093,13 +1140,14 @@ def register_routes(app: FastAPI) -> None:
         return render(
             request,
             "youtube.html",
-            **_nav(guild, "youtube"),
+            **_nav(guild, "integrations"),
             enabled=int(settings["enabled"] or 0),
             channel_id=settings["channel_id"],
             **await creator_context(request, guild),
         )
 
     @app.post("/servers/{guild_id}/youtube")
+    @app.post("/servers/{guild_id}/integrations")
     async def youtube_post(request: Request, guild_id: int):
         redir, guild, _user = await _guild_or_redirect(request, guild_id)
         if redir:
@@ -1108,7 +1156,7 @@ def register_routes(app: FastAPI) -> None:
         form = await _form(request)
         db = _bot(request).db
         action = str(form.get("action") or "")
-        redirect = f"/servers/{guild_id}/youtube"
+        redirect = f"/servers/{guild_id}/integrations"
         if action == "settings":
             enabled = 1 if str(form.get("enabled") or "") == "1" else 0
             await db.set_youtube_settings(guild.id, enabled=enabled)

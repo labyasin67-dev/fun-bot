@@ -1,4 +1,4 @@
-"""Creator Integration page: YouTube upload alerts (add, edit, toggle, test, remove)."""
+"""Creator Integration page: multi-platform upload alerts (add, edit, toggle, test, remove)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ import discord
 from fastapi import FastAPI, Request
 from fastapi.responses import RedirectResponse
 
-from cogs.creator_alerts import DEFAULT_MESSAGE, PLACEHOLDERS, CreatorError
+from cogs.creator_alerts import DEFAULT_MESSAGE, PLACEHOLDERS, CreatorError, _alert_platform
+from cogs.creator_platforms import PLATFORM_LABELS, normalize_platform, platform_label, source_url
 
 
 def _ping_label(guild: discord.Guild, row: Any) -> str:
@@ -33,12 +34,15 @@ async def creator_context(request: Request, guild: discord.Guild) -> dict:
     cards = []
     for row in await cog.list_alerts(guild.id):
         channel = guild.get_channel(int(row["discord_channel_id"]))
+        plat = _alert_platform(row)
         cards.append(
             {
                 "num": int(row["num"]),
+                "platform": plat,
+                "platform_label": platform_label(plat),
                 "name": row["yt_name"] or row["yt_channel_id"],
                 "yt_id": row["yt_channel_id"],
-                "yt_url": f"https://www.youtube.com/channel/{row['yt_channel_id']}",
+                "yt_url": source_url(plat, row["yt_channel_id"]),
                 "channel_id": int(row["discord_channel_id"]),
                 "channel_name": channel.name if channel else None,
                 "ping_type": row["ping_type"],
@@ -57,6 +61,7 @@ async def creator_context(request: Request, guild: discord.Guild) -> dict:
         "creator_roles": role_options,
         "creator_default_message": DEFAULT_MESSAGE,
         "creator_placeholders": PLACEHOLDERS,
+        "creator_platforms": [(p, PLATFORM_LABELS[p]) for p in ("youtube", "twitch", "tiktok", "dailymotion", "spotify", "google")],
     }
 
 
@@ -70,7 +75,7 @@ def register_creator_routes(app: FastAPI) -> None:
             return redir
         assert guild
         form = await _form(request)
-        back = RedirectResponse(f"/servers/{guild_id}/youtube", status_code=303)
+        back = RedirectResponse(f"/servers/{guild_id}/integrations", status_code=303)
         cog = _bot(request).get_cog("CreatorAlerts")
         if cog is None:
             flash(request, "error", "Creator Integration is still starting. Try again in a moment.")
@@ -97,8 +102,9 @@ def register_creator_routes(app: FastAPI) -> None:
             if action == "add":
                 channel = form_channel()
                 kind, role_id = form_ping()
+                plat = normalize_platform(str(form.get("platform") or "youtube")) or "youtube"
                 alert, warns = await cog.add_alert(
-                    guild, str(form.get("link") or ""), channel, kind, role_id, str(form.get("message") or "")
+                    guild, str(form.get("link") or ""), channel, kind, role_id, str(form.get("message") or ""), platform=plat
                 )
                 flash(request, "ok", f"Alert added for {alert['yt_name']}. Old videos won't be posted; new uploads appear within about 5 minutes.")
                 for w in warns:
