@@ -62,7 +62,7 @@ from monsterui.all import (
     UkIcon,
 )
 
-CSS_VERSION = "fh6"
+CSS_VERSION = "fh7"
 
 # (group, [(active key, label, path under /servers/{id})])
 NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
@@ -80,7 +80,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
         ("games", "Games", "/games"),
         ("channels", "Channels", "/channels"),
     )),
-    ("Creator Integration", (("integrations", "Creator Integration", "/integrations"),)),
+    ("Creator Integration", (("megaphone", "Creator Integration", "/integrations"),)),
     ("Premium & Billing", (("billing", "Billing", "/billing"),)),
 )
 
@@ -157,10 +157,21 @@ def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, 
     # On /pricing the Pricing link would just reload the same page, so it
     # becomes Home instead ("/" sends logged-in users to /servers).
     right: list[Any] = [A("Home", href="/", cls="top-link")] if on_pricing else [A("Pricing", href="/pricing", cls="top-link")]
+    right.append(A("Contact", href="/contact", cls="top-link"))
     if is_admin:
-        right.append(A("Admin", href="/admin", cls="top-link"))
-        right.append(A("Admin settings", href="/admin-settings", cls="top-link"))
-        right.append(A("Coupons", href="/admin/coupons", cls="top-link"))
+        right.append(
+            Details(
+                Summary(Span("Admin"), UkIcon("chevron-down", height=14, width=14, cls="top-admin-chev"), cls="top-admin-sum"),
+                Nav(
+                    A("Admin", href="/admin", cls="top-drop-link"),
+                    A("Admin settings", href="/admin-settings", cls="top-drop-link"),
+                    A("Coupons", href="/admin/coupons", cls="top-drop-link"),
+                    cls="top-drop",
+                    aria_label="Admin",
+                ),
+                cls="top-admin",
+            )
+        )
     if user:
         chip: list[Any] = []
         if avatar_url:
@@ -226,19 +237,22 @@ def upgrade_banner(pricing_url: str) -> Markup:
 def footer() -> Markup:
     return _html(
         Footer(
-            Nav(
-                Div(Div("Product", cls="footer-title"), A("Pricing", href="/pricing"), A("Your servers", href="/servers"), cls="footer-col"),
-                Div(
-                    Div("Legal & contact", cls="footer-title"),
-                    A("Contact", href="/contact"),
-                    A("Privacy", href="/privacy"),
-                    A("Terms", href="/terms"),
-                    cls="footer-col",
+            Div(
+                Nav(
+                    Div(Div("Product", cls="footer-title"), A("Pricing", href="/pricing"), A("Your servers", href="/servers"), cls="footer-col"),
+                    Div(
+                        Div("Legal & contact", cls="footer-title"),
+                        A("Contact", href="/contact"),
+                        A("Privacy", href="/privacy"),
+                        A("Terms", href="/terms"),
+                        cls="footer-col",
+                    ),
+                    cls="footer-groups",
+                    aria_label="Site",
                 ),
-                cls="footer-groups",
-                aria_label="Site",
+                Div("Meowchi Cafe is operated as a legal business in Australia · ABN 20 663 730 704", cls="footer-credit"),
+                cls="footer-inner",
             ),
-            Div("Meowchi Cafe is operated as a legal business in Australia · ABN 20 663 730 704", cls="footer-credit"),
             cls="site-footer",
         )
     )
@@ -248,7 +262,7 @@ def footer() -> Markup:
 
 FEATURES: tuple[tuple[str, str, str], ...] = (
     ("shield", "Moderation & Safety", "Mod log, warnings, alt detection, member reports and per-event audit logs sent to the channel you pick."),
-    ("integrations", "Creator Integration", "Post an alert the moment a YouTube, TikTok, Dailymotion, Spotify or Google News channel posts, with your own message and @everyone, role or no ping. Members can also link their own Twitch channel for live alerts."),
+    ("megaphone", "Creator Integration", "Post an alert the moment a YouTube, TikTok, Dailymotion, Spotify or Google News channel posts, with your own message and @everyone, role or no ping. Members can also link their own Twitch channel for live alerts."),
     ("palette", "Roles", "Member-made custom roles with gradients, plus button self-roles for your community."),
     ("message-square", "Messages", "Welcome, leave and ban messages with placeholders, all edited from one screen."),
     ("gamepad-2", "Games & channels", "Games, counting and every assigned channel in one place, no slash commands needed."),
@@ -282,10 +296,11 @@ def landing(login_disabled: bool = False, oauth_ready: bool = True) -> Markup:
         cls="hero-x",
     )
     cards = [
-        Card(
-            DivLAligned(Span(UkIcon(icon, height=18, width=18), cls="feat-icon"), H3(title, cls="feat-title")),
+        Div(
+            Span(UkIcon(icon, height=18, width=18), cls="feat-icon"),
+            H3(title, cls="feat-title"),
             P(text, cls="feat-text"),
-            cls="feat-card",
+            cls="uk-card feat-card",
         )
         for icon, title, text in FEATURES
     ]
@@ -391,8 +406,8 @@ def _plan_card(row: dict, *, featured: bool, payments_ready: bool, trial_days: i
     else:
         actions = [Button("Payments not connected yet", disabled=True, cls=(ButtonT.secondary, "pc-btn"))]
         note = None
-    return Card(top, price, P(row.get("tagline", ""), cls="pc-tag"), feats, Div(*actions, cls="pc-actions"), note,
-                cls=("pc-card", "pc-featured" if featured else ""))
+    return Div(top, price, P(row.get("tagline", ""), cls="pc-tag"), feats, Div(*actions, cls="pc-actions"), note,
+               cls=("uk-card", "pc-card", "pc-featured" if featured else ""))
 
 
 def _rich_text(text: str, bold_phrases: tuple[str, ...]) -> list[Any]:
