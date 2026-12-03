@@ -152,12 +152,9 @@ def _grouped_channels(guild: discord.Guild) -> list[tuple[str, list[discord.Text
 
 
 def _roles(guild: discord.Guild) -> list[discord.Role]:
-    me = guild.me
     out = []
     for role in reversed(guild.roles):
         if role.is_default() or role.managed:
-            continue
-        if me and role >= me.top_role:
             continue
         out.append(role)
     return out
@@ -815,21 +812,32 @@ def register_routes(app: FastAPI) -> None:
         db = _bot(request).db
         action = str(form.get("action") or "")
         if action == "add":
-            try:
-                role_id = int(form.get("role_id") or 0)
-            except ValueError:
-                role_id = 0
-            role = guild.get_role(role_id)
-            existing = await db.self_roles(guild.id)
-            if role is None or role not in _roles(guild):
-                flash(request, "error", "Pick a role the bot can assign.")
-            elif len(existing) >= 25 and all(int(r["role_id"]) != role.id for r in existing):
-                flash(request, "error", "You can have at most 25 self-roles.")
+            raw_ids = [str(v).strip() for v in form.getlist("role_id") if str(v).strip().isdigit()]
+            if not raw_ids:
+                flash(request, "error", "Pick at least one role to add.")
             else:
-                label = (str(form.get("label") or "").strip() or role.name)[:80]
-                emoji = (str(form.get("emoji") or "").strip() or None)
-                await db.add_self_role(guild.id, role.id, label, emoji)
-                flash(request, "ok", f"Added @{role.name} to the self-role panel.")
+                existing = await db.self_roles(guild.id)
+                existing_ids = {int(r["role_id"]) for r in existing}
+                added = 0
+                skipped = 0
+                for raw in raw_ids:
+                    role_id = int(raw)
+                    role = guild.get_role(role_id)
+                    if role is None or role not in _roles(guild):
+                        skipped += 1
+                        continue
+                    if role_id in existing_ids:
+                        skipped += 1
+                        continue
+                    label = role.name[:80]
+                    emoji = None
+                    await db.add_self_role(guild.id, role_id, label, emoji)
+                    existing_ids.add(role_id)
+                    added += 1
+                if added:
+                    flash(request, "ok", f"Added {added} role(s) to the self-role panel.")
+                if skipped:
+                    flash(request, "warning", f"Skipped {skipped} role(s) already on the panel or not assignable.")
         elif action == "remove":
             try:
                 role_id = int(form.get("role_id") or 0)
@@ -854,6 +862,8 @@ def register_routes(app: FastAPI) -> None:
                     flash(request, "ok", f"Posted the self-role panel in #{channel.name}.")
                 except ValueError as err:
                     flash(request, "error", str(err))
+                except discord.Forbidden:
+                    flash(request, "error", "I don't have permission to post messages in that channel. Grant me Send Messages there.")
                 except discord.HTTPException:
                     flash(request, "error", "I couldn't post in that channel. Check my permissions.")
         return RedirectResponse(f"/servers/{guild_id}/selfroles", status_code=303)

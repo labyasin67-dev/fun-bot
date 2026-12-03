@@ -11,13 +11,14 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="add">
     <div class="field">
-      <label class="uk-form-label">Role</label>
-      <select class="uk-select" name="role_id" required>
-        <option value="">Select a role</option>
+      <label class="uk-form-label">Roles</label>
+      <select class="uk-select" name="role_id" multiple required size="6">
+        <option value="">Select one or more roles</option>
         {% for role in assignable %}
           <option value="{{ role.id }}">@{{ role.name }}</option>
         {% endfor %}
       </select>
+      <p class="uk-form-help">Hold Ctrl (or Cmd on Mac) to select multiple roles.</p>
     </div>
     <div class="field">
       <label class="uk-form-label">Button label (optional)</label>
