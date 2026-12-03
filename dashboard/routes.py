@@ -1146,6 +1146,10 @@ def register_routes(app: FastAPI) -> None:
 
     @app.get("/servers/{guild_id}/integrations", response_class=HTMLResponse)
     async def integrations_get(request: Request, guild_id: int):
+        if request.query_params.get("tab") == "twitch":
+            from dashboard.twitch_routes import twitch_tab
+
+            return await twitch_tab(request, guild_id)
         redir, guild, _user = await _guild_or_redirect(request, guild_id)
         if redir:
             return redir
@@ -1715,6 +1719,12 @@ def register_routes(app: FastAPI) -> None:
 
     from dashboard.audit_routes import register_audit_routes
     register_audit_routes(app)
+
+    from dashboard.twitch_routes import register_twitch_routes
+    register_twitch_routes(app)
+
+    from dashboard.tickets_routes import register_ticket_routes
+    register_ticket_routes(app)
 
     @app.get("/privacy", response_class=HTMLResponse)
     async def privacy(request: Request):

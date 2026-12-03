@@ -2,7 +2,7 @@
 {% if creator_ready %}
 <div class="uk-card card creator-add">
   <h2>Creator alerts</h2>
-  <p class="faint">Pick a platform, then paste a channel link, @handle, Spotify link, or — for Google — a search query. No YouTube login is needed. New uploads are checked about every 5 minutes, and items that already exist are never posted. Twitch and Spotify alerts work best when the bot has their API credentials set; without them, Twitch only checks live status and Spotify only checks the public page.</p>
+  <p class="faint">Pick a platform, then paste a channel link, @handle, Spotify link, or — for Google — a search query. No YouTube login is needed. New uploads are checked about every 5 minutes, and items that already exist are never posted. Spotify alerts work best when the bot has API credentials set; without them, Spotify only checks the public page. Twitch live alerts are under the Twitch alerts menu.</p>
   <form method="post" action="/servers/{{ guild.id }}/creator" class="creator-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="add">
@@ -14,7 +14,7 @@
     </div>
     <div class="field">
       <label class="uk-form-label">Channel / link / query</label>
-      <input class="uk-input" type="text" name="link" placeholder="YouTube: https://youtube.com/@name, @name or UC… ID · Twitch: twitch.tv/name · TikTok: tiktok.com/@handle · Dailymotion: dailymotion.com/name · Spotify: open.spotify.com/… link · Google: a search query" required maxlength="300">
+      <input class="uk-input" type="text" name="link" placeholder="YouTube: https://youtube.com/@name, @name or UC… ID · TikTok: tiktok.com/@handle · Dailymotion: dailymotion.com/name · Spotify: open.spotify.com/… link · Google: a search query" required maxlength="300">
     </div>
     <div class="field">
       <label class="uk-form-label">Post in</label>
@@ -118,6 +118,6 @@
   </div>
   {% endfor %}
 </div>
-<p class="faint" style="margin-top:10px">Commands: <code>.creator &lt;platform&gt; add</code>, <code>list</code>, <code>remove</code>, <code>test</code> — e.g. <code>.creator twitch add twitch.tv/shroud #streams</code> — plus <code>.creator message</code>, <code>ping</code>, <code>toggle</code>. @everyone needs the bot to have Mention Everyone in that channel.</p>
+<p class="faint" style="margin-top:10px">Commands: <code>.creator &lt;platform&gt; add</code>, <code>list</code>, <code>remove</code>, <code>test</code> — e.g. <code>.creator tiktok add tiktok.com/@name #posts</code> — plus <code>.creator message</code>, <code>ping</code>, <code>toggle</code>. @everyone needs the bot to have Mention Everyone in that channel. Twitch live alerts are under the Twitch alerts menu, or <code>/twitch link</code>.</p>
 <div style="height:14px"></div>
 {% endif %}

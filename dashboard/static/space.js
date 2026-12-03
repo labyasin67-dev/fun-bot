@@ -9,17 +9,10 @@
   let width = 0;
   let height = 0;
   let dpr = 1;
-  let stars = [];
-  let shooting = null;
-  let nextShoot = 0;
+  let motes = [];
   let last = 0;
   let running = false;
-
-  const LAYERS = [
-    { count: isMobile ? 40 : 80, size: [0.6, 1.2], speed: 0.012, twinkle: 0.2, color: "rgba(255,255,255,0.45)" },
-    { count: isMobile ? 28 : 55, size: [0.9, 1.8], speed: 0.03, twinkle: 0.35, color: "rgba(255,210,210,0.7)" },
-    { count: isMobile ? 14 : 28, size: [1.3, 2.4], speed: 0.055, twinkle: 0.5, color: "rgba(255,255,255,0.95)" },
-  ];
+  let t0 = 0;
 
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -31,114 +24,110 @@
     canvas.style.height = height + "px";
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     seed();
-    if (reduced) draw(0, true);
+    if (reduced) draw(0);
   }
 
   function seed() {
-    stars = [];
-    for (const layer of LAYERS) {
-      for (let i = 0; i < layer.count; i++) {
-        stars.push({
-          x: Math.random() * width,
-          y: Math.random() * height,
-          r: layer.size[0] + Math.random() * (layer.size[1] - layer.size[0]),
-          speed: layer.speed * (0.6 + Math.random() * 0.8),
-          twinkle: layer.twinkle,
-          phase: Math.random() * Math.PI * 2,
-          color: layer.color,
-        });
-      }
+    const count = isMobile ? 36 : 70;
+    motes = [];
+    for (let i = 0; i < count; i++) {
+      motes.push({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        r: 0.4 + Math.random() * 1.3,
+        a: 0.08 + Math.random() * 0.22,
+        phase: Math.random() * Math.PI * 2,
+        drift: 0.004 + Math.random() * 0.012,
+        hue: Math.random() < 0.7 ? "200, 90%, 80%" : "204, 40%, 96%",
+      });
     }
-    nextShoot = 4000 + Math.random() * 8000;
   }
 
-  function fillBackground() {
-    const g = ctx.createLinearGradient(0, 0, 0, height);
-    g.addColorStop(0, "#07060c");
-    g.addColorStop(0.55, "#0c0814");
-    g.addColorStop(1, "#14080e");
-    ctx.fillStyle = g;
+  function fillBackground(t) {
+    ctx.fillStyle = "#08090f";
+    ctx.fillRect(0, 0, width, height);
+
+    const pulse = reduced ? 1 : 0.85 + 0.15 * Math.sin((t || 0) * 0.00015);
+
+    const top = ctx.createRadialGradient(
+      width * 0.5,
+      -height * 0.05,
+      0,
+      width * 0.5,
+      -height * 0.05,
+      Math.max(width, height) * 0.7
+    );
+    top.addColorStop(0, "rgba(56, 189, 248," + (0.14 * pulse) + ")");
+    top.addColorStop(0.45, "rgba(37, 99, 170, 0.06)");
+    top.addColorStop(1, "rgba(8, 9, 15, 0)");
+    ctx.fillStyle = top;
+    ctx.fillRect(0, 0, width, height);
+
+    const left = ctx.createRadialGradient(
+      -width * 0.05,
+      height * 0.35,
+      0,
+      -width * 0.05,
+      height * 0.35,
+      width * 0.55
+    );
+    left.addColorStop(0, "rgba(14, 116, 144, 0.10)");
+    left.addColorStop(1, "rgba(8, 9, 15, 0)");
+    ctx.fillStyle = left;
+    ctx.fillRect(0, 0, width, height);
+
+    const right = ctx.createRadialGradient(
+      width * 1.05,
+      height * 0.85,
+      0,
+      width * 1.05,
+      height * 0.85,
+      width * 0.6
+    );
+    right.addColorStop(0, "rgba(30, 64, 175, 0.10)");
+    right.addColorStop(1, "rgba(8, 9, 15, 0)");
+    ctx.fillStyle = right;
     ctx.fillRect(0, 0, width, height);
   }
 
-  function drawStar(star, t, frozen) {
-    let alphaBoost = 1;
-    if (!frozen && star.twinkle) {
-      alphaBoost = 0.55 + 0.45 * Math.sin(t * 0.0018 + star.phase);
+  function draw(t) {
+    fillBackground(t);
+    for (const m of motes) {
+      const tw = reduced ? 1 : 0.65 + 0.35 * Math.sin((t || 0) * 0.0012 + m.phase);
+      ctx.beginPath();
+      ctx.fillStyle = "hsla(" + m.hue + "," + (m.a * tw) + ")";
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
     }
-    ctx.beginPath();
-    ctx.fillStyle = star.color;
-    ctx.globalAlpha = alphaBoost;
-    ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-
-  function spawnShoot() {
-    shooting = {
-      x: Math.random() * width * 0.7,
-      y: Math.random() * height * 0.4,
-      vx: 1.6 + Math.random() * 1.2,
-      vy: 0.7 + Math.random() * 0.6,
-      life: 0,
-      max: 700 + Math.random() * 400,
-    };
-  }
-
-  function drawShoot(dt) {
-    if (!shooting) return;
-    shooting.life += dt;
-    shooting.x += shooting.vx * dt * 0.35;
-    shooting.y += shooting.vy * dt * 0.35;
-    const fade = 1 - shooting.life / shooting.max;
-    if (fade <= 0) {
-      shooting = null;
-      nextShoot = 6000 + Math.random() * 10000;
-      return;
-    }
-    ctx.strokeStyle = "rgba(255,220,220," + (0.85 * fade) + ")";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(shooting.x, shooting.y);
-    ctx.lineTo(shooting.x - shooting.vx * 28, shooting.y - shooting.vy * 28);
-    ctx.stroke();
-  }
-
-  function draw(t, frozen) {
-    fillBackground();
-    for (const star of stars) {
-      if (!frozen) {
-        star.y += star.speed * (t && last ? Math.min(t - last, 40) : 16);
-        if (star.y > height + 2) {
-          star.y = -2;
-          star.x = Math.random() * width;
-        }
-      }
-      drawStar(star, t, frozen);
-    }
-    if (!frozen) drawShoot(t && last ? Math.min(t - last, 40) : 16);
   }
 
   function frame(t) {
     if (!running) return;
-    if (!last) last = t;
-    if (!shooting) {
-      nextShoot -= t - last;
-      if (nextShoot <= 0) spawnShoot();
-    }
-    draw(t, false);
+    if (!t0) t0 = t;
+    const dt = last ? Math.min(t - last, 40) : 16;
     last = t;
+    if (!reduced) {
+      for (const m of motes) {
+        m.y += m.drift * dt;
+        if (m.y > height + 2) {
+          m.y = -2;
+          m.x = Math.random() * width;
+        }
+      }
+    }
+    draw(t);
     requestAnimationFrame(frame);
   }
 
   function start() {
     if (reduced) {
-      draw(0, true);
+      draw(0);
       return;
     }
     if (running) return;
     running = true;
     last = 0;
+    t0 = 0;
     requestAnimationFrame(frame);
   }
 

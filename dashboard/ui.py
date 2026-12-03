@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import random
+
 from fasthtml.common import (
     A,
     P,
@@ -28,10 +30,12 @@ from fasthtml.common import (
     Nav,
     Span,
     Strong,
+    Style,
     Summary,
     Ul,
     Select,
     Option,
+    Optgroup,
     Table,
     Thead,
     Tbody,
@@ -56,11 +60,12 @@ from monsterui.all import (
     NavContainer,
     NavHeaderLi,
     NavT,
+    Switch,
     Theme,
     UkIcon,
 )
 
-CSS_VERSION = "fh5"
+CSS_VERSION = "fh8"
 
 # (group, [(active key, label, path under /servers/{id})])
 NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
@@ -69,6 +74,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
         ("moderation", "Moderation", "/moderation"),
         ("alts", "Alt detection", "/alts"),
         ("reports", "Reports", "/reports"),
+        ("tickets", "Tickets", "/tickets"),
         ("auditlogs", "Audit Logs", "/auditlogs"),
     )),
     ("Roles", (("customroles", "Custom Roles", "/customroles"), ("selfroles", "Self roles", "/selfroles"))),
@@ -78,7 +84,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
         ("games", "Games", "/games"),
         ("channels", "Channels", "/channels"),
     )),
-    ("Creator Integration", (("integrations", "Creator Integration", "/integrations"),)),
+    ("Creator Integration", (("megaphone", "Creator Integration", "/integrations"),)),
     ("Premium & Billing", (("billing", "Billing", "/billing"),)),
 )
 
@@ -88,6 +94,7 @@ NAV_ICONS = {
     "moderation": "shield",
     "alts": "user-search",
     "reports": "flag",
+    "tickets": "ticket",
     "auditlogs": "scroll-text",
     "customroles": "palette",
     "selfroles": "mouse-pointer-click",
@@ -97,6 +104,7 @@ NAV_ICONS = {
     "channels": "hash",
     "youtube": "youtube",
     "integrations": "youtube",
+    "twitch": "twitch",
     "billing": "credit-card",
     "admin": "settings",
     "servers": "arrow-left",
@@ -109,6 +117,45 @@ def _icon(key: str, size: int = 16) -> Any:
 
 def _html(*parts: Any) -> Markup:
     return Markup("".join(to_xml(p) for p in parts if p is not None))
+
+
+def _star_shadows(count: int, seed: int, width: int, height: int, color: str) -> str:
+    """Deterministic box-shadow star field, duplicated vertically so the drift loop is seamless."""
+    rng = random.Random(seed)
+    spots = [(rng.randint(0, width), rng.randint(0, height)) for _ in range(count)]
+    parts = [f"{x}px {y}px 0 {color}" for x, y in spots]
+    parts += [f"{x}px {y + height}px 0 {color}" for x, y in spots]
+    return ",".join(parts)
+
+
+_SPACE_SHIFT = 900
+
+_SPACE_CSS = f"""
+.space-bg{{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}}
+.space-bg::before{{content:"";position:absolute;inset:-20%;background:radial-gradient(600px 420px at 50% 0%,rgba(56,189,248,.14),transparent 62%),radial-gradient(520px 400px at 90% 85%,rgba(37,99,170,.10),transparent 70%);animation:space-glow 28s ease-in-out infinite alternate;will-change:transform}}
+.space-star{{position:absolute;top:0;left:0;border-radius:50%;background:transparent;will-change:transform,opacity}}
+.space-star-a{{width:1px;height:1px;box-shadow:{_star_shadows(90, 1, 1600, _SPACE_SHIFT, "rgba(226,240,255,.85)")};animation:space-drift 140s linear infinite}}
+.space-star-b{{width:2px;height:2px;box-shadow:{_star_shadows(44, 2, 1600, _SPACE_SHIFT, "rgba(125,211,252,.7)")};animation:space-drift 95s linear infinite,space-twinkle 7s ease-in-out infinite}}
+.space-star-c{{width:3px;height:3px;box-shadow:{_star_shadows(18, 3, 1600, _SPACE_SHIFT, "rgba(186,230,253,.5)")};animation:space-drift 170s linear infinite}}
+@keyframes space-drift{{from{{transform:translate3d(0,0,0)}}to{{transform:translate3d(0,-{_SPACE_SHIFT}px,0)}}}}
+@keyframes space-twinkle{{0%,100%{{opacity:.55}}50%{{opacity:1}}}}
+@keyframes space-glow{{from{{transform:translate3d(-2%,0,0) scale(1)}}to{{transform:translate3d(2%,3%,0) scale(1.06)}}}}
+@media (prefers-reduced-motion:reduce){{.space-bg::before,.space-star{{animation:none!important}}}}
+"""
+
+
+def space_bg() -> Markup:
+    """Animated starfield (FastHTML Style + layers). Drifts on its own; no canvas or JS."""
+    return _html(
+        Style(_SPACE_CSS),
+        Div(
+            Div(cls="space-star space-star-a"),
+            Div(cls="space-star space-star-b"),
+            Div(cls="space-star space-star-c"),
+            cls="space-bg",
+            aria_hidden="true",
+        ),
+    )
 
 
 def head() -> Markup:
@@ -141,6 +188,38 @@ def _nav_list(guild: Any, active: str | None, is_admin: bool, *, all_label: str)
     return NavContainer(*items, cls=(NavT.secondary, "site-nav"))
 
 
+def _user_chip(user: dict, avatar_url: str | None) -> Any:
+    chip: list[Any] = []
+    if avatar_url:
+        chip.append(Img(src=avatar_url, alt=""))
+    chip.append(Span(user.get("username", "")))
+    return Span(*chip, cls="user-chip")
+
+
+def _logout_form(csrf_token: str) -> Any:
+    return Form(
+        Input(type="hidden", name="csrf_token", value=csrf_token),
+        Button("Log out", type="submit", cls=(ButtonT.secondary, ButtonT.sm)),
+        method="post",
+        action="/logout",
+        cls="logout-form",
+    )
+
+
+def _admin_menu() -> Any:
+    return Details(
+        Summary(Span("Admin"), UkIcon("chevron-down", height=14, width=14, cls="top-admin-chev"), cls="top-admin-sum"),
+        Nav(
+            A("Admin", href="/admin", cls="top-drop-link"),
+            A("Admin settings", href="/admin-settings", cls="top-drop-link"),
+            A("Coupons", href="/admin/coupons", cls="top-drop-link"),
+            cls="top-drop",
+            aria_label="Admin",
+        ),
+        cls="top-admin",
+    )
+
+
 def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, avatar_url: str | None = None, csrf_token: str = "", on_pricing: bool = False) -> Markup:
     brand = A(
         Span(UkIcon("coffee", height=17, width=17), cls="brand-mark"),
@@ -153,27 +232,49 @@ def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, 
         left += [Span("/", cls="crumb-sep"), Strong(guild.name, cls="crumb-guild")]
     # On /pricing the Pricing link would just reload the same page, so it
     # becomes Home instead ("/" sends logged-in users to /servers).
-    right: list[Any] = [A("Home", href="/", cls="top-link")] if on_pricing else [A("Pricing", href="/pricing", cls="top-link")]
+    home_or_pricing = A("Home", href="/", cls="top-link") if on_pricing else A("Pricing", href="/pricing", cls="top-link")
+    contact = A("Contact", href="/contact", cls="top-link")
+
+    desk: list[Any] = [home_or_pricing, contact]
     if is_admin:
-        right.append(A("Admin", href="/admin", cls="top-link"))
-        right.append(A("Admin settings", href="/admin-settings", cls="top-link"))
-        right.append(A("Coupons", href="/admin/coupons", cls="top-link"))
+        desk.append(_admin_menu())
     if user:
-        chip: list[Any] = []
-        if avatar_url:
-            chip.append(Img(src=avatar_url, alt=""))
-        chip.append(Span(user.get("username", "")))
-        right.append(Span(*chip, cls="user-chip"))
-        right.append(
-            Form(
-                Input(type="hidden", name="csrf_token", value=csrf_token),
-                Button("Log out", cls=(ButtonT.secondary, ButtonT.sm)),
-                method="post",
-                action="/logout",
-                cls="logout-form",
-            )
+        desk.append(_user_chip(user, avatar_url))
+        desk.append(_logout_form(csrf_token))
+
+    # Same destinations, stacked in a slide-down panel on small screens.
+    sheet: list[Any] = [
+        A("Home" if on_pricing else "Pricing", href="/" if on_pricing else "/pricing", cls="top-sheet-link"),
+        A("Contact", href="/contact", cls="top-sheet-link"),
+    ]
+    if is_admin:
+        sheet += [
+            A("Admin", href="/admin", cls="top-sheet-link"),
+            A("Admin settings", href="/admin-settings", cls="top-sheet-link"),
+            A("Coupons", href="/admin/coupons", cls="top-sheet-link"),
+        ]
+    if user:
+        sheet.append(_user_chip(user, avatar_url))
+        sheet.append(_logout_form(csrf_token))
+
+    menu = Details(
+        Summary(
+            UkIcon("menu", height=20, width=20),
+            Span("Menu", cls="sr-only"),
+            cls="top-burger",
+            aria_label="Menu",
+        ),
+        Nav(*sheet, cls="top-sheet", aria_label="Site"),
+        cls="top-menu",
+        id="site-menu",
+    )
+    return _html(
+        Header(
+            Div(*left, cls="topbar-left"),
+            Div(Div(*desk, cls="topbar-desk"), menu, cls="topbar-right"),
+            cls="topbar",
         )
-    return _html(Header(Div(*left, cls="topbar-left"), Div(*right, cls="topbar-right"), cls="topbar"))
+    )
 
 
 def mobile_nav(guild: Any, active: str | None, is_admin: bool = False) -> Markup:
@@ -223,19 +324,26 @@ def upgrade_banner(pricing_url: str) -> Markup:
 def footer() -> Markup:
     return _html(
         Footer(
-            Nav(
-                Div(Div("Product", cls="footer-title"), A("Pricing", href="/pricing"), A("Your servers", href="/servers"), cls="footer-col"),
-                Div(
-                    Div("Legal & contact", cls="footer-title"),
-                    A("Contact", href="/contact"),
-                    A("Privacy", href="/privacy"),
-                    A("Terms", href="/terms"),
-                    cls="footer-col",
+            Div(
+                Nav(
+                    Div(Div("Product", cls="footer-title"), A("Pricing", href="/pricing"), A("Your servers", href="/servers"), cls="footer-col"),
+                    Div(
+                        Div("Legal & contact", cls="footer-title"),
+                        A("Contact", href="/contact"),
+                        A("Privacy", href="/privacy"),
+                        A("Terms", href="/terms"),
+                        cls="footer-col",
+                    ),
+                    cls="footer-groups",
+                    aria_label="Site",
                 ),
-                cls="footer-groups",
-                aria_label="Site",
+                Div(
+                    Div("Meowchi Cafe is operated as a legal business in Australia · ABN 20 663 730 704", cls="footer-credit"),
+                    Div(UkIcon("lock", height=12, width=12, cls="footer-ssl-icon"), Span("Secured with SSL"), cls="footer-ssl"),
+                    cls="footer-meta",
+                ),
+                cls="footer-inner",
             ),
-            Div("Meowchi Cafe is operated as a legal business in Australia · ABN 20 663 730 704", cls="footer-credit"),
             cls="site-footer",
         )
     )
@@ -245,7 +353,7 @@ def footer() -> Markup:
 
 FEATURES: tuple[tuple[str, str, str], ...] = (
     ("shield", "Moderation & Safety", "Mod log, warnings, alt detection, member reports and per-event audit logs sent to the channel you pick."),
-    ("integrations", "Creator Integration", "Post an alert the moment a YouTube, Twitch, TikTok, Dailymotion, Spotify or Google News channel posts, with your own message and @everyone, role or no ping."),
+    ("megaphone", "Creator Integration", "Post an alert the moment a YouTube, TikTok, Dailymotion, Spotify or Google News channel posts, with your own message and @everyone, role or no ping. Members can also link their own Twitch channel for live alerts."),
     ("palette", "Roles", "Member-made custom roles with gradients, plus button self-roles for your community."),
     ("message-square", "Messages", "Welcome, leave and ban messages with placeholders, all edited from one screen."),
     ("gamepad-2", "Games & channels", "Games, counting and every assigned channel in one place, no slash commands needed."),
@@ -279,10 +387,11 @@ def landing(login_disabled: bool = False, oauth_ready: bool = True) -> Markup:
         cls="hero-x",
     )
     cards = [
-        Card(
-            DivLAligned(Span(UkIcon(icon, height=18, width=18), cls="feat-icon"), H3(title, cls="feat-title")),
+        Div(
+            Span(UkIcon(icon, height=18, width=18), cls="feat-icon"),
+            H3(title, cls="feat-title"),
             P(text, cls="feat-text"),
-            cls="feat-card",
+            cls="uk-card feat-card",
         )
         for icon, title, text in FEATURES
     ]
@@ -388,8 +497,8 @@ def _plan_card(row: dict, *, featured: bool, payments_ready: bool, trial_days: i
     else:
         actions = [Button("Payments not connected yet", disabled=True, cls=(ButtonT.secondary, "pc-btn"))]
         note = None
-    return Card(top, price, P(row.get("tagline", ""), cls="pc-tag"), feats, Div(*actions, cls="pc-actions"), note,
-                cls=("pc-card", "pc-featured" if featured else ""))
+    return Div(top, price, P(row.get("tagline", ""), cls="pc-tag"), feats, Div(*actions, cls="pc-actions"), note,
+               cls=("uk-card", "pc-card", "pc-featured" if featured else ""))
 
 
 def _rich_text(text: str, bold_phrases: tuple[str, ...]) -> list[Any]:
@@ -636,11 +745,163 @@ def coupon_manager(promos: list[dict], csrf_token: str = "", stripe_ready: bool 
     )
 
 
+def creator_menu(guild_id: int, active: str, show_youtube: bool = True) -> Markup:
+    """Section menu on the Creator Integration page: YouTube alerts / Twitch alerts."""
+    base = f"/servers/{guild_id}/integrations"
+    items = []
+    if show_youtube:
+        items.append(Li(A(UkIcon("youtube", height=16, width=16, cls="nav-icon"), Span("YouTube alerts"), href=base), cls="uk-active" if active == "youtube" else ""))
+    items.append(Li(A(UkIcon("twitch", height=16, width=16, cls="nav-icon"), Span("Twitch alerts"), href=base + "?tab=twitch"), cls="uk-active" if active == "twitch" else ""))
+    return _html(
+        Div(
+            Details(
+                Summary(
+                    Span("Menu", cls="mnav-label"),
+                    Span("Twitch alerts" if active == "twitch" else "YouTube alerts", cls="mnav-current"),
+                    UkIcon("chevron-down", height=16, width=16, cls="mnav-chev"),
+                ),
+                Nav(NavContainer(*items, cls=(NavT.secondary, "site-nav")), cls="mnav-body", aria_label="Creator Integration sections"),
+                cls="mnav",
+            ),
+            cls="cr-menu",
+        )
+    )
+
+
+def _ping_label(s: dict) -> str:
+    return {"none": "No mention", "everyone": "@everyone", "here": "@here", "role": s.get("role_name") or "A role"}.get(s["ping_type"], "No mention")
+
+
+def twitch_panel(d: dict) -> Markup:
+    """Member page (link / edit / remove your own Twitch channel) plus an admin section."""
+    gid = d["guild_id"]
+    action = f"/servers/{gid}/twitch"
+    csrf = Input(type="hidden", name="csrf_token", value=d["csrf_token"])
+    field = lambda label, control, hint=None: Div(  # noqa: E731
+        Span(label, cls="cm-label"), control, Span(hint, cls="cm-hint") if hint else None, cls="cm-field"
+    )
+    mine = d.get("mine")
+    blocks: list[Any] = [P(f"Get a live alert in {d['guild_name']} when you go on stream. Link your own Twitch channel by username or link.", cls="lede")]
+    if not d["configured"]:
+        blocks.append(Alert("Twitch isn't connected on this bot yet. You can still link your channel; alerts start once the owner adds Twitch credentials.", cls=AlertT.warning))
+
+    # -- member: my channel
+    link_form = Form(
+        csrf,
+        Input(type="hidden", name="action", value="link"),
+        field(
+            "Twitch username or link",
+            Input(name="channel", required=True, value=(mine or {}).get("login") or None, placeholder="name or https://twitch.tv/name", cls="uk-input"),
+            "Your own channel only. Linking a new one replaces the old one.",
+        ),
+        Div(Button("Save channel" if mine else "Link channel", type="submit", cls=(ButtonT.primary, "cm-btn")), cls="cm-actions"),
+        method="post", action=action, cls="cm-form",
+    )
+    mine_children: list[Any] = [H3("Your channel", cls="cm-title")]
+    if mine:
+        status = Label("Live now", cls=(LabelT.primary,)) if mine["live"] else Span("Offline", cls="muted")
+        mine_children.append(
+            Div(A(Strong(mine["display_name"]), href=mine["url"], target="_blank", rel="noopener"), Span(" · ", cls="muted"), status, cls="tw-row")
+        )
+        mine_children.append(
+            Form(
+                csrf,
+                Input(type="hidden", name="action", value="end_update"),
+                Div(
+                    Div(Span("Update my alert when the stream ends", cls="cm-label"),
+                        Span("On: the live post switches to a “stream ended” summary. Off: it stays as it was.", cls="cm-hint")),
+                    Switch(name="end_update", value="1", checked=bool(mine["end_update"]), onchange="this.form.submit()", aria_label="Stream ended update"),
+                    cls="tw-switch",
+                ),
+                Div(Button("Save", type="submit", cls=(ButtonT.secondary, ButtonT.sm)), cls="tw-nojs"),
+                method="post", action=action, cls="cm-form",
+            )
+        )
+    mine_children.append(link_form)
+    if mine:
+        mine_children.append(
+            Form(csrf, Input(type="hidden", name="action", value="unlink"), Button("Remove my link", type="submit", cls=(ButtonT.destructive, ButtonT.sm)),
+                 method="post", action=action, cls="cm-actions")
+        )
+    blocks.append(Card(*mine_children, cls="card cm-card"))
+
+    # -- admin
+    if d.get("is_admin"):
+        s = d["settings"]
+        default_label = f"Default: #{d['default_channel']}" if d.get("default_channel") else "Default: creator integration channel (none found)"
+        groups = []
+        for label, chans in d["channels"]:
+            groups.append(Optgroup(*[Option(f"#{name}", value=str(cid), selected=(s["channel_id"] == cid)) for cid, name in chans], label=label))
+        ping_opts = [
+            Option("No mention", value="none", selected=s["ping_type"] == "none"),
+            Option("@everyone", value="everyone", selected=s["ping_type"] == "everyone"),
+            Option("@here", value="here", selected=s["ping_type"] == "here"),
+            Option("A role…", value="role", selected=s["ping_type"] == "role"),
+        ]
+        role_opts = [Option("Choose a role", value="")] + [Option(f"@{name}", value=str(rid), selected=s["ping_role_id"] == rid) for rid, name in d["roles"]]
+        settings_form = Form(
+            csrf,
+            Input(type="hidden", name="action", value="settings"),
+            Grid(
+                field("Alert channel", Select(Option(default_label, value="", selected=not s["channel_id"]), *groups, name="channel_id", cls="uk-select")),
+                field("Mention", Select(*ping_opts, name="ping_type", cls="uk-select"), "@everyone and @here need the Mention Everyone permission in the channel."),
+                field("Role", Select(*role_opts, name="ping_role", cls="uk-select"), "Only used when Mention is “A role…”"),
+                cols_sm=1, cols_md=3, cols_lg=3, cols_xl=3, gap=3,
+            ),
+            field("Alert message", Input(name="message", value=s.get("message") or None, placeholder="{ping} **{name}** is live on Twitch!", maxlength="1000", cls="uk-input"),
+                  "Placeholders: {name} {title} {game} {url} {ping}. Leave empty for the default."),
+            Div(
+                Span(Switch(name="enabled", value="1", checked=bool(s["enabled"]), aria_label="Alerts enabled"), Span(" Alerts on", cls="cm-label"), cls="tw-inline"),
+                Button("Save settings", type="submit", cls=(ButtonT.primary, "cm-btn")),
+                cls="cm-actions tw-actions",
+            ),
+            method="post", action=action, cls="cm-form",
+        )
+        warn = [Alert("⚠️ " + w, cls=AlertT.warning) for w in d.get("warnings", [])]
+        blocks.append(Card(H3("Server settings", cls="cm-title"), P(f"Admin · currently: {_ping_label(s)}", cls="muted"), *warn, settings_form, cls="card cm-card"))
+        if d["links"]:
+            rows = [
+                Tr(
+                    Td(r["member"]),
+                    Td(A(r["display_name"], href=r["url"], target="_blank", rel="noopener")),
+                    Td(Label("Live", cls=(LabelT.primary,)) if r["live"] else Span("Offline", cls="muted")),
+                    Td("On" if r["end_update"] else "Off"),
+                    Td(Form(csrf, Input(type="hidden", name="action", value="admin_remove"), Input(type="hidden", name="user_id", value=str(r["user_id"])),
+                            Button("Remove", type="submit", cls=(ButtonT.destructive, ButtonT.sm)), method="post", action=action)),
+                )
+                for r in d["links"]
+            ]
+            listing: Any = Div(Table(Thead(Tr(Th("Member"), Th("Twitch"), Th("Status"), Th("End update"), Th(""))), Tbody(*rows), cls="uk-table uk-table-divider cm-table"), cls="table-wrap")
+        else:
+            listing = P("Nobody has linked a channel yet.", cls="muted")
+        blocks.append(Card(H3("Linked members", cls="cm-title"), listing, cls="card cm-card"))
+    return _html(Div(*blocks, cls="coupons-x"))
+
+
+def server_picker(servers: list[dict] | None = None) -> Markup:
+    """Jump-to-server dropdown on /servers. Only lists servers the bot is already in."""
+    rows = [s for s in (servers or []) if s.get("present")]
+    if not rows:
+        return Markup("")
+    opts = [Option("Choose a server", value="", selected=True)]
+    opts += [Option(str(s.get("name") or s["id"]), value=f"/servers/{s['id']}") for s in rows]
+    return _html(
+        Div(
+            Div("Jump to a server", cls="sp-label"),
+            Select(*opts, id="server-picker", name="server", cls=("uk-select", "sp-select"),
+                   onchange="if(this.value){window.location=this.value}"),
+            cls="server-picker",
+        )
+    )
+
+
 class _UI:
     """Namespace exposed to Jinja as `ui`."""
 
     head = staticmethod(head)
+    space_bg = staticmethod(space_bg)
     topbar = staticmethod(topbar)
+    server_picker = staticmethod(server_picker)
     mobile_nav = staticmethod(mobile_nav)
     sidebar = staticmethod(sidebar)
     flash = staticmethod(flash)
@@ -654,6 +915,8 @@ class _UI:
     pricing = staticmethod(pricing)
     contact_form = staticmethod(contact_form)
     coupon_manager = staticmethod(coupon_manager)
+    creator_menu = staticmethod(creator_menu)
+    twitch_panel = staticmethod(twitch_panel)
 
 
 def install(env: Any) -> None:

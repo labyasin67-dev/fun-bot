@@ -111,6 +111,17 @@ HELP_SECTIONS = [
         "Staff can claim, approve or deny a report (optional reason). The reporter is DMed the decision.",
     ),
     (
+        "Tickets",
+        "• `.ticket open <category> [subject]` — open a private ticket (Report, Premium Help, General Help…)\n"
+        "• `.ticket claim` / `.ticket close [reason]`, or `!claim` / `!close [reason]` inside the ticket\n"
+        "• `!r <message>` — staff reply in the ticket (shows your name and avatar)\n"
+        "• `!h <message>` — discreet staff reply (shows only “Staff” and the server name)\n"
+        "• `.ticket add @member` / `.ticket remove @member` / `.ticket list`\n"
+        "• `.ticket panel #channel` — post the pick-a-category menu (manage server)\n"
+        "• `.ticket category add|rename|remove|list` — (manage server)\n"
+        "Each ticket gets a unique ID like MEOW-0001. Transcripts are on the website under Moderation → Tickets. Only staff can use !r, !h, !claim and !close.",
+    ),
+    (
         "Premium",
         "Meowchi Cafe Premium is billed per server.\n"
         "• `.premium status` — whether this server is subscribed or granted\n"
@@ -125,8 +136,8 @@ HELP_SECTIONS = [
     ),
     (
         "Creator Integration",
-        "Post new uploads in a channel, with an optional @everyone, @here or role ping. Needs Manage Server. Platforms: YouTube, Twitch, TikTok, Dailymotion, Spotify, Google News.\n"
-        "• `.creator <platform> add <link or @handle or query> #channel [everyone|here|@role|none]` — e.g. `.creator twitch add twitch.tv/shroud #streams`\n"
+        "Post new uploads in a channel, with an optional @everyone, @here or role ping. Needs Manage Server. Platforms: YouTube, TikTok, Dailymotion, Spotify, Google News.\n"
+        "• `.creator <platform> add <link or @handle or query> #channel [everyone|here|@role|none]` — e.g. `.creator tiktok add tiktok.com/@name #posts`\n"
         "• `.creator <platform> list` / `.creator <platform> remove <link or #number>` / `.creator <platform> test <link or #number>`\n"
         "• `.creator add <link> #channel` — YouTube, or auto-detected from the link\n"
         "• `.creator list` / `.creator remove <link or #number>`\n"
@@ -135,6 +146,14 @@ HELP_SECTIONS = [
         "• `.creator toggle <platform> <#number> on|off`\n"
         "• `.creator test <link or #number>` — posts the latest item now, without a ping\n"
         "Also on the dashboard under **Creator Integration**. No YouTube login needed.",
+    ),
+    (
+        "Twitch alerts",
+        "Members link their own Twitch channel and get a live alert when they go on stream.\n"
+        "• `/twitch link <username or twitch.tv link>` / `/twitch unlink` / `/twitch me`\n"
+        "• `/twitch ended on|off` — update your alert when your stream ends (default on)\n"
+        "Admins (Manage Server): `/twitch setup [#channel] [everyone|here|@role|none]`, `/twitch list`, `/twitch remove`, `/twitch message`, `/twitch test`.\n"
+        "Members manage their link on the dashboard under **Creator Integration → Twitch alerts**.",
     ),
     (
         "Respect",
