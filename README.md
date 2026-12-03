@@ -65,3 +65,9 @@ Same as V1: `Dockerfile`, `Procfile`, and `render.yaml` are unchanged.
 ### Lifetime
 
 Lifetime is a one-time Stripe Checkout (`mode: payment`, not a subscription). On `checkout.session.completed` the server gets `plan=lifetime, status=active, current_period_end=None` (None = never expires). A later `charge.refunded` for that payment revokes it. Monthly / Yearly stay as subscriptions and are managed via the Stripe customer portal from each server's Billing page.
+
+## Twitch alerts (Creator Integration)
+
+Members link their own Twitch channel (username or twitch.tv link) with `/twitch link` or on the dashboard under **Creator Integration → Twitch alerts**. Admins choose the alert channel (default: the server's "creator integration" channel) and the mention (`@everyone`, `@here`, a role or none), and can remove any member's link. Each member can switch the "stream ended" update on their alert on or off (default on).
+
+Set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` (a Twitch developer application; the bot uses the client-credentials flow and polls Helix every 60 seconds). Without them the cog loads but sends no alerts. For `@everyone` / `@here` to ping, the bot needs **Mention Everyone** in the alert channel.
