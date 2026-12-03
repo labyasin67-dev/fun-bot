@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import random
+
 from fasthtml.common import (
     A,
     P,
@@ -28,6 +30,7 @@ from fasthtml.common import (
     Nav,
     Span,
     Strong,
+    Style,
     Summary,
     Ul,
     Select,
@@ -62,7 +65,7 @@ from monsterui.all import (
     UkIcon,
 )
 
-CSS_VERSION = "fh7"
+CSS_VERSION = "fh8"
 
 # (group, [(active key, label, path under /servers/{id})])
 NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
@@ -114,6 +117,45 @@ def _html(*parts: Any) -> Markup:
     return Markup("".join(to_xml(p) for p in parts if p is not None))
 
 
+def _star_shadows(count: int, seed: int, width: int, height: int, color: str) -> str:
+    """Deterministic box-shadow star field, duplicated vertically so the drift loop is seamless."""
+    rng = random.Random(seed)
+    spots = [(rng.randint(0, width), rng.randint(0, height)) for _ in range(count)]
+    parts = [f"{x}px {y}px 0 {color}" for x, y in spots]
+    parts += [f"{x}px {y + height}px 0 {color}" for x, y in spots]
+    return ",".join(parts)
+
+
+_SPACE_SHIFT = 900
+
+_SPACE_CSS = f"""
+.space-bg{{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}}
+.space-bg::before{{content:"";position:absolute;inset:-20%;background:radial-gradient(600px 420px at 50% 0%,rgba(56,189,248,.14),transparent 62%),radial-gradient(520px 400px at 90% 85%,rgba(37,99,170,.10),transparent 70%);animation:space-glow 28s ease-in-out infinite alternate;will-change:transform}}
+.space-star{{position:absolute;top:0;left:0;border-radius:50%;background:transparent;will-change:transform,opacity}}
+.space-star-a{{width:1px;height:1px;box-shadow:{_star_shadows(90, 1, 1600, _SPACE_SHIFT, "rgba(226,240,255,.85)")};animation:space-drift 140s linear infinite}}
+.space-star-b{{width:2px;height:2px;box-shadow:{_star_shadows(44, 2, 1600, _SPACE_SHIFT, "rgba(125,211,252,.7)")};animation:space-drift 95s linear infinite,space-twinkle 7s ease-in-out infinite}}
+.space-star-c{{width:3px;height:3px;box-shadow:{_star_shadows(18, 3, 1600, _SPACE_SHIFT, "rgba(186,230,253,.5)")};animation:space-drift 170s linear infinite}}
+@keyframes space-drift{{from{{transform:translate3d(0,0,0)}}to{{transform:translate3d(0,-{_SPACE_SHIFT}px,0)}}}}
+@keyframes space-twinkle{{0%,100%{{opacity:.55}}50%{{opacity:1}}}}
+@keyframes space-glow{{from{{transform:translate3d(-2%,0,0) scale(1)}}to{{transform:translate3d(2%,3%,0) scale(1.06)}}}}
+@media (prefers-reduced-motion:reduce){{.space-bg::before,.space-star{{animation:none!important}}}}
+"""
+
+
+def space_bg() -> Markup:
+    """Animated starfield (FastHTML Style + layers). Drifts on its own; no canvas or JS."""
+    return _html(
+        Style(_SPACE_CSS),
+        Div(
+            Div(cls="space-star space-star-a"),
+            Div(cls="space-star space-star-b"),
+            Div(cls="space-star space-star-c"),
+            cls="space-bg",
+            aria_hidden="true",
+        ),
+    )
+
+
 def head() -> Markup:
     """MonsterUI theme headers (FrankenUI CSS/JS, Tailwind, icons) plus the site stylesheet."""
     hdrs = Theme.blue.headers(mode="dark", daisy=False, radii="uk-radii-md", shadows="uk-shadows-sm", font="uk-font-sm")
@@ -144,6 +186,38 @@ def _nav_list(guild: Any, active: str | None, is_admin: bool, *, all_label: str)
     return NavContainer(*items, cls=(NavT.secondary, "site-nav"))
 
 
+def _user_chip(user: dict, avatar_url: str | None) -> Any:
+    chip: list[Any] = []
+    if avatar_url:
+        chip.append(Img(src=avatar_url, alt=""))
+    chip.append(Span(user.get("username", "")))
+    return Span(*chip, cls="user-chip")
+
+
+def _logout_form(csrf_token: str) -> Any:
+    return Form(
+        Input(type="hidden", name="csrf_token", value=csrf_token),
+        Button("Log out", type="submit", cls=(ButtonT.secondary, ButtonT.sm)),
+        method="post",
+        action="/logout",
+        cls="logout-form",
+    )
+
+
+def _admin_menu() -> Any:
+    return Details(
+        Summary(Span("Admin"), UkIcon("chevron-down", height=14, width=14, cls="top-admin-chev"), cls="top-admin-sum"),
+        Nav(
+            A("Admin", href="/admin", cls="top-drop-link"),
+            A("Admin settings", href="/admin-settings", cls="top-drop-link"),
+            A("Coupons", href="/admin/coupons", cls="top-drop-link"),
+            cls="top-drop",
+            aria_label="Admin",
+        ),
+        cls="top-admin",
+    )
+
+
 def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, avatar_url: str | None = None, csrf_token: str = "", on_pricing: bool = False) -> Markup:
     brand = A(
         Span(UkIcon("coffee", height=17, width=17), cls="brand-mark"),
@@ -156,38 +230,49 @@ def topbar(user: dict | None = None, guild: Any = None, is_admin: bool = False, 
         left += [Span("/", cls="crumb-sep"), Strong(guild.name, cls="crumb-guild")]
     # On /pricing the Pricing link would just reload the same page, so it
     # becomes Home instead ("/" sends logged-in users to /servers).
-    right: list[Any] = [A("Home", href="/", cls="top-link")] if on_pricing else [A("Pricing", href="/pricing", cls="top-link")]
-    right.append(A("Contact", href="/contact", cls="top-link"))
+    home_or_pricing = A("Home", href="/", cls="top-link") if on_pricing else A("Pricing", href="/pricing", cls="top-link")
+    contact = A("Contact", href="/contact", cls="top-link")
+
+    desk: list[Any] = [home_or_pricing, contact]
     if is_admin:
-        right.append(
-            Details(
-                Summary(Span("Admin"), UkIcon("chevron-down", height=14, width=14, cls="top-admin-chev"), cls="top-admin-sum"),
-                Nav(
-                    A("Admin", href="/admin", cls="top-drop-link"),
-                    A("Admin settings", href="/admin-settings", cls="top-drop-link"),
-                    A("Coupons", href="/admin/coupons", cls="top-drop-link"),
-                    cls="top-drop",
-                    aria_label="Admin",
-                ),
-                cls="top-admin",
-            )
-        )
+        desk.append(_admin_menu())
     if user:
-        chip: list[Any] = []
-        if avatar_url:
-            chip.append(Img(src=avatar_url, alt=""))
-        chip.append(Span(user.get("username", "")))
-        right.append(Span(*chip, cls="user-chip"))
-        right.append(
-            Form(
-                Input(type="hidden", name="csrf_token", value=csrf_token),
-                Button("Log out", cls=(ButtonT.secondary, ButtonT.sm)),
-                method="post",
-                action="/logout",
-                cls="logout-form",
-            )
+        desk.append(_user_chip(user, avatar_url))
+        desk.append(_logout_form(csrf_token))
+
+    # Same destinations, stacked in a slide-down panel on small screens.
+    sheet: list[Any] = [
+        A("Home" if on_pricing else "Pricing", href="/" if on_pricing else "/pricing", cls="top-sheet-link"),
+        A("Contact", href="/contact", cls="top-sheet-link"),
+    ]
+    if is_admin:
+        sheet += [
+            A("Admin", href="/admin", cls="top-sheet-link"),
+            A("Admin settings", href="/admin-settings", cls="top-sheet-link"),
+            A("Coupons", href="/admin/coupons", cls="top-sheet-link"),
+        ]
+    if user:
+        sheet.append(_user_chip(user, avatar_url))
+        sheet.append(_logout_form(csrf_token))
+
+    menu = Details(
+        Summary(
+            UkIcon("menu", height=20, width=20),
+            Span("Menu", cls="sr-only"),
+            cls="top-burger",
+            aria_label="Menu",
+        ),
+        Nav(*sheet, cls="top-sheet", aria_label="Site"),
+        cls="top-menu",
+        id="site-menu",
+    )
+    return _html(
+        Header(
+            Div(*left, cls="topbar-left"),
+            Div(Div(*desk, cls="topbar-desk"), menu, cls="topbar-right"),
+            cls="topbar",
         )
-    return _html(Header(Div(*left, cls="topbar-left"), Div(*right, cls="topbar-right"), cls="topbar"))
+    )
 
 
 def mobile_nav(guild: Any, active: str | None, is_admin: bool = False) -> Markup:
@@ -250,7 +335,11 @@ def footer() -> Markup:
                     cls="footer-groups",
                     aria_label="Site",
                 ),
-                Div("Meowchi Cafe is operated as a legal business in Australia · ABN 20 663 730 704", cls="footer-credit"),
+                Div(
+                    Div("Meowchi Cafe is operated as a legal business in Australia · ABN 20 663 730 704", cls="footer-credit"),
+                    Div(UkIcon("lock", height=12, width=12, cls="footer-ssl-icon"), Span("Secured with SSL"), cls="footer-ssl"),
+                    cls="footer-meta",
+                ),
                 cls="footer-inner",
             ),
             cls="site-footer",
@@ -787,11 +876,30 @@ def twitch_panel(d: dict) -> Markup:
     return _html(Div(*blocks, cls="coupons-x"))
 
 
+def server_picker(servers: list[dict] | None = None) -> Markup:
+    """Jump-to-server dropdown on /servers. Only lists servers the bot is already in."""
+    rows = [s for s in (servers or []) if s.get("present")]
+    if not rows:
+        return Markup("")
+    opts = [Option("Choose a server", value="", selected=True)]
+    opts += [Option(str(s.get("name") or s["id"]), value=f"/servers/{s['id']}") for s in rows]
+    return _html(
+        Div(
+            Div("Jump to a server", cls="sp-label"),
+            Select(*opts, id="server-picker", name="server", cls=("uk-select", "sp-select"),
+                   onchange="if(this.value){window.location=this.value}"),
+            cls="server-picker",
+        )
+    )
+
+
 class _UI:
     """Namespace exposed to Jinja as `ui`."""
 
     head = staticmethod(head)
+    space_bg = staticmethod(space_bg)
     topbar = staticmethod(topbar)
+    server_picker = staticmethod(server_picker)
     mobile_nav = staticmethod(mobile_nav)
     sidebar = staticmethod(sidebar)
     flash = staticmethod(flash)
