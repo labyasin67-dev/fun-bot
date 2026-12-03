@@ -111,6 +111,15 @@ HELP_SECTIONS = [
         "Staff can claim, approve or deny a report (optional reason). The reporter is DMed the decision.",
     ),
     (
+        "Tickets",
+        "• `.ticket open <category> [subject]` — open a private ticket (Report, Premium Help, General Help…)\n"
+        "• `.ticket claim` / `.ticket close [reason]` — staff, inside the ticket\n"
+        "• `.ticket add @member` / `.ticket remove @member` / `.ticket list`\n"
+        "• `.ticket panel #channel` — post the pick-a-category menu (manage server)\n"
+        "• `.ticket category add|rename|remove|list` — (manage server)\n"
+        "Each ticket gets a unique ID like MEOW-0001. Transcripts are on the website under Moderation → Tickets.",
+    ),
+    (
         "Premium",
         "Meowchi Cafe Premium is billed per server.\n"
         "• `.premium status` — whether this server is subscribed or granted\n"

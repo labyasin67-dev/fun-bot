@@ -1713,6 +1713,9 @@ def register_routes(app: FastAPI) -> None:
     from dashboard.twitch_routes import register_twitch_routes
     register_twitch_routes(app)
 
+    from dashboard.tickets_routes import register_ticket_routes
+    register_ticket_routes(app)
+
     @app.get("/privacy", response_class=HTMLResponse)
     async def privacy(request: Request):
         return render(request, "privacy.html")
