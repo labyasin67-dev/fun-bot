@@ -6,13 +6,13 @@ for yourself, no voting for bots.
 `.rep` shows your score, `.rep top` / `.rep bottom` are paginated
 leaderboards (10 per page, prev/next buttons).
 
-A successful vote pings the target with a "New Reputation" card, exactly
-like the reference screenshot: "@target" as the message content, a card
-titled "New Reputation" ("You were given 1 positive/negative rep from
-@giver" + "Use .rep to check your reputation | You have N reps left
-today"), and +Rep Back / -Rep Back buttons so the target can rep back
-in one tap. The "reps left" line is the TARGET's remaining daily
-allowance (how many more reps they can still give today).
+A successful vote pings the target with a "New Reputation" card. The ping
+lives INSIDE the Components V2 layout as a top-level TextDisplay:
+Discord rejects `content=` on any message that uses
+MessageFlags.IS_COMPONENTS_V2 (400 Bad Request, "The 'content' field
+cannot be used when using MessageFlags.IS_COMPONENTS_V2"), which is what
+crashed on_message before. The "reps left" line is the TARGET's remaining
+daily allowance.
 """
 from __future__ import annotations
 import datetime, logging, re, time
@@ -79,14 +79,9 @@ def format_score(score: int) -> str:
     return str(score)
 
 def build_rep_card(giver_mention: str, target_avatar_url: str | None, delta: int, reps_left: int):
-    """The "New Reputation" card from the reference screenshot. Pure.
-
-    Title "New Reputation", target's avatar as thumbnail, one line saying
-    who gave the rep, one line with the .rep hint + the target's reps
-    left today. Green card for +rep, red for -rep.
-    """
+    """The "New Reputation" card from the reference screenshot. Pure."""
     word = "positive" if delta > 0 else "negative"
-    icon = "\U0001f4a0" if delta > 0 else "\U0001f494"
+    icon = "💠" if delta > 0 else "💔"
     noun = "rep" if reps_left == 1 else "reps"
     desc = (f"{icon} You were given 1 {word} rep from {giver_mention}\n"
             f"Use .rep to check your reputation | You have {reps_left} {noun} left today")
@@ -95,11 +90,24 @@ def build_rep_card(giver_mention: str, target_avatar_url: str | None, delta: int
         card.set_thumbnail(url=target_avatar_url)
     return card
 
+def _rep_layout(card, target_id: int, plus_btn, minus_btn):
+    """Card + ping + Rep Back buttons as ONE Components V2 LayoutView.
+
+    The target ping is a top-level TextDisplay, NOT `content=` — Discord
+    rejects `content` on any message that uses IS_COMPONENTS_V2 (400).
+    """
+    view = discord.ui.LayoutView(timeout=None)
+    view.add_item(discord.ui.TextDisplay(f"<@{target_id}>"))
+    card_view = card.to_layout()
+    for child in list(getattr(card_view, "children", []) or []):
+        view.add_item(child)
+    view.add_item(discord.ui.ActionRow(plus_btn, minus_btn))
+    return view
+
 def build_rep_view(cog, guild_id: int, giver_id: int, target_id: int, card):
     """Card + +Rep Back / -Rep Back buttons, as one LayoutView."""
-    view = card.to_layout()
-    plus_btn = discord.ui.Button(label="+Rep Back", style=discord.ButtonStyle.success, emoji="\U0001f44d")
-    minus_btn = discord.ui.Button(label="-Rep Back", style=discord.ButtonStyle.danger, emoji="\U0001f44e")
+    plus_btn = discord.ui.Button(label="+Rep Back", style=discord.ButtonStyle.success, emoji="👍")
+    minus_btn = discord.ui.Button(label="-Rep Back", style=discord.ButtonStyle.danger, emoji="👎")
 
     async def _rep_back(interaction, delta: int):
         if interaction.user.id != target_id:
@@ -112,9 +120,7 @@ def build_rep_view(cog, guild_id: int, giver_id: int, target_id: int, card):
             await interaction.response.send_message(view=(make_embed("Slow down", f"You already gave rep to <@{giver_id}> recently. Try again in **{mins}m {secs}s**.", color=WARNING)).to_layout(), ephemeral=True); return
         plus_btn.disabled = True
         minus_btn.disabled = True
-        new_view = card.to_layout()
-        new_view.add_item(discord.ui.ActionRow(plus_btn, minus_btn))
-        await interaction.response.edit_message(view=new_view)
+        await interaction.response.edit_message(view=_rep_layout(card, target_id, plus_btn, minus_btn))
         word = "+1" if delta > 0 else "-1"
         await interaction.followup.send(view=(make_embed("Rep back", f"You gave **{word}** rep back to <@{giver_id}>.", color=SUCCESS if delta > 0 else WARNING)).to_layout(), ephemeral=True)
 
@@ -122,8 +128,7 @@ def build_rep_view(cog, guild_id: int, giver_id: int, target_id: int, card):
     async def _minus(interaction): await _rep_back(interaction, -1)
     plus_btn.callback = _plus
     minus_btn.callback = _minus
-    view.add_item(discord.ui.ActionRow(plus_btn, minus_btn))
-    return view
+    return _rep_layout(card, target_id, plus_btn, minus_btn)
 
 class RepPageView(discord.ui.LayoutView):
     def __init__(self, cog, guild, *, direction: str, page: int, invoker_id: int):
@@ -187,14 +192,14 @@ class Rep(commands.Cog):
         cur = await self.bot.db.db.execute(f"SELECT user_id, score, given, received FROM respect_scores WHERE guild_id=? ORDER BY {order} LIMIT ?", (guild_id, limit))
         return await cur.fetchall()
     def build_board(self, guild, direction, page_items, page, total):
-        title = "Most repped" if direction == "top" else "Least repped"
+        title = "Most respected" if direction == "top" else "Most disrespected"
         lines = []
         start = (page - 1) * PAGE_SIZE
         for i, row in enumerate(page_items, start=start + 1):
             member = guild.get_member(int(row["user_id"])) if hasattr(guild, "get_member") else None
             name = member.mention if member else f"<@{int(row['user_id'])}>"
             lines.append(f"**{i}.** {name} — **{format_score(int(row['score']))}** ({int(row['received'])} votes)")
-        body = "\n".join(lines) if lines else "No rep yet. Try `+rep @someone`."
+        body = "\n".join(lines) if lines else "No votes yet. Try `+respect @someone`."
         body += f"\n\nPage {page}/{total}"
         return make_embed(title, body, color=COLOR)
     async def _resolve_target(self, guild, rest: str):
@@ -205,6 +210,7 @@ class Rep(commands.Cog):
             return member
         if rest.isdigit():
             return guild.get_member(int(rest))
+        # name / nickname lookup, case-insensitive
         lowered = rest.lstrip("@").lower()
         for member in guild.members:
             if member.name.lower() == lowered or (getattr(member, "display_name", "") or "").lower() == lowered:
@@ -235,7 +241,9 @@ class Rep(commands.Cog):
         avatar_url = getattr(getattr(target, "display_avatar", None), "url", None)
         card = build_rep_card(message.author.mention, avatar_url, delta, left)
         view = build_rep_view(self, guild.id, message.author.id, target.id, card)
-        await message.channel.send(content=target.mention, view=view, allowed_mentions=SAFE_MENTIONS)
+        # NO content= here: Discord rejects `content` on IS_COMPONENTS_V2
+        # messages (400). The ping is the TextDisplay inside `view`.
+        await message.channel.send(view=view, allowed_mentions=SAFE_MENTIONS)
     @commands.hybrid_group(name="rep", description="Rep scores: +rep / -rep, top and bottom.", invoke_without_command=True)
     @commands.guild_only()
     @app_commands.describe(member="Whose score to see (defaults to you).")
