@@ -21,6 +21,7 @@ FEATURES: dict[str, str] = {
     "games": "Games (commands only work in these channels once set)",
     "counting": "Counting",
     "anonymous": "Anonymous — messages re-posted as Anonymous User #XXXX (locked fake profile)",
+    "troll": "Troll — trolled members' messages are transformed only in these channels (empty = everywhere)",
 }
 
 ALIASES = {
@@ -43,9 +44,11 @@ ALIASES = {
     "anonchannel": "anonymous",
     "anonymouschannel": "anonymous",
     "anonymouschannels": "anonymous",
+    "troll": "troll",
+    "trolls": "troll",
 }
 
-MULTI_FEATURES = {"games", "anonymous"}
+MULTI_FEATURES = {"games", "anonymous", "troll"}
 
 GAME_COMMANDS = {
     "games",
@@ -311,7 +314,7 @@ class ChannelAssignments(commands.Cog):
             "\n".join(lines)
             + "\n\nUse `.setchannel <feature> #channel` to assign, or `.setchannel <feature> none` to clear. "
             "`.setwelcome`, `.setlevelchannel`, `.setcounting` and `.altconfig channel` stay in sync. "
-            "Anonymous channels re-post every message via a locked webhook profile — see the Channels page on the dashboard.",
+            "Anonymous channels re-post every message via a locked webhook profile — see the Channels page on the dashboard. Troll effects only transform messages in troll channels, if any are set (`.setchannel troll #channel`).",
         )
         await ctx.send(view=(e).to_layout())
 

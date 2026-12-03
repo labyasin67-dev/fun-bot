@@ -596,6 +596,11 @@ def register_routes(app: FastAPI) -> None:
                 # Channels form never sends them, so never touch them here
                 # (an empty value would otherwise wipe the assignment).
                 continue
+            if key == "troll":
+                raw = form.getlist("troll")
+                ids = [int(v) for v in raw if str(v).isdigit() and int(v) in valid]
+                await db.set_feature_channels(guild.id, "troll", ids)
+                continue
             if key == "anonymous":
                 raw = form.getlist("anonymous")
                 ids = [int(v) for v in raw if str(v).isdigit() and int(v) in valid]

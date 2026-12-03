@@ -1,4 +1,4 @@
-"""Respect, Troll, multi-platform creator parsing, colour-first roles (no Discord, no network)."""
+"""Rep, Troll, multi-platform creator parsing, colour-first roles (no Discord, no network)."""
 from __future__ import annotations
 import os, sys, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -11,10 +11,41 @@ import random
 
 class RespectTests(unittest.TestCase):
     def test_parse(self):
-        self.assertEqual(rs.parse_respect_command("+respect @x"), (1, "@x"))
-        self.assertEqual(rs.parse_respect_command("-respect @x"), (-1, "@x"))
-        self.assertEqual(rs.parse_respect_command("respect @x"), (None, None))
-        self.assertEqual(rs.parse_respect_command("+respect"), (None, None))
+        # New names: +rep / -rep. Old +respect / -respect no longer trigger.
+        self.assertEqual(rs.parse_rep_command("+rep @x"), (1, "@x"))
+        self.assertEqual(rs.parse_rep_command("-rep @x"), (-1, "@x"))
+        self.assertEqual(rs.parse_rep_command("rep @x"), (None, None))
+        self.assertEqual(rs.parse_rep_command("+rep"), (None, None))
+        self.assertEqual(rs.parse_rep_command("+respect @x"), (None, None))
+        self.assertEqual(rs.parse_rep_command("-respect @x"), (None, None))
+        self.assertEqual(rs.parse_respect_command("+rep @x"), (1, "@x"))
+    def test_daily(self):
+        self.assertEqual(rs.DAILY_LIMIT, 3)
+        self.assertEqual(rs.reps_left_today(0), 3)
+        self.assertEqual(rs.reps_left_today(1), 2)
+        self.assertEqual(rs.reps_left_today(3), 0)
+        self.assertEqual(rs.reps_left_today(9), 0)
+        self.assertEqual(rs.start_of_day_utc(0), 0)
+        self.assertEqual(rs.start_of_day_utc(86400 + 3600), 86400)
+        self.assertEqual(rs.start_of_day_utc(86400 - 1), 0)
+    def test_rep_card_matches_screenshot(self):
+        card = rs.build_rep_card("<@111>", "https://x/avatar.png", 1, 2)
+        self.assertEqual(card.title, "New Reputation")
+        self.assertIn("1 positive rep from <@111>", card.description)
+        self.assertIn("Use .rep to check your reputation | You have 2 reps left today", card.description)
+        self.assertEqual(card.thumbnail.url, "https://x/avatar.png")
+        neg = rs.build_rep_card("<@111>", None, -1, 1)
+        self.assertIn("1 negative rep from <@111>", neg.description)
+        self.assertIn("You have 1 rep left today", neg.description)
+        self.assertNotEqual(card.color, neg.color)
+    def test_rep_back_buttons(self):
+        card = rs.build_rep_card("<@111>", None, 1, 2)
+        view = rs.build_rep_view(None, 1, 111, 222, card)
+        labels = [b.label for row in view.children for b in getattr(row, "children", []) if hasattr(b, "label")]
+        self.assertEqual(labels, ["+Rep Back", "-Rep Back"])
+    def test_rep_group_renamed(self):
+        self.assertTrue(hasattr(rs.Rep, "rep"))
+        self.assertEqual(rs.Rep.rep.name, "rep")
     def test_cooldown(self):
         self.assertEqual(rs.cooldown_remaining(None, now=1000), 0.0)
         self.assertEqual(rs.cooldown_remaining(1000, now=1100), 500.0)
@@ -61,6 +92,187 @@ class TrollTests(unittest.TestCase):
         self.assertTrue(tr.is_staff_member(Member()))
         owner = Member(); owner.guild = type("G", (), {"owner_id": 1})(); owner.id = 1
         self.assertTrue(tr.is_staff_member(owner))
+
+    def test_troll_channel_gate(self):
+        self.assertTrue(tr.troll_applies_in_channel([], 111))
+        self.assertTrue(tr.troll_applies_in_channel(None, 111))
+        self.assertTrue(tr.troll_applies_in_channel([111], 111))
+        self.assertFalse(tr.troll_applies_in_channel([111], 222))
+        self.assertTrue(tr.troll_applies_in_channel([111], 999, parent_id=111))
+        self.assertFalse(tr.troll_applies_in_channel([111], 999, parent_id=222))
+    def test_troll_webhook_kwargs_never_none(self):
+        kw = tr.build_troll_webhook_kwargs("hello", "SomeUser", "https://x/avatar.png", [], None)
+        self.assertEqual(kw["content"], "hello")
+        self.assertNotIn("files", kw)
+        self.assertNotIn("thread", kw)
+        kw2 = tr.build_troll_webhook_kwargs("", "SomeUser", None, ["f"], "thread-obj")
+        self.assertNotIn("content", kw2)
+        self.assertEqual(kw2["files"], ["f"])
+    def test_troll_is_channel_feature(self):
+        from cogs.channels import FEATURES, MULTI_FEATURES
+        self.assertIn("troll", FEATURES)
+        self.assertIn("troll", MULTI_FEATURES)
+    def test_troll_has_channel_commands(self):
+        self.assertTrue(hasattr(tr.Troll, "troll_channels"))
+        self.assertTrue(hasattr(tr.Troll, "troll_check"))
+
+class TrollOnMessageTests(unittest.TestCase):
+    def _make(self, troll_channels):
+        import time
+        class Cursor:
+            def __init__(self, row=None):
+                self._row = row; self.rowcount = 1
+            async def fetchone(self):
+                return self._row
+            async def fetchall(self):
+                return []
+        class Conn:
+            async def execute(self, sql, params=()):
+                if "SELECT * FROM troll_effects" in sql:
+                    return Cursor({"effect": "uwu", "message_count": 0, "expires_at": time.time() + 3600})
+                return Cursor()
+            async def commit(self):
+                pass
+        class DB:
+            def __init__(self):
+                self.db = Conn(); self._ch = troll_channels
+            async def get_feature_channels(self, gid, feature):
+                return list(self._ch)
+        class BotUser:
+            id = 999
+        class Bot:
+            def __init__(self):
+                self.db = DB(); self.user = BotUser()
+        class Avatar:
+            url = "https://x/avatar.png"
+        class Author:
+            bot = False; display_name = "SomeUser"; display_avatar = Avatar(); id = 123
+        class Webhook:
+            def __init__(self):
+                self.sent = []; self.user = BotUser(); self.name = "Troll"
+            async def send(self, **kwargs):
+                self.sent.append(kwargs)
+        class Channel:
+            id = 111; name = "general"; parent = None
+            def __init__(self, webhook):
+                self._wh = webhook
+            async def webhooks(self):
+                return [self._wh]
+            async def create_webhook(self, name=None, reason=None):
+                return self._wh
+        class Message:
+            def __init__(self, channel):
+                self.author = Author(); self.guild = type("G", (), {"id": 1})()
+                self.channel = channel; self.content = "hello there"; self.attachments = []
+                self.reference = None; self.webhook_id = None; self.deleted = False
+            async def delete(self):
+                self.deleted = True
+        wh = Webhook(); ch = Channel(wh); msg = Message(ch)
+        return tr.Troll(Bot()), msg, wh
+    def test_plain_text_reposted_then_deleted(self):
+        import asyncio
+        cog, msg, wh = self._make([])
+        asyncio.run(cog.on_message(msg))
+        self.assertEqual(len(wh.sent), 1)
+        self.assertNotIn("files", wh.sent[0])
+        self.assertTrue(msg.deleted)
+    def test_gated_channel_leaves_message_alone(self):
+        import asyncio
+        cog, msg, wh = self._make([222])
+        asyncio.run(cog.on_message(msg))
+        self.assertEqual(len(wh.sent), 0)
+        self.assertFalse(msg.deleted)
+
+class RepOnMessageTests(unittest.TestCase):
+    """Drive Rep.on_message with fakes: +rep pings the target with the
+    New Reputation card + Rep Back buttons; +respect is ignored."""
+
+    def _make(self, given_today=0):
+        class Cursor:
+            def __init__(self, row=None):
+                self._row = row
+            async def fetchone(self):
+                return self._row
+            async def fetchall(self):
+                return []
+        class Conn:
+            async def execute(self, sql, params=()):
+                if "COUNT(*)" in sql:
+                    return Cursor((given_today,))
+                return Cursor(None)
+            async def commit(self):
+                pass
+            async def executescript(self, sql):
+                pass
+        class DB:
+            def __init__(self):
+                self.db = Conn()
+        class Bot:
+            def __init__(self):
+                self.db = DB()
+        class Avatar:
+            url = "https://x/avatar.png"
+        class Member:
+            def __init__(self, uid):
+                self.id = uid; self.bot = False; self.name = f"User{uid}"
+                self.display_name = f"User{uid}"; self.mention = f"<@{uid}>"
+                self.display_avatar = Avatar()
+        class Guild:
+            id = 1
+            def __init__(self):
+                self._m = {111111111111111111: Member(111111111111111111), 222222222222222222: Member(222222222222222222)}
+                self.members = list(self._m.values())
+            def get_member(self, uid):
+                return self._m.get(uid)
+        class Channel:
+            def __init__(self):
+                self.sent = []
+            async def send(self, **kwargs):
+                self.sent.append(kwargs)
+        class Message:
+            def __init__(self, guild, channel, content):
+                self.author = guild.get_member(111111111111111111); self.guild = guild
+                self.channel = channel; self.content = content
+        guild = Guild(); ch = Channel()
+        return rs.Rep(Bot()), guild, ch, Message
+
+    @staticmethod
+    def _view_text(view):
+        texts = []
+        def walk(node):
+            if hasattr(node, "content") and isinstance(node.content, str):
+                texts.append(node.content)
+            for child in getattr(node, "children", []) or []:
+                walk(child)
+        walk(view)
+        return "\n".join(texts)
+
+    def test_plus_rep_sends_screenshot_layout(self):
+        import asyncio
+        cog, guild, ch, mk = self._make()
+        asyncio.run(cog.on_message(mk(guild, ch, "+rep <@222222222222222222>")))
+        self.assertEqual(len(ch.sent), 1)
+        sent = ch.sent[0]
+        self.assertEqual(sent.get("content"), "<@222222222222222222>")
+        text = self._view_text(sent["view"])
+        self.assertIn("New Reputation", text)
+        self.assertIn("1 positive rep from <@111111111111111111>", text)
+        self.assertIn("Use .rep to check your reputation | You have 3 reps left today", text)
+        labels = [b.label for row in sent["view"].children for b in getattr(row, "children", []) if hasattr(b, "label")]
+        self.assertEqual(labels, ["+Rep Back", "-Rep Back"])
+
+    def test_old_respect_command_ignored(self):
+        import asyncio
+        cog, guild, ch, mk = self._make()
+        asyncio.run(cog.on_message(mk(guild, ch, "+respect <@222222222222222222>")))
+        self.assertEqual(len(ch.sent), 0)
+
+    def test_daily_limit_blocks_fourth_rep(self):
+        import asyncio
+        cog, guild, ch, mk = self._make(given_today=3)
+        asyncio.run(cog.on_message(mk(guild, ch, "+rep <@222222222222222222>")))
+        self.assertEqual(len(ch.sent), 1)
+        self.assertIn("Out of reps", self._view_text(ch.sent[0]["view"]))
 
 class CreatorPlatformTests(unittest.TestCase):
     def test_normalize(self):

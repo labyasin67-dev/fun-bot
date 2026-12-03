@@ -5,9 +5,21 @@ While active, the member's messages are deleted and re-posted via a
 webhook as themselves with the effect applied. Mentions, URLs and custom
 emoji are kept intact. `.troll list` shows active trolls, `.troll off`
 clears one. Effects expire automatically.
+
+Channel gating: `.troll channels` / `.setchannel troll #ch` / dashboard
+Channels page pick where effects apply. No troll channels set = effects
+apply everywhere (old behaviour). Once any are set, a trolled member's
+messages are only transformed in those channels (threads count as their
+parent channel); everywhere else their messages stay untouched.
+
+Delete/re-post: the original is only deleted AFTER the webhook re-post
+succeeds, so a failed re-post never eats the message. The webhook call
+never passes files=None / content=None / thread=None (discord.py >= 2.4
+raises TypeError on files=None, which used to kill every plain-text
+trolled message before the delete ever ran).
 """
 from __future__ import annotations
-import logging, random, re, time
+import io, logging, random, re, time
 from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
@@ -131,6 +143,39 @@ def parse_troll_args(args: str) -> tuple[str | None, int | None]:
         except ValueError: return None, None
     return effect, max(1, min(1440, minutes))
 
+def troll_applies_in_channel(allowed_ids, channel_id: int, parent_id: int | None = None) -> bool:
+    """Pure channel gate. Empty allowlist = everywhere (backwards compatible).
+    Threads count as their parent channel."""
+    if not allowed_ids:
+        return True
+    allowed = {int(x) for x in allowed_ids}
+    if int(channel_id) in allowed:
+        return True
+    return parent_id is not None and int(parent_id) in allowed
+
+
+def build_troll_webhook_kwargs(content: str, username: str, avatar_url: str | None, files, thread) -> dict:
+    """Build webhook.send kwargs. NEVER includes files=None / content=None /
+    thread=None: discord.py >= 2.4 iterates `files` unconditionally, so
+    files=None raises TypeError and kills the send (and therefore the
+    delete, which only runs after a successful send).
+    """
+    kwargs: dict = {
+        "username": username,
+        "allowed_mentions": discord.AllowedMentions(users=True, roles=False, everyone=False, replied_user=False),
+        "wait": False,
+    }
+    if (content or "").strip():
+        kwargs["content"] = content[:2000]
+    if avatar_url:
+        kwargs["avatar_url"] = avatar_url
+    if files:
+        kwargs["files"] = files
+    if thread is not None:
+        kwargs["thread"] = thread
+    return kwargs
+
+
 class Troll(commands.Cog):
     """Staff-only timed message transforms."""
     def __init__(self, bot): self.bot = bot; self._webhooks: dict[int, discord.Webhook] = {}
@@ -151,56 +196,115 @@ class Troll(commands.Cog):
     async def list_effects(self, guild_id):
         cur = await self.bot.db.db.execute("SELECT * FROM troll_effects WHERE guild_id=? AND expires_at>? ORDER BY expires_at", (guild_id, time.time()))
         return await cur.fetchall()
+    async def troll_channel_ids(self, guild_id: int) -> list[int]:
+        """Troll channels for a guild. [] = no restriction (everywhere)."""
+        try:
+            ids = await self.bot.db.get_feature_channels(guild_id, "troll")
+        except Exception:
+            return []
+        return [int(x) for x in (ids or [])]
+
+    async def troll_applies_here(self, guild_id: int, channel) -> bool:
+        parent = getattr(channel, "parent", None)
+        parent_id = getattr(parent, "id", None)
+        return troll_applies_in_channel(await self.troll_channel_ids(guild_id), channel.id, parent_id)
+
     async def _webhook(self, channel):
-        # channel may be a Thread: webhooks live on the parent.
         parent = getattr(channel, "parent", None) or channel
-        if parent.id in self._webhooks: return self._webhooks[parent.id]
+        if parent.id in self._webhooks:
+            return self._webhooks[parent.id]
         try:
             for wh in await parent.webhooks():
-                if wh.user and self.bot.user and wh.user.id == self.bot.user.id:
-                    self._webhooks[parent.id] = wh; return wh
+                if wh.user and self.bot.user and wh.user.id == self.bot.user.id and wh.name == "Troll":
+                    self._webhooks[parent.id] = wh
+                    return wh
             wh = await parent.create_webhook(name="Troll", reason="Repost trolled messages as the author")
-            self._webhooks[parent.id] = wh; return wh
-        except (discord.Forbidden, discord.HTTPException):
+            self._webhooks[parent.id] = wh
+            return wh
+        except (discord.Forbidden, discord.HTTPException) as e:
+            log.warning("Troll: cannot get/create webhook in #%s (%s): %s",
+                        getattr(parent, "name", parent.id), parent.id, e)
             return None
+
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if message.author.bot or message.guild is None: return
+        if message.author.bot or message.guild is None:
+            return
+        if getattr(message, "webhook_id", None) is not None:
+            return
+        if not await self.troll_applies_here(message.guild.id, message.channel):
+            return
         content = message.content or ""
-        if content.startswith((".", "+", "-", "/", "!")): return
-        if not content.strip() and not message.attachments: return
+        if content.startswith((".", "+", "-", "/", "!")):
+            return
+        if not content.strip() and not message.attachments:
+            return
         row = await self.get_effect(message.guild.id, message.author.id)
-        if row is None: return
+        if row is None:
+            return
         effect = row["effect"]
         counter = int(row["message_count"] or 0)
         webhook = await self._webhook(message.channel)
-        if webhook is None: return
+        if webhook is None:
+            log.warning("Troll: no webhook in #%s (%s), leaving message from %s untouched",
+                        getattr(message.channel, "name", message.channel.id), message.channel.id, message.author.id)
+            return
         transformed = apply_troll(effect, content, rng=random.Random(), counter=counter) if content.strip() else ""
         files = []
         for att in message.attachments:
             try:
-                data = await att.read(); files.append(discord.File(fp=__import__("io").BytesIO(data), filename=att.filename))
-            except Exception: pass
-        # Reply quote (untransformed, short) so threads still make sense.
+                data = await att.read()
+                if len(data) > 8_000_000:
+                    continue
+                files.append(discord.File(fp=io.BytesIO(data), filename=att.filename))
+            except Exception:
+                pass
         prefix = ""
         if message.reference is not None and message.reference.resolved is not None:
             ref = message.reference.resolved
             preview = (getattr(ref, "content", "") or "").strip().replace("\n", " ")[:100]
-            if preview: prefix = f"> {preview}\n"
+            if preview:
+                prefix = f"> {preview}\n"
+        body = (prefix + transformed)[:2000] if (prefix + transformed).strip() else ""
+        kwargs = build_troll_webhook_kwargs(
+            body, message.author.display_name,
+            message.author.display_avatar.url if message.author.display_avatar else None,
+            files, message.channel if isinstance(message.channel, discord.Thread) else None,
+        )
         try:
-            await webhook.send(content=(prefix + transformed)[:2000] if (prefix + transformed).strip() else None, username=message.author.display_name, avatar_url=message.author.display_avatar.url if message.author.display_avatar else None, files=files or None, allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False, replied_user=False), thread=message.channel if isinstance(message.channel, discord.Thread) else None, wait=False)
-        except (discord.Forbidden, discord.HTTPException, discord.NotFound):
+            await webhook.send(**kwargs)
+        except (discord.NotFound, discord.Forbidden) as e:
+            parent = getattr(message.channel, "parent", None) or message.channel
+            self._webhooks.pop(parent.id, None)
+            try:
+                webhook = await self._webhook(message.channel)
+                if webhook is None:
+                    return
+                await webhook.send(**kwargs)
+            except Exception:
+                log.warning("Troll: webhook re-post failed in #%s (%s): %s",
+                            getattr(message.channel, "name", message.channel.id), message.channel.id, e)
+                return
+        except Exception:
+            log.exception("Troll: webhook re-post failed in #%s (%s)",
+                          getattr(message.channel, "name", message.channel.id), message.channel.id)
             return
-        try: await message.delete()
-        except (discord.Forbidden, discord.HTTPException, discord.NotFound): pass
-        await self.bot.db.db.execute("UPDATE troll_effects SET message_count=message_count+1 WHERE guild_id=? AND user_id=?", (message.guild.id, message.author.id)); await self.bot.db.db.commit()
+        try:
+            await message.delete()
+        except (discord.Forbidden, discord.HTTPException, discord.NotFound) as e:
+            log.warning("Troll: re-posted but could not delete original in #%s (%s) - bot needs Manage Messages: %s",
+                        getattr(message.channel, "name", message.channel.id), message.channel.id, e)
+            return
+        await self.bot.db.db.execute("UPDATE troll_effects SET message_count=message_count+1 WHERE guild_id=? AND user_id=?", (message.guild.id, message.author.id))
+        await self.bot.db.db.commit()
+
     @commands.hybrid_group(name="troll", description="Staff-only: apply a timed message effect to a member.", invoke_without_command=True)
     @commands.guild_only()
     @app_commands.describe(member="Who to troll.", effect="Effect name, or 'off' to clear.", minutes="Minutes (1-1440, default 60).")
     async def troll(self, ctx, member: discord.Member | None = None, effect: str | None = None, minutes: int | None = None):
         assert ctx.guild
         if member is None:
-            await ctx.send(view=(make_embed("Troll", "Usage: `.troll @user <effect> [minutes]`\nEffects: " + ", ".join(f"**{e}**" for e in EFFECTS) + "\n`.troll list` shows active trolls. Staff only.", color=COLOR)).to_layout(), ephemeral=True); return
+            await ctx.send(view=(make_embed("Troll", "Usage: `.troll @user <effect> [minutes]`\nEffects: " + ", ".join(f"**{e}**" for e in EFFECTS) + "\n`.troll list` shows active trolls. Staff only.\nEffects only apply in troll channels (`.troll channels`, `.setchannel troll #ch`, or the dashboard Channels page) - if none are set, they apply everywhere.", color=COLOR)).to_layout(), ephemeral=True); return
         if not is_staff_member(ctx.author):
             await ctx.send(view=(make_embed("Staff only", "Only staff can troll someone.", color=DANGER)).to_layout(), ephemeral=True); return
         if member.id == ctx.author.id:
@@ -229,6 +333,11 @@ class Troll(commands.Cog):
         for r in rows:
             left = max(0, int(float(r["expires_at"]) - time.time()))
             lines.append(f"• <@{int(r['user_id'])}> — **{r['effect']}** · {left // 60}m left")
+        chan_ids = await self.troll_channel_ids(ctx.guild.id)
+        if chan_ids:
+            lines.append(f"\n_Troll effects only apply in: {', '.join(f'<#{c}>' for c in chan_ids)}_")
+        else:
+            lines.append("\n_Troll effects apply in every channel (no troll channels set)._")
         await ctx.send(view=(make_embed("Active trolls", "\n".join(lines), color=COLOR)).to_layout(), allowed_mentions=NO_MENTIONS)
     @troll.command(name="clear", description="Clear a troll effect from a member.")
     @commands.guild_only()
@@ -239,5 +348,73 @@ class Troll(commands.Cog):
             await ctx.send(view=(make_embed("Staff only", "Only staff can clear a troll effect.", color=DANGER)).to_layout(), ephemeral=True); return
         ok = await self.clear(ctx.guild.id, member.id)
         await ctx.send(view=(make_embed("Troll cleared", f"{member.mention} is no longer trolled." if ok else f"{member.mention} wasn't trolled.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS)
+
+    @troll.command(name="channels", description="Show or set which channels troll effects apply in.")
+    @commands.guild_only()
+    @app_commands.describe(action="list, add, remove or clear.", channel="Channel to add or remove.")
+    @app_commands.choices(action=[
+        app_commands.Choice(name="list", value="list"),
+        app_commands.Choice(name="add", value="add"),
+        app_commands.Choice(name="remove", value="remove"),
+        app_commands.Choice(name="clear", value="clear"),
+    ])
+    async def troll_channels(self, ctx, action: str | None = None, channel: discord.TextChannel | None = None):
+        assert ctx.guild
+        if not is_staff_member(ctx.author):
+            await ctx.send(view=(make_embed("Staff only", "Only staff can set troll channels.", color=DANGER)).to_layout(), ephemeral=True); return
+        act = (action or "list").strip().lower()
+        ids = await self.troll_channel_ids(ctx.guild.id)
+        if act == "list":
+            if not ids:
+                text = "No troll channels set - troll effects apply in **every** channel."
+            else:
+                text = "Troll effects only apply in: " + ", ".join(f"<#{c}>" for c in ids) + "\nSet with `.troll channels add #channel`, or the dashboard Channels page."
+            await ctx.send(view=(make_embed("Troll channels", text, color=COLOR)).to_layout(), allowed_mentions=NO_MENTIONS); return
+        if act == "add":
+            if channel is None:
+                await ctx.send(view=(make_embed("Channel required", "Use `.troll channels add #channel`.", color=DANGER)).to_layout(), ephemeral=True); return
+            added = await self.bot.db.add_feature_channel(ctx.guild.id, "troll", channel.id)
+            ids = await self.troll_channel_ids(ctx.guild.id)
+            await ctx.send(view=(make_embed("Already set" if not added else "Troll channel added", f"{channel.mention} is already a troll channel." if not added else f"Troll effects now apply in {channel.mention}.\nCurrent: " + ", ".join(f"<#{c}>" for c in ids), color=WARNING if not added else SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS); return
+        if act == "remove":
+            if channel is None:
+                await ctx.send(view=(make_embed("Channel required", "Use `.troll channels remove #channel`.", color=DANGER)).to_layout(), ephemeral=True); return
+            removed = await self.bot.db.remove_feature_channel(ctx.guild.id, "troll", channel.id)
+            ids = await self.troll_channel_ids(ctx.guild.id)
+            await ctx.send(view=(make_embed("Channel removed" if removed else "Nothing to remove", f"Removed {channel.mention} from troll channels.\nCurrent: " + (", ".join(f"<#{c}>" for c in ids) or "none - effects apply everywhere") if removed else f"{channel.mention} is not a troll channel.", color=SUCCESS if removed else DANGER)).to_layout(), allowed_mentions=NO_MENTIONS); return
+        if act == "clear":
+            await self.bot.db.remove_feature_channel(ctx.guild.id, "troll", None)
+            await ctx.send(view=(make_embed("Troll channels cleared", "Troll effects now apply in **every** channel.", color=SUCCESS)).to_layout(), allowed_mentions=NO_MENTIONS); return
+        await ctx.send(view=(make_embed("Unknown action", "Use `list`, `add`, `remove` or `clear`.", color=DANGER)).to_layout(), ephemeral=True)
+
+    @troll.command(name="check", description="Check whether the bot can actually troll in a channel (webhooks + delete).")
+    @commands.guild_only()
+    @app_commands.describe(channel="Channel to check (default: this one).")
+    async def troll_check(self, ctx, channel: discord.TextChannel | None = None):
+        assert ctx.guild
+        if not is_staff_member(ctx.author):
+            await ctx.send(view=(make_embed("Staff only", "Only staff can run troll checks.", color=DANGER)).to_layout(), ephemeral=True); return
+        target = channel or ctx.channel
+        parent = getattr(target, "parent", None) or target
+        me = ctx.guild.me
+        perms = parent.permissions_for(me) if me else None
+        can_webhook = bool(perms and perms.manage_webhooks)
+        can_delete = bool(perms and perms.manage_messages)
+        can_read = bool(perms and perms.read_messages)
+        ids = await self.troll_channel_ids(ctx.guild.id)
+        applies = troll_applies_in_channel(ids, target.id, getattr(getattr(target, "parent", None), "id", None))
+        lines = [
+            f"Channel: {target.mention}",
+            f"Troll channels set: " + (", ".join(f"<#{c}>" for c in ids) if ids else "none (effects apply everywhere)"),
+            f"Effects apply here: {'Yes' if applies else 'No - this channel is not a troll channel'}",
+            f"Read Messages: {'Yes' if can_read else 'NO - grant it'}",
+            f"Manage Webhooks: {'Yes' if can_webhook else 'NO - the re-post cannot be created without it'}",
+            f"Manage Messages: {'Yes' if can_delete else 'NO - the original cannot be deleted without it'}",
+        ]
+        if applies and can_webhook and can_delete and can_read:
+            lines.append("\nTroll should work here. If it still does not, check the bot log for `Troll:` warnings.")
+        else:
+            lines.append("\nFix the NO lines above (Server Settings > Roles > this bot's role, or the channel's own permission overwrites), then try again.")
+        await ctx.send(view=(make_embed("Troll check", "\n".join(lines), color=SUCCESS if (applies and can_webhook and can_delete and can_read) else DANGER)).to_layout(), allowed_mentions=NO_MENTIONS)
 
 async def setup(bot): await bot.add_cog(Troll(bot))

@@ -3,7 +3,7 @@
 {% block title %}Channels · {{ guild.name }}{% endblock %}
 {% block body %}
 <div class="page-head">{{ ui.cat_icon('channels') }}<div><h1 class="page-title">Channels</h1>
-<p class="lede">Point each feature at a channel. Anonymous can use more than one channel. Game channels moved to the <a href="/servers/{{ guild.id }}/games">Games page</a>. Changes apply immediately, without a restart.</p></div></div>
+<p class="lede">Point each feature at a channel. Anonymous and Troll can use more than one channel. Game channels moved to the <a href="/servers/{{ guild.id }}/games">Games page</a>. Changes apply immediately, without a restart.</p></div></div>
 <form method="post" class="uk-card card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% for key, label in features.items() %}
@@ -16,6 +16,9 @@
           <strong>👻 Anonymous channels</strong>
           <p class="muted">Every message is re-posted as a locked <strong>Anonymous User #XXXX</strong>. Use <strong>Send anonymously</strong> to post without a typing indicator.</p>
         </div>
+      {% elif key == 'troll' %}
+        {{ chansel('troll', grouped, selected=assigned.get('troll') or [], allow_none=False, multiple=True) }}
+        <span class="faint">Hold to select multiple. Trolled members' messages are only deleted and re-posted with the effect in these channels. If you pick none, troll effects apply in every channel.</span>
       {% else %}
         {{ chansel(key, grouped, selected=(assigned.get(key) or [None])[0] if assigned.get(key) else None) }}
       {% endif %}

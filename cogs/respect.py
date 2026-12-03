@@ -1,22 +1,32 @@
-"""Respect (+respect / -respect): a per-server score members give each other.
+"""Rep (+rep / -rep): a per-server score members give each other.
 
-Prefix only: `+respect @user` and `-respect @user`. One vote per giver ->
-target per 10 minutes, no voting for yourself, no voting for bots.
-`.respect` shows your score, `.respect top` / `.respect bottom` are
-paginated leaderboards (10 per page, prev/next buttons).
+Prefix only: `+rep @user` and `-rep @user`. One vote per giver ->
+target per 10 minutes, max 3 reps given per giver per UTC day, no voting
+for yourself, no voting for bots.
+`.rep` shows your score, `.rep top` / `.rep bottom` are paginated
+leaderboards (10 per page, prev/next buttons).
+
+A successful vote pings the target with a "New Reputation" card, exactly
+like the reference screenshot: "@target" as the message content, a card
+titled "New Reputation" ("You were given 1 positive/negative rep from
+@giver" + "Use .rep to check your reputation | You have N reps left
+today"), and +Rep Back / -Rep Back buttons so the target can rep back
+in one tap. The "reps left" line is the TARGET's remaining daily
+allowance (how many more reps they can still give today).
 """
 from __future__ import annotations
-import logging, re, time
+import datetime, logging, re, time
 from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 from discord.ext import commands
-from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, NO_MENTIONS
+from utils import COLOR, DANGER, SUCCESS, WARNING, embed as make_embed, NO_MENTIONS, SAFE_MENTIONS
 if TYPE_CHECKING:
     from main import SocializeBot
 log = logging.getLogger("socialize.respect")
 COOLDOWN_SECONDS = 600
 PAGE_SIZE = 10
+DAILY_LIMIT = 3
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS respect_scores (
     guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
@@ -42,21 +52,80 @@ def cooldown_remaining(last_at: float | None, now: float | None = None) -> float
     if last_at is None: return 0.0
     return max(0.0, COOLDOWN_SECONDS - ((now if now is not None else time.time()) - float(last_at)))
 
-def parse_respect_command(content: str) -> tuple[int | None, str | None]:
-    """Parse '+respect @user' / '-respect @user'. Returns (delta, rest) or (None, None)."""
+def start_of_day_utc(ts: float | None = None) -> float:
+    """UTC-midnight timestamp for the day containing `ts` (now if omitted). Pure."""
+    dt = datetime.datetime.fromtimestamp(ts if ts is not None else time.time(), tz=datetime.timezone.utc)
+    return dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+def reps_left_today(given_today: int, limit: int = DAILY_LIMIT) -> int:
+    """Daily allowance left after `given_today` reps. Pure."""
+    return max(0, int(limit) - int(given_today))
+
+def parse_rep_command(content: str) -> tuple[int | None, str | None]:
+    """Parse '+rep @user' / '-rep @user'. Returns (delta, rest) or (None, None)."""
     text = (content or "").strip()
     parts = text.split(None, 1)
     if len(parts) < 2: return None, None
     first = parts[0].lower()
-    if first == "+respect": return 1, parts[1]
-    if first == "-respect": return -1, parts[1]
+    if first == "+rep": return 1, parts[1]
+    if first == "-rep": return -1, parts[1]
     return None, None
+
+# Old name, new behaviour: +respect / -respect no longer trigger anything.
+parse_respect_command = parse_rep_command
 
 def format_score(score: int) -> str:
     if score > 0: return f"+{score}"
     return str(score)
 
-class RespectPageView(discord.ui.LayoutView):
+def build_rep_card(giver_mention: str, target_avatar_url: str | None, delta: int, reps_left: int):
+    """The "New Reputation" card from the reference screenshot. Pure.
+
+    Title "New Reputation", target's avatar as thumbnail, one line saying
+    who gave the rep, one line with the .rep hint + the target's reps
+    left today. Green card for +rep, red for -rep.
+    """
+    word = "positive" if delta > 0 else "negative"
+    icon = "\U0001f4a0" if delta > 0 else "\U0001f494"
+    noun = "rep" if reps_left == 1 else "reps"
+    desc = (f"{icon} You were given 1 {word} rep from {giver_mention}\n"
+            f"Use .rep to check your reputation | You have {reps_left} {noun} left today")
+    card = make_embed("New Reputation", desc, color=SUCCESS if delta > 0 else DANGER)
+    if target_avatar_url:
+        card.set_thumbnail(url=target_avatar_url)
+    return card
+
+def build_rep_view(cog, guild_id: int, giver_id: int, target_id: int, card):
+    """Card + +Rep Back / -Rep Back buttons, as one LayoutView."""
+    view = card.to_layout()
+    plus_btn = discord.ui.Button(label="+Rep Back", style=discord.ButtonStyle.success, emoji="\U0001f44d")
+    minus_btn = discord.ui.Button(label="-Rep Back", style=discord.ButtonStyle.danger, emoji="\U0001f44e")
+
+    async def _rep_back(interaction, delta: int):
+        if interaction.user.id != target_id:
+            await interaction.response.send_message(view=(make_embed("Not yours", f"Only <@{target_id}> can rep back on this one.", color=DANGER)).to_layout(), ephemeral=True); return
+        ok, remaining, daily = await cog.apply_vote(guild_id, target_id, giver_id, delta)
+        if daily:
+            await interaction.response.send_message(view=(make_embed("Out of reps", f"You've used all **{DAILY_LIMIT}** reps for today. Come back tomorrow.", color=WARNING)).to_layout(), ephemeral=True); return
+        if not ok:
+            mins = int(remaining // 60); secs = int(remaining % 60)
+            await interaction.response.send_message(view=(make_embed("Slow down", f"You already gave rep to <@{giver_id}> recently. Try again in **{mins}m {secs}s**.", color=WARNING)).to_layout(), ephemeral=True); return
+        plus_btn.disabled = True
+        minus_btn.disabled = True
+        new_view = card.to_layout()
+        new_view.add_item(discord.ui.ActionRow(plus_btn, minus_btn))
+        await interaction.response.edit_message(view=new_view)
+        word = "+1" if delta > 0 else "-1"
+        await interaction.followup.send(view=(make_embed("Rep back", f"You gave **{word}** rep back to <@{giver_id}>.", color=SUCCESS if delta > 0 else WARNING)).to_layout(), ephemeral=True)
+
+    async def _plus(interaction): await _rep_back(interaction, 1)
+    async def _minus(interaction): await _rep_back(interaction, -1)
+    plus_btn.callback = _plus
+    minus_btn.callback = _minus
+    view.add_item(discord.ui.ActionRow(plus_btn, minus_btn))
+    return view
+
+class RepPageView(discord.ui.LayoutView):
     def __init__(self, cog, guild, *, direction: str, page: int, invoker_id: int):
         super().__init__(timeout=120)
         self.cog, self.guild, self.direction, self.page, self.invoker_id = cog, guild, direction, page, invoker_id
@@ -79,8 +148,11 @@ class RespectPageView(discord.ui.LayoutView):
     async def _prev(self, interaction): await self._go(interaction, self.page - 1)
     async def _next(self, interaction): await self._go(interaction, self.page + 1)
 
-class Respect(commands.Cog):
-    """+respect / -respect and leaderboards."""
+# Old class name kept as an alias.
+RespectPageView = RepPageView
+
+class Rep(commands.Cog):
+    """+rep / -rep and leaderboards."""
     def __init__(self, bot): self.bot = bot
     async def cog_load(self):
         await self.bot.db.db.executescript(SCHEMA); await self.bot.db.db.commit()
@@ -92,30 +164,37 @@ class Respect(commands.Cog):
     async def last_vote(self, guild_id, giver_id, target_id):
         cur = await self.bot.db.db.execute("SELECT created_at FROM respect_log WHERE guild_id=? AND giver_id=? AND target_id=? ORDER BY created_at DESC LIMIT 1", (guild_id, giver_id, target_id))
         row = await cur.fetchone(); return float(row[0]) if row else None
-    async def apply_vote(self, guild_id, giver_id, target_id, delta) -> tuple[bool, float]:
-        """Returns (applied, cooldown_remaining). Assumes eligibility already checked."""
+    async def given_today(self, guild_id, giver_id, now: float | None = None) -> int:
+        """Reps this giver has already given today (UTC)."""
+        cur = await self.bot.db.db.execute("SELECT COUNT(*) FROM respect_log WHERE guild_id=? AND giver_id=? AND created_at>=?", (guild_id, giver_id, start_of_day_utc(now)))
+        row = await cur.fetchone(); return int(row[0]) if row else 0
+    async def reps_left(self, guild_id, giver_id, now: float | None = None) -> int:
+        return reps_left_today(await self.given_today(guild_id, giver_id, now))
+    async def apply_vote(self, guild_id, giver_id, target_id, delta) -> tuple[bool, float, bool]:
+        """Returns (applied, cooldown_remaining, daily_exhausted)."""
         remaining = cooldown_remaining(await self.last_vote(guild_id, giver_id, target_id))
-        if remaining > 0: return False, remaining
+        if remaining > 0: return False, remaining, False
+        if await self.given_today(guild_id, giver_id) >= DAILY_LIMIT: return False, 0.0, True
         now = time.time()
         await self.bot.db.db.execute("INSERT INTO respect_log (guild_id,giver_id,target_id,delta,created_at) VALUES (?,?,?,?,?)", (guild_id, giver_id, target_id, delta, now))
         await self.bot.db.db.execute("INSERT INTO respect_scores (guild_id,user_id,score,given,received) VALUES (?,?,0,0,0) ON CONFLICT(guild_id,user_id) DO NOTHING", (guild_id, target_id))
         await self.bot.db.db.execute("INSERT INTO respect_scores (guild_id,user_id,score,given,received) VALUES (?,?,0,0,0) ON CONFLICT(guild_id,user_id) DO NOTHING", (guild_id, giver_id))
         await self.bot.db.db.execute("UPDATE respect_scores SET score=score+?, received=received+1 WHERE guild_id=? AND user_id=?", (delta, guild_id, target_id))
         await self.bot.db.db.execute("UPDATE respect_scores SET given=given+1 WHERE guild_id=? AND user_id=?", (guild_id, giver_id))
-        await self.bot.db.db.commit(); return True, 0.0
+        await self.bot.db.db.commit(); return True, 0.0, False
     async def top_rows(self, guild_id, direction, limit=1000):
         order = "score DESC, received DESC" if direction == "top" else "score ASC, received DESC"
         cur = await self.bot.db.db.execute(f"SELECT user_id, score, given, received FROM respect_scores WHERE guild_id=? ORDER BY {order} LIMIT ?", (guild_id, limit))
         return await cur.fetchall()
     def build_board(self, guild, direction, page_items, page, total):
-        title = "Most respected" if direction == "top" else "Most disrespected"
+        title = "Most repped" if direction == "top" else "Least repped"
         lines = []
         start = (page - 1) * PAGE_SIZE
         for i, row in enumerate(page_items, start=start + 1):
             member = guild.get_member(int(row["user_id"])) if hasattr(guild, "get_member") else None
             name = member.mention if member else f"<@{int(row['user_id'])}>"
             lines.append(f"**{i}.** {name} — **{format_score(int(row['score']))}** ({int(row['received'])} votes)")
-        body = "\n".join(lines) if lines else "No votes yet. Try `+respect @someone`."
+        body = "\n".join(lines) if lines else "No rep yet. Try `+rep @someone`."
         body += f"\n\nPage {page}/{total}"
         return make_embed(title, body, color=COLOR)
     async def _resolve_target(self, guild, rest: str):
@@ -126,7 +205,6 @@ class Respect(commands.Cog):
             return member
         if rest.isdigit():
             return guild.get_member(int(rest))
-        # name / nickname lookup, case-insensitive
         lowered = rest.lstrip("@").lower()
         for member in guild.members:
             if member.name.lower() == lowered or (getattr(member, "display_name", "") or "").lower() == lowered:
@@ -135,54 +213,59 @@ class Respect(commands.Cog):
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.guild is None: return
-        parsed = parse_respect_command(message.content or "")
+        parsed = parse_rep_command(message.content or "")
         if parsed[0] is None: return
         delta, rest = parsed
         guild = message.guild
         target = await self._resolve_target(guild, rest or "")
         if target is None:
-            await message.channel.send(view=(make_embed("Who?", "Say `+respect @user` or `-respect @user`.", color=DANGER)).to_layout(), allowed_mentions=NO_MENTIONS); return
+            await message.channel.send(view=(make_embed("Who?", "Say `+rep @user` or `-rep @user`.", color=DANGER)).to_layout(), allowed_mentions=NO_MENTIONS); return
         if target.id == message.author.id:
-            await message.channel.send(view=(make_embed("Nice try", "You can't respect yourself.", color=DANGER)).to_layout(), allowed_mentions=NO_MENTIONS); return
+            await message.channel.send(view=(make_embed("Nice try", "You can't rep yourself.", color=DANGER)).to_layout(), allowed_mentions=NO_MENTIONS); return
         if target.bot:
-            await message.channel.send(view=(make_embed("Bots", "Bots don't need respect.", color=DANGER)).to_layout(), allowed_mentions=NO_MENTIONS); return
-        ok, remaining = await self.apply_vote(guild.id, message.author.id, target.id, delta)
+            await message.channel.send(view=(make_embed("Bots", "Bots don't need rep.", color=DANGER)).to_layout(), allowed_mentions=NO_MENTIONS); return
+        ok, remaining, daily = await self.apply_vote(guild.id, message.author.id, target.id, delta)
+        if daily:
+            await message.channel.send(view=(make_embed("Out of reps", f"You've used all **{DAILY_LIMIT}** reps for today. Come back tomorrow.", color=WARNING)).to_layout(), allowed_mentions=NO_MENTIONS); return
         if not ok:
             mins = int(remaining // 60); secs = int(remaining % 60)
-            await message.channel.send(view=(make_embed("Slow down", f"You already voted for {target.mention} recently. Try again in **{mins}m {secs}s**.", color=WARNING)).to_layout(), allowed_mentions=NO_MENTIONS); return
-        score = await self.get_score(guild.id, target.id)
-        verb = "respected" if delta > 0 else "disrespected"
-        await message.channel.send(view=(make_embed("Respect", f"{message.author.mention} {verb} {target.mention}.\nThey now have **{format_score(score['score'])}** respect.", color=SUCCESS if delta > 0 else WARNING)).to_layout(), allowed_mentions=NO_MENTIONS)
-    @commands.hybrid_group(name="respect", description="Respect scores: +respect / -respect, top and bottom.", invoke_without_command=True)
+            await message.channel.send(view=(make_embed("Slow down", f"You already gave rep to {target.mention} recently. Try again in **{mins}m {secs}s**.", color=WARNING)).to_layout(), allowed_mentions=NO_MENTIONS); return
+        # The "reps left" line speaks to the TARGET (how many more they can give today).
+        left = await self.reps_left(guild.id, target.id)
+        avatar_url = getattr(getattr(target, "display_avatar", None), "url", None)
+        card = build_rep_card(message.author.mention, avatar_url, delta, left)
+        view = build_rep_view(self, guild.id, message.author.id, target.id, card)
+        await message.channel.send(content=target.mention, view=view, allowed_mentions=SAFE_MENTIONS)
+    @commands.hybrid_group(name="rep", description="Rep scores: +rep / -rep, top and bottom.", invoke_without_command=True)
     @commands.guild_only()
     @app_commands.describe(member="Whose score to see (defaults to you).")
-    async def respect(self, ctx, member: discord.Member | None = None):
+    async def rep(self, ctx, member: discord.Member | None = None):
         assert ctx.guild
         target = member or ctx.author
         score = await self.get_score(ctx.guild.id, target.id)
-        await ctx.send(view=(make_embed("Respect", f"{target.mention} has **{format_score(score['score'])}** respect.\nGiven: **{score['given']}** · Received: **{score['received']}**\n\nVote with `+respect @user` or `-respect @user`.", color=COLOR)).to_layout(), allowed_mentions=NO_MENTIONS)
-    @respect.command(name="top", description="Most respected members.")
+        await ctx.send(view=(make_embed("Rep", f"{target.mention} has **{format_score(score['score'])}** rep.\nGiven: **{score['given']}** · Received: **{score['received']}**\n\nGive rep with `+rep @user` or `-rep @user`.", color=COLOR)).to_layout(), allowed_mentions=NO_MENTIONS)
+    @rep.command(name="top", description="Most repped members.")
     @commands.guild_only()
     @app_commands.describe(page="Page number.")
-    async def respect_top(self, ctx, page: int = 1):
+    async def rep_top(self, ctx, page: int = 1):
         assert ctx.guild
         await self._board(ctx, "top", page)
-    @respect.command(name="bottom", description="Most disrespected members.")
+    @rep.command(name="bottom", description="Least repped members.")
     @commands.guild_only()
     @app_commands.describe(page="Page number.")
-    async def respect_bottom(self, ctx, page: int = 1):
+    async def rep_bottom(self, ctx, page: int = 1):
         assert ctx.guild
         await self._board(ctx, "bottom", page)
-    @respect.command(name="leaderboard", description="Most respected members (same as top).")
+    @rep.command(name="leaderboard", description="Most repped members (same as top).")
     @commands.guild_only()
     @app_commands.describe(page="Page number.")
-    async def respect_leaderboard(self, ctx, page: int = 1):
+    async def rep_leaderboard(self, ctx, page: int = 1):
         assert ctx.guild
         await self._board(ctx, "top", page)
-    @respect.command(name="disrespected", description="Most disrespected members (same as bottom).")
+    @rep.command(name="disrespected", description="Least repped members (same as bottom).")
     @commands.guild_only()
     @app_commands.describe(page="Page number.")
-    async def respect_disrespected(self, ctx, page: int = 1):
+    async def rep_disrespected(self, ctx, page: int = 1):
         assert ctx.guild
         await self._board(ctx, "bottom", page)
     async def _board(self, ctx, direction, page):
@@ -190,7 +273,10 @@ class Respect(commands.Cog):
         rows = await self.top_rows(ctx.guild.id, direction, 1000)
         page_items, total, clamped = paginate(rows, page)
         embed = self.build_board(ctx.guild, direction, page_items, clamped, total)
-        view = RespectPageView(self, ctx.guild, direction=direction, page=clamped, invoker_id=ctx.author.id) if total > 1 else None
+        view = RepPageView(self, ctx.guild, direction=direction, page=clamped, invoker_id=ctx.author.id) if total > 1 else None
         await ctx.send(view=embed.to_layout(), allowed_mentions=NO_MENTIONS)
 
-async def setup(bot): await bot.add_cog(Respect(bot))
+# Old class name kept as an alias.
+Respect = Rep
+
+async def setup(bot): await bot.add_cog(Rep(bot))
