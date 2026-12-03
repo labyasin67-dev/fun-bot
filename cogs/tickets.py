@@ -92,7 +92,9 @@ CREATE TABLE IF NOT EXISTS ticket_messages (
     message_id INTEGER,
     author_id INTEGER,
     author_name TEXT,
+    author_avatar TEXT,
     is_bot INTEGER NOT NULL DEFAULT 0,
+    kind TEXT NOT NULL DEFAULT 'message',
     content TEXT,
     attachments TEXT,
     created_at REAL NOT NULL,
@@ -168,7 +170,16 @@ class TicketStore:
 
     async def setup(self) -> None:
         await self.conn.executescript(SCHEMA)
+        await self._migrate_ticket_messages()
         await self.conn.commit()
+
+    async def _migrate_ticket_messages(self) -> None:
+        cur = await self.conn.execute("PRAGMA table_info(ticket_messages)")
+        cols = {row[1] for row in await cur.fetchall()}
+        if "kind" not in cols:
+            await self.conn.execute("ALTER TABLE ticket_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'message'")
+        if "author_avatar" not in cols:
+            await self.conn.execute("ALTER TABLE ticket_messages ADD COLUMN author_avatar TEXT")
 
     # settings
     async def get_settings(self, guild_id: int) -> dict:
@@ -359,11 +370,12 @@ class TicketStore:
     async def add_message(
         self, ticket_id: int, *, message_id: int | None, author_id: int | None, author_name: str | None,
         is_bot: bool, content: str | None, attachments: str | None, created_at: float,
+        kind: str = "message", author_avatar: str | None = None,
     ) -> None:
         await self.conn.execute(
-            "INSERT OR IGNORE INTO ticket_messages (ticket_id, message_id, author_id, author_name, is_bot, content, attachments, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (ticket_id, message_id, author_id, author_name, 1 if is_bot else 0, content, attachments, created_at),
+            "INSERT OR IGNORE INTO ticket_messages (ticket_id, message_id, author_id, author_name, author_avatar, is_bot, kind, content, attachments, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (ticket_id, message_id, author_id, author_name, author_avatar, 1 if is_bot else 0, kind or "message", content, attachments, created_at),
         )
         await self.conn.commit()
 
@@ -389,11 +401,38 @@ def transcript_text(ticket: dict, messages: list[dict]) -> str:
         text = m.get("content") or ""
         if m.get("attachments"):
             text = f"{text} [attachments: {m['attachments']}]".strip()
-        lines.append(f"[{format_ts(m.get('created_at'))}] {m.get('author_name') or m.get('author_id')}: {text}")
+        lines.append(f"[{format_ts(m.get('created_at'))}] {transcript_speaker(m)}: {text}")
     return "\n".join(lines)
 
 
-def is_ticket_staff(member: discord.Member, settings: dict, category: dict | None = None) -> bool:
+def transcript_speaker(m: dict) -> str:
+    """Label a stored ticket message. Discreet replies keep the staff name for staff-only views."""
+    name = m.get("author_name") or (str(m["author_id"]) if m.get("author_id") else "Unknown")
+    kind = str(m.get("kind") or "message")
+    if kind == "discreet":
+        return f"Discreet reply · {name} (staff only)"
+    if kind == "staff_reply":
+        return f"Staff reply · {name}"
+    return name
+
+
+BANG_RE = re.compile(r"^(r|h|claim|close)(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
+
+
+def parse_bang(content: str | None) -> tuple[str, str] | None:
+    """Parse !r / !h / !claim / !close. The bot prefix is '.', so these are not commands."""
+    text = str(content or "").strip()
+    if not text.startswith("!"):
+        return None
+    match = BANG_RE.match(text[1:])
+    if match is None:
+        return None
+    return match.group(1).lower(), (match.group(2) or "").strip()
+
+
+def is_ticket_staff(member: discord.Member, settings: dict, category: dict | None = None, owner_ids: set[int] | None = None) -> bool:
+    if owner_ids and int(member.id) in owner_ids:
+        return True
     perms = member.guild_permissions
     if perms.administrator or perms.manage_guild:
         return True
@@ -401,6 +440,17 @@ def is_ticket_staff(member: discord.Member, settings: dict, category: dict | Non
     if role_ids and any(r.id in role_ids for r in getattr(member, "roles", [])):
         return True
     return bool(perms.manage_messages or perms.kick_members or perms.moderate_members)
+
+
+def is_response_staff(member: discord.Member, settings: dict, category: dict | None = None, owner_ids: set[int] | None = None) -> bool:
+    """Staff who may use !r / !h / !claim / !close: category or default staff role, Manage Server, admins, bot owner."""
+    if owner_ids and int(member.id) in owner_ids:
+        return True
+    perms = member.guild_permissions
+    if perms.administrator or perms.manage_guild:
+        return True
+    role_ids = {int(x) for x in (_rget(category, "staff_role_id"), settings.get("staff_role_id")) if x}
+    return bool(role_ids and any(r.id in role_ids for r in getattr(member, "roles", [])))
 
 
 # ---------------------------------------------------------------- components
@@ -738,15 +788,107 @@ class Tickets(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
-        if message.guild is None or message.channel.id not in self._open_channels:
+        if message.guild is None or message.author.bot or message.channel.id not in self._open_channels:
             return
         ticket = await self.store.ticket_for_channel(message.channel.id)
         if ticket is None or ticket["status"] not in OPEN_STATUSES:
+            return
+        parsed = parse_bang(message.content)
+        if parsed is not None:
+            try:
+                await self.handle_bang(message, ticket, parsed[0], parsed[1])
+            except Exception:
+                log.exception("Could not handle ticket staff command")
             return
         try:
             await self._record(int(ticket["id"]), message)
         except Exception:
             log.exception("Could not record ticket message")
+
+    async def handle_bang(self, message: discord.Message, ticket: dict, action: str, body: str) -> None:
+        guild = message.guild
+        assert guild
+        member = message.author if isinstance(message.author, discord.Member) else guild.get_member(message.author.id)
+        if member is None:
+            return
+        settings = await self.store.get_settings(guild.id)
+        category = await self.store.get_category(guild.id, int(ticket["category_id"])) if ticket.get("category_id") else None
+        if not is_response_staff(member, settings, category, self._owner_ids()):
+            await self._try_delete(message)
+            await self._brief(message.channel, "Only staff can use `!r`, `!h`, `!claim` and `!close` in a ticket.")
+            return
+        if action in {"r", "h"}:
+            await self.post_staff_reply(message, ticket, body, discreet=(action == "h"))
+            return
+        await self._try_delete(message)
+        if action == "claim":
+            err = await self.claim_ticket(guild, int(ticket["id"]), member)
+            if err:
+                await self._brief(message.channel, err)
+            return
+        if action == "close":
+            err = await self.close_ticket(guild, int(ticket["id"]), member, reason=body or None)
+            if err:
+                await self._brief(message.channel, err)
+
+    async def post_staff_reply(self, message: discord.Message, ticket: dict, body: str, *, discreet: bool) -> None:
+        guild = message.guild
+        assert guild
+        files: list[discord.File] = []
+        names: list[str] = []
+        for att in message.attachments[:10]:
+            names.append(att.filename)
+            try:
+                files.append(await att.to_file())
+            except (discord.HTTPException, OSError):
+                pass
+        if not body and not files:
+            await self._brief(message.channel, "Use `!r <message>` to reply, or `!h <message>` for a discreet reply. You can also attach files.")
+            return
+        member = message.author
+        staff_name = getattr(member, "display_name", None) or getattr(member, "name", None) or str(member)
+        if discreet:
+            icon = str(guild.icon.url) if getattr(guild, "icon", None) else None
+            card = make_embed("Staff reply", body or None, color=COLOR)
+            card.set_author(name="Staff", icon_url=icon)
+            card.set_footer(text=guild.name)
+        else:
+            avatar = str(getattr(getattr(member, "display_avatar", None), "url", None) or "") or None
+            card = make_embed("Staff reply", body or None, color=COLOR)
+            card.set_author(name=staff_name, icon_url=avatar)
+        kwargs: dict[str, Any] = {"view": card.to_layout(), "allowed_mentions": NO_MENTIONS}
+        if files:
+            kwargs["files"] = files
+        try:
+            posted = await message.channel.send(**kwargs)
+        except discord.HTTPException:
+            await self._brief(message.channel, "I couldn't post that reply. Check that I can send messages and attach files here.")
+            return
+        await self._try_delete(message)
+        kind = "discreet" if discreet else "staff_reply"
+        await self.store.add_message(
+            int(ticket["id"]), message_id=getattr(posted, "id", None), author_id=member.id,
+            author_name=staff_name, is_bot=False, content=body or None,
+            attachments=", ".join(names) or None, created_at=time.time(), kind=kind,
+            author_avatar=str(getattr(getattr(member, "display_avatar", None), "url", None) or "") or None,
+        )
+
+    async def _try_delete(self, message: discord.Message) -> None:
+        try:
+            await message.delete()
+        except discord.HTTPException:
+            pass
+
+    async def _brief(self, channel: Any, text: str, seconds: float = 6) -> None:
+        try:
+            notice = await channel.send(view=text_layout(text), allowed_mentions=NO_MENTIONS)
+        except discord.HTTPException:
+            return
+        self.bot.loop.create_task(self._delete_later(notice, seconds))
+
+    async def _delete_later(self, message: discord.Message, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+        await self._try_delete(message)
 
     async def claim_ticket(self, guild: discord.Guild, ticket_id: int, actor: discord.abc.User) -> str | None:
         ticket = await self.store.get_ticket(guild.id, ticket_id)
@@ -942,6 +1084,7 @@ class Tickets(commands.Cog):
         await self._reply(
             ctx, "Tickets",
             f"Open one with `.ticket open <category> [subject]` or `/ticket open`.\n**Categories:** {names}\n"
+            "Staff, inside a ticket: `!r <message>` to reply, `!h <message>` for a discreet reply, `!claim`, `!close [reason]`.\n"
             "Staff: `.ticket claim`, `.ticket close [reason]`, `.ticket add @member`, `.ticket remove @member`, `.ticket list`.\n"
             "Admins: `.ticket panel #channel`, `.ticket category add|rename|remove|list`, or the website → Moderation → Tickets.",
         )

@@ -113,11 +113,13 @@ HELP_SECTIONS = [
     (
         "Tickets",
         "• `.ticket open <category> [subject]` — open a private ticket (Report, Premium Help, General Help…)\n"
-        "• `.ticket claim` / `.ticket close [reason]` — staff, inside the ticket\n"
+        "• `.ticket claim` / `.ticket close [reason]`, or `!claim` / `!close [reason]` inside the ticket\n"
+        "• `!r <message>` — staff reply in the ticket (shows your name and avatar)\n"
+        "• `!h <message>` — discreet staff reply (shows only “Staff” and the server name)\n"
         "• `.ticket add @member` / `.ticket remove @member` / `.ticket list`\n"
         "• `.ticket panel #channel` — post the pick-a-category menu (manage server)\n"
         "• `.ticket category add|rename|remove|list` — (manage server)\n"
-        "Each ticket gets a unique ID like MEOW-0001. Transcripts are on the website under Moderation → Tickets.",
+        "Each ticket gets a unique ID like MEOW-0001. Transcripts are on the website under Moderation → Tickets. Only staff can use !r, !h, !claim and !close.",
     ),
     (
         "Premium",

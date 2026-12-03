@@ -56,6 +56,11 @@ TICKETS_CSS = """
 .tk-msg .when{font-size:11px;color:hsl(var(--muted-foreground));margin-left:6px}
 .tk-msg .body{white-space:pre-wrap;word-break:break-word;color:hsl(var(--foreground)/.92)}
 .tk-msg.bot .who{color:#7dd3fc}
+.tk-msg.staff .who{color:#7dd3fc}
+.tk-msg.discreet .who{color:#c4b5fd}
+.tk-kind{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;font-size:10px;font-weight:600;border:1px solid hsl(var(--border));vertical-align:middle}
+.tk-kind.staff{color:#7dd3fc;border-color:rgba(125,211,252,.35)}
+.tk-kind.discreet{color:#c4b5fd;border-color:rgba(196,181,253,.35)}
 .tk-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .tk-cat{border:1px solid hsl(var(--border));border-radius:12px;margin-top:8px}
 .tk-cat>summary{display:flex;align-items:center;gap:10px;padding:10px 14px;cursor:pointer;list-style:none}
@@ -157,6 +162,23 @@ def ticket_rows(gid: int, tab: str, rows: list[dict], cats: list[dict], cat_id: 
     return Div(filt, Div(*items, cls="tk-list"))
 
 
+
+def _transcript_msg(m: dict) -> Any:
+    kind = str(m.get("kind") or "message")
+    name = m.get("author_name") or str(m.get("author_id") or "")
+    if kind == "discreet":
+        who, chip, cls = name, "Discreet", "tk-msg discreet"
+    elif kind == "staff_reply":
+        who, chip, cls = name, "Staff reply", "tk-msg staff"
+    else:
+        who, chip, cls = name, None, ("tk-msg bot" if m.get("is_bot") else "tk-msg")
+    return Div(
+        Div(Span(who, cls="who"), Span(chip, cls=f"tk-kind {kind}") if chip else None, Span(format_ts(m.get("created_at")), cls="when")),
+        Div((m.get("content") or "") + (f"  📎 {m['attachments']}" if m.get("attachments") else ""), cls="body"),
+        cls=cls,
+    )
+
+
 def ticket_detail(gid: int, tab: str, t: dict, messages: list[dict], csrf: str) -> Any:
     status = t["status"]
     facts = [
@@ -170,12 +192,7 @@ def ticket_detail(gid: int, tab: str, t: dict, messages: list[dict], csrf: str) 
         facts.append(Div(Span("Closed"), f"{format_ts(t.get('closed_at'))} · {t.get('closed_by_name') or '—'}"))
         if t.get("close_reason"):
             facts.append(Div(Span("Reason"), t["close_reason"]))
-    chat = [
-        Div(Div(Span(m.get("author_name") or str(m.get("author_id") or ""), cls="who"), Span(format_ts(m.get("created_at")), cls="when")),
-            Div((m.get("content") or "") + (f"  📎 {m['attachments']}" if m.get("attachments") else ""), cls="body"),
-            cls="tk-msg bot" if m.get("is_bot") else "tk-msg")
-        for m in messages
-    ]
+    chat = [_transcript_msg(m) for m in messages]
     action = None
     if status != "closed":
         action = Form(
@@ -291,8 +308,8 @@ def setup_panel(gid: int, d: dict, csrf: str) -> Any:
     )
     help_ = Card(
         H3("In Discord", cls="cm-title"),
-        Div(*[Code(c) for c in (".ticket open <category> [subject]", ".ticket claim", ".ticket close [reason]", ".ticket add @member", ".ticket list", ".ticket panel #channel")], cls="tk-cmds"),
-        P("Slash versions work too (/ticket …). .report still works for flagging a single message or member.", cls="cm-hint"),
+        Div(*[Code(c) for c in (".ticket open <category> [subject]", "!r <message>", "!h <message>", "!claim", "!close [reason]", ".ticket add @member", ".ticket list", ".ticket panel #channel")], cls="tk-cmds"),
+        P("Slash versions of the .ticket commands work too. !r, !h, !claim and !close only work for staff, inside a ticket. .report still works for flagging a single message or member.", cls="cm-hint"),
         cls="card cm-card",
     )
     return Div(general, categories, panel, help_, cls="coupons-x")
