@@ -125,8 +125,8 @@ HELP_SECTIONS = [
     ),
     (
         "Creator Integration",
-        "Post new uploads in a channel, with an optional @everyone, @here or role ping. Needs Manage Server. Platforms: YouTube, Twitch, TikTok, Dailymotion, Spotify, Google News.\n"
-        "• `.creator <platform> add <link or @handle or query> #channel [everyone|here|@role|none]` — e.g. `.creator twitch add twitch.tv/shroud #streams`\n"
+        "Post new uploads in a channel, with an optional @everyone, @here or role ping. Needs Manage Server. Platforms: YouTube, TikTok, Dailymotion, Spotify, Google News.\n"
+        "• `.creator <platform> add <link or @handle or query> #channel [everyone|here|@role|none]` — e.g. `.creator tiktok add tiktok.com/@name #posts`\n"
         "• `.creator <platform> list` / `.creator <platform> remove <link or #number>` / `.creator <platform> test <link or #number>`\n"
         "• `.creator add <link> #channel` — YouTube, or auto-detected from the link\n"
         "• `.creator list` / `.creator remove <link or #number>`\n"
