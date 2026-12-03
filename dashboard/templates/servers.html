@@ -6,6 +6,7 @@
 {% if not bot_ready %}
   <p class="muted">The bot is still starting, so membership may be incomplete for a moment.</p>
 {% endif %}
+{{ ui.server_picker(servers) }}
 <div class="server-list">
   {% for s in servers %}
     <div class="server">
@@ -18,9 +19,9 @@
         </span>
       </div>
       {% if s.present %}
-        <a class="uk-btn uk-btn-primary btn" href="/servers/{{ s.id }}">Manage</a>
+        <a class="uk-btn uk-btn-primary uk-btn-sm btn server-go" href="/servers/{{ s.id }}">Manage</a>
       {% else %}
-        <a class="uk-btn uk-btn-primary btn green" href="{{ s.invite }}" target="_blank" rel="noopener">Invite</a>
+        <a class="uk-btn uk-btn-primary uk-btn-sm btn green server-go" href="{{ s.invite }}" target="_blank" rel="noopener">Invite</a>
       {% endif %}
     </div>
   {% else %}
