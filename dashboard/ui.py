@@ -32,6 +32,7 @@ from fasthtml.common import (
     Ul,
     Select,
     Option,
+    Optgroup,
     Table,
     Thead,
     Tbody,
@@ -56,11 +57,12 @@ from monsterui.all import (
     NavContainer,
     NavHeaderLi,
     NavT,
+    Switch,
     Theme,
     UkIcon,
 )
 
-CSS_VERSION = "fh5"
+CSS_VERSION = "fh6"
 
 # (group, [(active key, label, path under /servers/{id})])
 NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
@@ -97,6 +99,7 @@ NAV_ICONS = {
     "channels": "hash",
     "youtube": "youtube",
     "integrations": "youtube",
+    "twitch": "twitch",
     "billing": "credit-card",
     "admin": "settings",
     "servers": "arrow-left",
@@ -636,6 +639,139 @@ def coupon_manager(promos: list[dict], csrf_token: str = "", stripe_ready: bool 
     )
 
 
+def creator_menu(guild_id: int, active: str, show_youtube: bool = True) -> Markup:
+    """Section menu on the Creator Integration page: YouTube alerts / Twitch alerts."""
+    base = f"/servers/{guild_id}/integrations"
+    items = []
+    if show_youtube:
+        items.append(Li(A(UkIcon("youtube", height=16, width=16, cls="nav-icon"), Span("YouTube alerts"), href=base), cls="uk-active" if active == "youtube" else ""))
+    items.append(Li(A(UkIcon("twitch", height=16, width=16, cls="nav-icon"), Span("Twitch alerts"), href=base + "?tab=twitch"), cls="uk-active" if active == "twitch" else ""))
+    return _html(
+        Div(
+            Details(
+                Summary(
+                    Span("Menu", cls="mnav-label"),
+                    Span("Twitch alerts" if active == "twitch" else "YouTube alerts", cls="mnav-current"),
+                    UkIcon("chevron-down", height=16, width=16, cls="mnav-chev"),
+                ),
+                Nav(NavContainer(*items, cls=(NavT.secondary, "site-nav")), cls="mnav-body", aria_label="Creator Integration sections"),
+                cls="mnav",
+            ),
+            cls="cr-menu",
+        )
+    )
+
+
+def _ping_label(s: dict) -> str:
+    return {"none": "No mention", "everyone": "@everyone", "here": "@here", "role": s.get("role_name") or "A role"}.get(s["ping_type"], "No mention")
+
+
+def twitch_panel(d: dict) -> Markup:
+    """Member page (link / edit / remove your own Twitch channel) plus an admin section."""
+    gid = d["guild_id"]
+    action = f"/servers/{gid}/twitch"
+    csrf = Input(type="hidden", name="csrf_token", value=d["csrf_token"])
+    field = lambda label, control, hint=None: Div(  # noqa: E731
+        Span(label, cls="cm-label"), control, Span(hint, cls="cm-hint") if hint else None, cls="cm-field"
+    )
+    mine = d.get("mine")
+    blocks: list[Any] = [P(f"Get a live alert in {d['guild_name']} when you go on stream. Link your own Twitch channel by username or link.", cls="lede")]
+    if not d["configured"]:
+        blocks.append(Alert("Twitch isn't connected on this bot yet. You can still link your channel; alerts start once the owner adds Twitch credentials.", cls=AlertT.warning))
+
+    # -- member: my channel
+    link_form = Form(
+        csrf,
+        Input(type="hidden", name="action", value="link"),
+        field(
+            "Twitch username or link",
+            Input(name="channel", required=True, value=(mine or {}).get("login") or None, placeholder="name or https://twitch.tv/name", cls="uk-input"),
+            "Your own channel only. Linking a new one replaces the old one.",
+        ),
+        Div(Button("Save channel" if mine else "Link channel", type="submit", cls=(ButtonT.primary, "cm-btn")), cls="cm-actions"),
+        method="post", action=action, cls="cm-form",
+    )
+    mine_children: list[Any] = [H3("Your channel", cls="cm-title")]
+    if mine:
+        status = Label("Live now", cls=(LabelT.primary,)) if mine["live"] else Span("Offline", cls="muted")
+        mine_children.append(
+            Div(A(Strong(mine["display_name"]), href=mine["url"], target="_blank", rel="noopener"), Span(" · ", cls="muted"), status, cls="tw-row")
+        )
+        mine_children.append(
+            Form(
+                csrf,
+                Input(type="hidden", name="action", value="end_update"),
+                Div(
+                    Div(Span("Update my alert when the stream ends", cls="cm-label"),
+                        Span("On: the live post switches to a “stream ended” summary. Off: it stays as it was.", cls="cm-hint")),
+                    Switch(name="end_update", value="1", checked=bool(mine["end_update"]), onchange="this.form.submit()", aria_label="Stream ended update"),
+                    cls="tw-switch",
+                ),
+                Div(Button("Save", type="submit", cls=(ButtonT.secondary, ButtonT.sm)), cls="tw-nojs"),
+                method="post", action=action, cls="cm-form",
+            )
+        )
+    mine_children.append(link_form)
+    if mine:
+        mine_children.append(
+            Form(csrf, Input(type="hidden", name="action", value="unlink"), Button("Remove my link", type="submit", cls=(ButtonT.destructive, ButtonT.sm)),
+                 method="post", action=action, cls="cm-actions")
+        )
+    blocks.append(Card(*mine_children, cls="card cm-card"))
+
+    # -- admin
+    if d.get("is_admin"):
+        s = d["settings"]
+        default_label = f"Default: #{d['default_channel']}" if d.get("default_channel") else "Default: creator integration channel (none found)"
+        groups = []
+        for label, chans in d["channels"]:
+            groups.append(Optgroup(*[Option(f"#{name}", value=str(cid), selected=(s["channel_id"] == cid)) for cid, name in chans], label=label))
+        ping_opts = [
+            Option("No mention", value="none", selected=s["ping_type"] == "none"),
+            Option("@everyone", value="everyone", selected=s["ping_type"] == "everyone"),
+            Option("@here", value="here", selected=s["ping_type"] == "here"),
+            Option("A role…", value="role", selected=s["ping_type"] == "role"),
+        ]
+        role_opts = [Option("Choose a role", value="")] + [Option(f"@{name}", value=str(rid), selected=s["ping_role_id"] == rid) for rid, name in d["roles"]]
+        settings_form = Form(
+            csrf,
+            Input(type="hidden", name="action", value="settings"),
+            Grid(
+                field("Alert channel", Select(Option(default_label, value="", selected=not s["channel_id"]), *groups, name="channel_id", cls="uk-select")),
+                field("Mention", Select(*ping_opts, name="ping_type", cls="uk-select"), "@everyone and @here need the Mention Everyone permission in the channel."),
+                field("Role", Select(*role_opts, name="ping_role", cls="uk-select"), "Only used when Mention is “A role…”"),
+                cols_sm=1, cols_md=3, cols_lg=3, cols_xl=3, gap=3,
+            ),
+            field("Alert message", Input(name="message", value=s.get("message") or None, placeholder="{ping} **{name}** is live on Twitch!", maxlength="1000", cls="uk-input"),
+                  "Placeholders: {name} {title} {game} {url} {ping}. Leave empty for the default."),
+            Div(
+                Span(Switch(name="enabled", value="1", checked=bool(s["enabled"]), aria_label="Alerts enabled"), Span(" Alerts on", cls="cm-label"), cls="tw-inline"),
+                Button("Save settings", type="submit", cls=(ButtonT.primary, "cm-btn")),
+                cls="cm-actions tw-actions",
+            ),
+            method="post", action=action, cls="cm-form",
+        )
+        warn = [Alert("⚠️ " + w, cls=AlertT.warning) for w in d.get("warnings", [])]
+        blocks.append(Card(H3("Server settings", cls="cm-title"), P(f"Admin · currently: {_ping_label(s)}", cls="muted"), *warn, settings_form, cls="card cm-card"))
+        if d["links"]:
+            rows = [
+                Tr(
+                    Td(r["member"]),
+                    Td(A(r["display_name"], href=r["url"], target="_blank", rel="noopener")),
+                    Td(Label("Live", cls=(LabelT.primary,)) if r["live"] else Span("Offline", cls="muted")),
+                    Td("On" if r["end_update"] else "Off"),
+                    Td(Form(csrf, Input(type="hidden", name="action", value="admin_remove"), Input(type="hidden", name="user_id", value=str(r["user_id"])),
+                            Button("Remove", type="submit", cls=(ButtonT.destructive, ButtonT.sm)), method="post", action=action)),
+                )
+                for r in d["links"]
+            ]
+            listing: Any = Div(Table(Thead(Tr(Th("Member"), Th("Twitch"), Th("Status"), Th("End update"), Th(""))), Tbody(*rows), cls="uk-table uk-table-divider cm-table"), cls="table-wrap")
+        else:
+            listing = P("Nobody has linked a channel yet.", cls="muted")
+        blocks.append(Card(H3("Linked members", cls="cm-title"), listing, cls="card cm-card"))
+    return _html(Div(*blocks, cls="coupons-x"))
+
+
 class _UI:
     """Namespace exposed to Jinja as `ui`."""
 
@@ -654,6 +790,8 @@ class _UI:
     pricing = staticmethod(pricing)
     contact_form = staticmethod(contact_form)
     coupon_manager = staticmethod(coupon_manager)
+    creator_menu = staticmethod(creator_menu)
+    twitch_panel = staticmethod(twitch_panel)
 
 
 def install(env: Any) -> None:

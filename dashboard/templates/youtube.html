@@ -4,6 +4,8 @@
 <div class="page-head">{{ ui.cat_icon('youtube') }}<div><h1 class="page-title">Creator Integration</h1>
 <p class="lede">Post new uploads from YouTube, Twitch, TikTok, Dailymotion, Spotify or Google News in a channel, with an optional @everyone, @here or role ping. Schedule videos and play them as embeds.</p></div></div>
 
+{{ ui.creator_menu(guild.id, 'youtube') }}
+
 {% include "creator_panel.html" %}
 
 {% endblock %}
