@@ -212,6 +212,36 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.cog.remove_alert(1, 1))
         self.assertEqual(await self.cog._seen(1), set())
 
+    async def test_legacy_twitch_kept_but_not_offered_or_polled(self):
+        with self.assertRaises(ca.CreatorError) as err:
+            await self.cog.add_alert(self.g1, "https://twitch.tv/shroud", self.ch1, platform="twitch")
+        self.assertIn("/twitch link", str(err.exception))
+        await self.db.db.execute(
+            """INSERT INTO creator_alerts
+               (guild_id, num, platform, yt_channel_id, yt_name, discord_channel_id, ping_type, ping_role_id, message, enabled, created_at)
+               VALUES (1, 1, 'twitch', 'shroud', 'shroud', 111, 'everyone', NULL, NULL, 1, 0)"""
+        )
+        await self.db.db.commit()
+        row = await self.cog.get_alert(1, 1)
+        self.assertEqual((row["platform"], len(await self.cog.list_alerts(1))), ("twitch", 1))
+        with self.assertRaises(ca.CreatorError) as err:
+            await self.cog.send_test(self.g1, row)
+        self.assertIn("/twitch link", str(err.exception))
+        called: list[tuple[str, str]] = []
+        orig = self.cog.fetch_feed_for_platform
+
+        async def spy(plat, key):
+            called.append((plat, key))
+            return await orig(plat, key)
+
+        self.cog.fetch_feed_for_platform = spy  # type: ignore[method-assign]
+        await self.cog.add_alert(self.g1, CID, self.ch1)
+        await ca.CreatorAlerts.poll.coro(self.cog)
+        self.assertNotIn(("twitch", "shroud"), called)
+        self.assertIn(("youtube", CID), called)
+        self.assertEqual((await self.cog.get_alert(1, 1))["platform"], "twitch")
+        self.assertEqual(self.ch1.sent, [])  # existing youtube videos already marked; twitch never posted
+
     async def test_ping_parse(self):
         g = types.SimpleNamespace(get_role=lambda i: types.SimpleNamespace(id=i, is_default=lambda: False) if i == 7 * 10**16 else None, roles=[])
         P = ca.CreatorAlerts._parse_ping

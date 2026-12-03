@@ -33,6 +33,8 @@ async def creator_context(request: Request, guild: discord.Guild) -> dict:
         return {"creator_ready": False}
     cards = []
     for row in await cog.list_alerts(guild.id):
+        if _alert_platform(row) == "twitch":
+            continue
         channel = guild.get_channel(int(row["discord_channel_id"]))
         plat = _alert_platform(row)
         cards.append(
@@ -61,7 +63,7 @@ async def creator_context(request: Request, guild: discord.Guild) -> dict:
         "creator_roles": role_options,
         "creator_default_message": DEFAULT_MESSAGE,
         "creator_placeholders": PLACEHOLDERS,
-        "creator_platforms": [(p, PLATFORM_LABELS[p]) for p in ("youtube", "twitch", "tiktok", "dailymotion", "spotify", "google")],
+        "creator_platforms": [(p, PLATFORM_LABELS[p]) for p in ("youtube", "tiktok", "dailymotion", "spotify", "google")],
     }
 
 

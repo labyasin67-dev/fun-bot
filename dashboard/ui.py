@@ -248,7 +248,7 @@ def footer() -> Markup:
 
 FEATURES: tuple[tuple[str, str, str], ...] = (
     ("shield", "Moderation & Safety", "Mod log, warnings, alt detection, member reports and per-event audit logs sent to the channel you pick."),
-    ("integrations", "Creator Integration", "Post an alert the moment a YouTube, Twitch, TikTok, Dailymotion, Spotify or Google News channel posts, with your own message and @everyone, role or no ping."),
+    ("integrations", "Creator Integration", "Post an alert the moment a YouTube, TikTok, Dailymotion, Spotify or Google News channel posts, with your own message and @everyone, role or no ping. Members can also link their own Twitch channel for live alerts."),
     ("palette", "Roles", "Member-made custom roles with gradients, plus button self-roles for your community."),
     ("message-square", "Messages", "Welcome, leave and ban messages with placeholders, all edited from one screen."),
     ("gamepad-2", "Games & channels", "Games, counting and every assigned channel in one place, no slash commands needed."),
