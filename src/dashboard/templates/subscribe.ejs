@@ -1,0 +1,57 @@
+<% layout('./base') -%>
+<% body = `
+<div class="card">
+  <h1>Choose a server</h1>
+  <p class="lede">You're buying the <strong><%= planLabel %></strong> plan ($<%= price %> AUD). Pick a server you can manage that already has Meowchi Cafe in it.</p>
+  <% if (trialAvailable) { %><p class="faint"><strong><%= trialDays %>-day free trial available:</strong> tick the trial box below and your card is not charged until the trial ends.</p><% } %>
+  <p class="faint"><%= cancellationPolicy %></p>
+
+  <% if (servers && servers.length) { %>
+    <form method="POST" action="/subscribe/checkout">
+      <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+      <input type="hidden" name="plan" value="<%= plan %>">
+      <div style="margin-bottom:16px;">
+        <label style="display:block;margin-bottom:4px;">Server</label>
+        <select name="guild_id" style="width:100%;padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;" required>
+          <% servers.forEach(function(s) { %>
+            <option value="<%- s.id %>"><%- s.name %> (<%- s.id %>)</option>
+          <% }) %>
+        </select>
+      </div>
+      <% if (trialAvailable) { %>
+      <div style="margin-bottom:16px;">
+        <label><input type="checkbox" name="trial" value="1"<%= trialSelected ? ' checked' : '' %>> Start with a <%= trialDays %>-day free trial (card not charged until it ends)</label>
+      </div>
+      <% } %>
+      <div style="margin-bottom:16px;">
+        <label style="display:block;margin-bottom:4px;">Coupon code (optional)</label>
+        <input type="text" name="coupon_code" placeholder="Enter a promo code" style="width:100%;padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;">
+        <span class="faint">Coupons live in Stripe. You can also type a Stripe promo code on Stripe's checkout page.</span>
+      </div>
+      <button type="submit" class="btn"><%= plan === 'lifetime' ? 'Pay once with Stripe' : 'Continue to Stripe' %></button>
+    </form>
+    <form method="POST" action="/cart" style="margin-top:16px;">
+      <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+      <input type="hidden" name="action" value="add">
+      <input type="hidden" name="plan" value="<%= plan %>">
+      <div style="margin-bottom:16px;">
+        <label style="display:block;margin-bottom:4px;">Or add this server to your cart instead (see the order on our site first, then pay via Stripe)</label>
+        <select name="guild_id" style="width:100%;padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;" required>
+          <% servers.forEach(function(s) { %>
+            <option value="<%- s.id %>"><%- s.name %> (<%- s.id %>)</option>
+          <% }) %>
+        </select>
+      </div>
+      <% if (trialAvailable) { %>
+      <div style="margin-bottom:16px;">
+        <label><input type="checkbox" name="trial" value="1"<%= trialSelected ? ' checked' : '' %>> Start with a <%= trialDays %>-day free trial</label>
+      </div>
+      <% } %>
+      <button type="submit" class="btn btn-secondary" style="background:#2f3136;">Add to cart</button>
+      <a href="/cart" class="btn btn-secondary" style="background:#2f3136;margin-left:8px;">View cart</a>
+    </form>
+  <% } else { %>
+    <p class="faint">I don't see any servers where you have Administrator and the bot is already a member. Invite the bot first, then come back.</p>
+    <a href="<%= inviteUrl %>" class="btn">Invite Meowchi Cafe</a>
+  <% } %>
+` %>

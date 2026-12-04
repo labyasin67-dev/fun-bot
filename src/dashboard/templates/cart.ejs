@@ -1,0 +1,90 @@
+<% layout('./base') -%>
+<% body = `
+<div class="card">
+  <h1>Your cart</h1>
+  <p class="lede">See your order on our site first, then pay via Stripe. Checkout is one server at a time, because a subscription belongs to one server. After you pay, remove that item from your cart.</p>
+
+  <% if (cartItems && cartItems.length) { %>
+    <div class="card">
+      <table style="width:100%;border-collapse:collapse;margin-top:16px;">
+        <thead>
+          <tr>
+            <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Server</th>
+            <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Plan</th>
+            <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Price</th>
+            <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Trial</th>
+            <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% cartItems.forEach(function(item, idx) { %>
+            <tr style="border-bottom:1px solid #2f3136;">
+              <td style="padding:8px;"><%- item.guild_name || item.guild_id %> (<%- item.guild_id %>)</td>
+              <td style="padding:8px;"><%- item.plan_label %></td>
+              <td style="padding:8px;">$<%= (item.price_cents / 100).toFixed(2) %> <%- item.period_label %></td>
+              <td style="padding:8px;">
+                <% if (item.trial && item.trialAvailable) { %><strong>Yes — <%= trialDays %> days free</strong><% } else if (item.trialAvailable) { %>No<% } else { %>—<% } %>
+              </td>
+              <td style="padding:8px;">
+                <form method="POST" action="/cart/checkout" style="display:inline;margin:0;">
+                  <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+                  <input type="hidden" name="index" value="<%= idx %>">
+                  <button type="submit" class="btn btn-secondary" style="padding:6px 12px;font-size:0.875rem;">Pay via Stripe</button>
+                </form>
+                <form method="POST" action="/cart" style="display:inline;margin:0;">
+                  <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+                  <input type="hidden" name="action" value="remove">
+                  <input type="hidden" name="index" value="<%= idx %>">
+                  <button type="submit" class="btn btn-secondary" style="padding:6px 12px;font-size:0.875rem;background:#2f3136;">Remove</button>
+                </form>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+
+      <p style="margin-top:12px;"><strong>Subtotal:</strong> $<%= (cartTotals.subtotalCents / 100).toFixed(2) %></p>
+      <% if (cartCoupon) { %>
+        <p><strong>Coupon <%- cartCoupon.code %>:</strong> −$<%= (cartTotals.discountCents / 100).toFixed(2) %>
+          <form method="POST" action="/cart" style="display:inline;margin:0;">
+            <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+            <input type="hidden" name="action" value="remove_coupon">
+            <button type="submit" class="btn btn-secondary" style="padding:4px 10px;font-size:0.875rem;background:#2f3136;">Remove coupon</button>
+          </form>
+        </p>
+      <% } %>
+      <p><strong>Total:</strong> $<%= (cartTotals.totalCents / 100).toFixed(2) %> AUD</p>
+      <p class="faint">The coupon discount is applied again by Stripe at checkout, so what you see here is what Stripe charges.</p>
+
+      <form method="POST" action="/cart" style="margin-top:12px;">
+        <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+        <input type="hidden" name="action" value="clear">
+        <button type="submit" class="btn btn-secondary" style="padding:6px 12px;font-size:0.875rem;background:#2f3136;">Clear cart</button>
+      </form>
+    </div>
+  <% } else { %>
+    <div class="card">
+      <p class="faint">Your cart is empty. Pick a plan on the <a href="/pricing">pricing page</a> and add a server to your cart.</p>
+    </div>
+  <% } %>
+
+  <div class="card" style="margin-top:16px;">
+    <h2>Coupon code</h2>
+    <p class="faint">Coupons live in Stripe. Enter one here to see the discount before checkout — or type a Stripe promo code on Stripe's checkout page. Enter a promo code from the bot owner.</p>
+    <form method="POST" action="/cart">
+      <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+      <input type="hidden" name="action" value="coupon">
+      <div style="margin-bottom:8px;">
+        <label style="display:block;margin-bottom:4px;">Coupon code</label>
+        <input type="text" name="coupon_code" placeholder="Enter a promo code" style="width:100%;padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;" required>
+      </div>
+      <button type="submit" class="btn">Apply coupon</button>
+    </form>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2>7-day cancellation policy</h2>
+    <p class="faint"><%= cancellationPolicy %></p>
+    <p class="faint"><a href="/pricing">Back to pricing</a></p>
+  </div>
+` %>

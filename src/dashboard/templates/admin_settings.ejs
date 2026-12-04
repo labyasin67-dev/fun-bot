@@ -1,0 +1,148 @@
+<% layout('./base') -%>
+<% body = `
+<div class="card">
+  <h1>Admin settings</h1>
+  <p class="lede">Shared settings page for bot admins.</p>
+
+  <% if (!isOwner) { %>
+    <div style="background:#4c1d1d;color:#ed4245;padding:12px 16px;border-radius:8px;margin-bottom:16px;border:1px solid #7a2c2c;">
+      <p><strong>Limited access:</strong> You are an admin, not the bot owner. Some owner-only actions are hidden on this page.</p>
+    </div>
+  <% } %>
+
+  <div class="card" style="margin-top:16px;">
+    <h2>Servers</h2>
+    <table style="width:100%;border-collapse:collapse;">
+      <thead>
+        <tr>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Server</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">ID</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Status</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Renewal</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% servers.forEach(function(row) { %>
+          <tr style="border-bottom:1px solid #2f3136;">
+            <td style="padding:8px;"><%- row.name %></td>
+            <td style="padding:8px;color:#8e9297;font-size:0.875rem;"><%- row.id %></td>
+            <td style="padding:8px;"><span style="color:<%= row.access.allowed ? '#57f287' : '#ed4245' %>"><%= row.status %></span></td>
+            <td style="padding:8px;"><%= row.renewal %></td>
+          </tr>
+        <% }) %>
+        <% if (!servers || !servers.length) { %>
+          <tr><td colspan="4" style="padding:8px;color:#8e9297;text-align:center;">The bot is not in any servers yet.</td></tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+
+  <% if (isOwner) { %>
+    <div class="card" style="margin-top:16px;">
+      <h2>Grant Premium to a server</h2>
+      <form method="POST" style="display:flex;gap:8px;flex-wrap:wrap;">
+        <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+        <input type="hidden" name="action" value="grant_guild">
+        <div style="margin-bottom:8px;">
+          <label style="display:block;margin-bottom:4px;">Guild ID</label>
+          <input type="text" name="guild_id" inputmode="numeric" required style="padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;width:200px;">
+        </div>
+        <div style="margin-bottom:8px;">
+          <label style="display:block;margin-bottom:4px;">Until (leave blank for lifetime)</label>
+          <input type="date" name="until" style="padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;">
+        </div>
+        <div style="margin-bottom:8px;">
+          <label style="display:block;margin-bottom:4px;">Note</label>
+          <input type="text" name="note" placeholder="optional" style="padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;">
+        </div>
+        <button type="submit" class="btn">Grant</button>
+      </form>
+    </div>
+  <% } %>
+
+  <div class="card" style="margin-top:16px;">
+    <h2>Manual grants</h2>
+    <table style="width:100%;border-collapse:collapse;margin-top:8px;">
+      <thead>
+        <tr>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">ID</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Type</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Target</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Until</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Note</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;"></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% grants.forEach(function(g) { %>
+          <tr style="border-bottom:1px solid #2f3136;">
+            <td style="padding:8px;"><%= g.id %></td>
+            <td style="padding:8px;"><%= g.grant_type %></td>
+            <td style="padding:8px;"><%= g.grant_type === 'guild' ? 'guild ' + g.guild_id : 'user ' + g.user_id %></td>
+            <td style="padding:8px;"><%= g.expiresAt ? new Date(g.expiresAt * 1000).toLocaleDateString() : '—' %></td>
+            <td style="padding:8px;"><%= g.note || '—' %></td>
+            <% if (isOwner) { %>
+              <td style="padding:8px;">
+                <form method="POST" style="margin:0;display:inline;">
+                  <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+                  <input type="hidden" name="action" value="revoke">
+                  <input type="hidden" name="grant_id" value="<%= g.id %>">
+                  <button type="submit" class="btn btn-secondary" style="padding:4px 8px;font-size:0.875rem;background:#ed4245;">Revoke</button>
+                </form>
+              </td>
+            <% } else { %>
+              <td style="padding:8px;">—</td>
+            <% } %>
+          </tr>
+        <% }) %>
+        <% if (!grants || !grants.length) { %>
+          <tr><td colspan="6" style="padding:8px;color:#8e9297;text-align:center;">No active manual grants.</td></tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2>Active Stripe subscriptions & Lifetime purchases</h2>
+    <table style="width:100%;border-collapse:collapse;margin-top:8px;">
+      <thead>
+        <tr>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Guild</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Plan</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Status</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Renewal</th>
+          <th style="text-align:left;padding:8px;border-bottom:1px solid #2f3136;">Customer</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% stripeSubs.forEach(function(s) { %>
+          <tr style="border-bottom:1px solid #2f3136;">
+            <td style="padding:8px;"><%= s.guild_id %></td>
+            <td style="padding:8px;"><%= s.plan || '—' %></td>
+            <td style="padding:8px;"><%= s.status %></td>
+            <td style="padding:8px;"><%= s.currentPeriodEnd ? new Date(s.currentPeriodEnd * 1000).toLocaleDateString() : '—' %></td>
+            <td style="padding:8px;color:#8e9297;font-size:0.875rem;"><%= s.stripeCustomerId || '—' %></td>
+          </tr>
+        <% }) %>
+        <% if (!stripeSubs || !stripeSubs.length) { %>
+          <tr><td colspan="5" style="padding:8px;color:#8e9297;text-align:center;">No Stripe subscriptions stored.</td></tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2>Contact page</h2>
+    <p class="faint">This appears on the public Contact Us page (/contact). Use a line starting with # for a heading. Leave a blank line between paragraphs.</p>
+    <form method="POST" style="margin-top:16px;">
+      <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+      <input type="hidden" name="action" value="save_page">
+      <input type="hidden" name="page_key" value="contact">
+      <div style="margin-bottom:8px;">
+        <label style="display:block;margin-bottom:4px;">Contact Us (/contact)</label>
+        <textarea name="body" maxlength="20000" style="width:100%;padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;height:200px;"><%= contactBody || '' %></textarea>
+      </div>
+      <button type="submit" class="btn">Save contact page</button>
+    </form>
+  </div>
+` %>
