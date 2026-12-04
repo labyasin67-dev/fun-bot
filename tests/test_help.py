@@ -42,6 +42,8 @@ class HelpEmbedTests(unittest.TestCase):
         # Every original fun command is still listed
         for cmd in ("slap", "kiss", "bonk", "yeet", "yes", "airkiss", "thumbsup"):
             self.assertIn(f".{cmd}", joined)
+        self.assertIn(".quote", joined)
+        self.assertIn(".quote random", joined)
         self.assertTrue(any(n == "Fun" for n in names))
         self.assertTrue(any(n == "Roles" for n in names))
 

@@ -31,7 +31,11 @@ HELP_SECTIONS = [
         "• `.tod [@user]` / `/tod` — truth or dare\n"
         "• `.truth` / `.dare` — skip the choice and get a prompt\n"
         "• `.eightball` / `.8ball` — ask the 8-ball\n"
-        "• `.setcounting #channel` — set a counting channel (manage server)",
+        "• `.setcounting #channel` — set a counting channel (manage server)\n"
+        "• `.quote` / `/quote` — reply to a message, or `.quote <link or id>`, to save it\n"
+        "• Right-click a message → **Quote Message**\n"
+        "• `.quote random` / `.quote list [page] [@user]` / `.quote @user` / `.quote show <id>`\n"
+        "• `.quote delete <id>` — the saver, the original author, or a mod can delete one",
     ),
     (
         "Moderation",

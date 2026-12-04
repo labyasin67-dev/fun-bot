@@ -473,6 +473,27 @@ CREATE TABLE IF NOT EXISTS anonymous_reactions (
     added_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_anonymous_reactions_lookup ON anonymous_reactions(guild_id, channel_id, anon_message_id);
+
+CREATE TABLE IF NOT EXISTS quotes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    guild_quote_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    channel_id INTEGER NOT NULL,
+    author_id INTEGER NOT NULL,
+    author_name TEXT NOT NULL,
+    author_avatar TEXT,
+    content TEXT NOT NULL DEFAULT '',
+    attachment_url TEXT,
+    jump_url TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    saved_at REAL NOT NULL,
+    saved_by INTEGER NOT NULL,
+    UNIQUE(guild_id, guild_quote_id),
+    UNIQUE(guild_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_quotes_guild ON quotes(guild_id, guild_quote_id);
+CREATE INDEX IF NOT EXISTS idx_quotes_author ON quotes(guild_id, author_id);
 """
 
 FEATURE_SETTINGS_COLUMN = {
@@ -3051,3 +3072,143 @@ class Database:
             (guild_id, limit),
         )
         return await cur.fetchall()
+
+
+    # --- quotes ---
+
+    async def get_quote(self, guild_id: int, number: int) -> aiosqlite.Row | None:
+        cur = await self.db.execute(
+            "SELECT * FROM quotes WHERE guild_id = ? AND guild_quote_id = ?",
+            (guild_id, number),
+        )
+        return await cur.fetchone()
+
+    async def get_quote_by_message(self, guild_id: int, message_id: int) -> aiosqlite.Row | None:
+        cur = await self.db.execute(
+            "SELECT * FROM quotes WHERE guild_id = ? AND message_id = ?",
+            (guild_id, message_id),
+        )
+        return await cur.fetchone()
+
+    async def add_quote(
+        self,
+        *,
+        guild_id: int,
+        message_id: int,
+        channel_id: int,
+        author_id: int,
+        author_name: str,
+        author_avatar: str | None,
+        content: str,
+        attachment_url: str | None,
+        jump_url: str,
+        created_at: float,
+        saved_by: int,
+    ) -> tuple[aiosqlite.Row, bool]:
+        existing = await self.get_quote_by_message(guild_id, message_id)
+        if existing is not None:
+            return existing, False
+        saved_at = time.time()
+        content = (content or "")[:2000]
+        author_name = (author_name or "Unknown")[:100]
+        for _ in range(5):
+            cur = await self.db.execute(
+                "SELECT COALESCE(MAX(guild_quote_id), 0) + 1 AS n FROM quotes WHERE guild_id = ?",
+                (guild_id,),
+            )
+            row = await cur.fetchone()
+            number = int(row["n"]) if row else 1
+            try:
+                await self.db.execute(
+                    """
+                    INSERT INTO quotes (
+                        guild_id, guild_quote_id, message_id, channel_id,
+                        author_id, author_name, author_avatar, content,
+                        attachment_url, jump_url, created_at, saved_at, saved_by
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        guild_id, number, message_id, channel_id,
+                        author_id, author_name, author_avatar, content,
+                        attachment_url, jump_url, created_at, saved_at, saved_by,
+                    ),
+                )
+                await self.db.commit()
+            except aiosqlite.IntegrityError:
+                await self.db.rollback()
+                existing = await self.get_quote_by_message(guild_id, message_id)
+                if existing is not None:
+                    return existing, False
+                continue
+            saved = await self.get_quote(guild_id, number)
+            assert saved is not None
+            return saved, True
+        raise RuntimeError("Could not save quote")
+
+    async def count_quotes(self, guild_id: int, author_id: int | None = None) -> int:
+        if author_id is None:
+            cur = await self.db.execute(
+                "SELECT COUNT(*) AS n FROM quotes WHERE guild_id = ?",
+                (guild_id,),
+            )
+        else:
+            cur = await self.db.execute(
+                "SELECT COUNT(*) AS n FROM quotes WHERE guild_id = ? AND author_id = ?",
+                (guild_id, author_id),
+            )
+        row = await cur.fetchone()
+        return int(row["n"]) if row else 0
+
+    async def list_quotes(
+        self,
+        guild_id: int,
+        *,
+        author_id: int | None = None,
+        offset: int = 0,
+        limit: int = 8,
+    ) -> list[aiosqlite.Row]:
+        if author_id is None:
+            cur = await self.db.execute(
+                """
+                SELECT * FROM quotes
+                WHERE guild_id = ?
+                ORDER BY guild_quote_id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (guild_id, limit, offset),
+            )
+        else:
+            cur = await self.db.execute(
+                """
+                SELECT * FROM quotes
+                WHERE guild_id = ? AND author_id = ?
+                ORDER BY guild_quote_id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (guild_id, author_id, limit, offset),
+            )
+        return await cur.fetchall()
+
+    async def random_quote(self, guild_id: int, author_id: int | None = None) -> aiosqlite.Row | None:
+        if author_id is None:
+            cur = await self.db.execute(
+                "SELECT * FROM quotes WHERE guild_id = ? ORDER BY RANDOM() LIMIT 1",
+                (guild_id,),
+            )
+        else:
+            cur = await self.db.execute(
+                "SELECT * FROM quotes WHERE guild_id = ? AND author_id = ? ORDER BY RANDOM() LIMIT 1",
+                (guild_id, author_id),
+            )
+        return await cur.fetchone()
+
+    async def delete_quote(self, guild_id: int, number: int) -> aiosqlite.Row | None:
+        row = await self.get_quote(guild_id, number)
+        if row is None:
+            return None
+        await self.db.execute(
+            "DELETE FROM quotes WHERE guild_id = ? AND guild_quote_id = ?",
+            (guild_id, number),
+        )
+        await self.db.commit()
+        return row

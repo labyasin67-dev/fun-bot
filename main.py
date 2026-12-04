@@ -60,6 +60,7 @@ EXTENSIONS = (
     "cogs.packages",
     "cogs.permpanel",
     "cogs.premium",
+    "cogs.quotes",
     "cogs.reports",
     "cogs.roles",
     "cogs.tickets",
