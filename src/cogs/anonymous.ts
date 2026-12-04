@@ -20,7 +20,7 @@ export class Anonymous extends BaseCog {
         const hooks = await message.channel.fetchWebhooks()
         let hook = hooks.find((h: any) => h.user?.id === this.bot.user?.id && h.name?.startsWith("Meowchi Anon"))
         if (!hook) hook = await message.channel.createWebhook({ name: "Meowchi Anon" })
-        await hook.send({ content, username: name, avatarURL: avatarUrl, allowedMentions: { everyone: false, roles: false, users: true, repliedUser: false } })
+        await hook.send({ content, username: name, avatarURL: avatarUrl, allowedMentions: { everyone: false, roles: [], users: true, repliedUser: false } })
         await this.bot.db.logAnonMessage(message.guild.id, message.channel.id, Number(hook.id), message.author.id, anonNumber, message.content)
         await this.bot.db.markAnonPosted(message.guild.id, message.channel.id, message.author.id)
       } catch {}

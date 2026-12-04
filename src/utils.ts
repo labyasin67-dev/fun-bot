@@ -6,8 +6,8 @@ export const DANGER = 0xED4245
 export const WARNING = 0xFEE75C
 export const CREDIT = "Made by Whiskey/WarRaven"
 
-export const SAFE_MENTIONS = { everyone: false, roles: false, users: true, replied_user: false }
-export const NO_MENTIONS = { everyone: false, roles: false, users: false, replied_user: false }
+export const SAFE_MENTIONS = { everyone: false, roles: [], users: true, repliedUser: false }
+export const NO_MENTIONS = { everyone: false, roles: [], users: [], repliedUser: false }
 
 export function tighten_v2_text(text: string | null): string {
   if (text === null || text === undefined) return ""

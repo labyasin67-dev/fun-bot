@@ -1484,6 +1484,43 @@ export class Database {
     return res.rows.map((r: any) => ({ user_id: Number(r.user_id), effect: String(r.effect), expires_at: Number(r.expires_at) }))
   }
 
+  // --- respect scores ---
+
+  async getRespectScore(guildId: number, userId: number): Promise<{ score: number; given: number; received: number } | null> {
+    const res = await this.query("SELECT score, given, received FROM respect_scores WHERE guild_id = $1 AND user_id = $2", [guildId, userId])
+    if (!res.rows.length) return null
+    return { score: Number(res.rows[0].score), given: Number(res.rows[0].given), received: Number(res.rows[0].received) }
+  }
+
+  async upsertRespectScore(guildId: number, userId: number): Promise<void> {
+    await this.query("INSERT INTO respect_scores (guild_id, user_id, score, given, received) VALUES ($1, $2, 0, 0, 0) ON CONFLICT (guild_id, user_id) DO NOTHING", [guildId, userId])
+  }
+
+  async addRespectLog(guildId: number, giverId: number, targetId: number, delta: number, createdAt: number): Promise<void> {
+    await this.query("INSERT INTO respect_log (guild_id, giver_id, target_id, delta, created_at) VALUES ($1, $2, $3, $4, $5)", [guildId, giverId, targetId, delta, createdAt])
+  }
+
+  async updateRespectScore(guildId: number, userId: number, delta: number, field: "score" | "given" | "received"): Promise<void> {
+    await this.query(`UPDATE respect_scores SET ${field} = ${field} + $1 WHERE guild_id = $2 AND user_id = $3`, [delta, guildId, userId])
+  }
+
+  async getLastRespectVote(guildId: number, giverId: number, targetId: number): Promise<number | null> {
+    const res = await this.query("SELECT created_at FROM respect_log WHERE guild_id = $1 AND giver_id = $2 AND target_id = $3 ORDER BY created_at DESC LIMIT 1", [guildId, giverId, targetId])
+    if (!res.rows.length) return null
+    return Number(res.rows[0].created_at)
+  }
+
+  async countRespectToday(guildId: number, giverId: number, since: number): Promise<number> {
+    const res = await this.query("SELECT COUNT(*) AS n FROM respect_log WHERE guild_id = $1 AND giver_id = $2 AND created_at >= $3", [guildId, giverId, since])
+    return Number(res.rows[0].n)
+  }
+
+  async topRespect(guildId: number, direction: string, limit = 1000): Promise<any[]> {
+    const order = direction === "top" ? "score DESC, received DESC" : "score ASC, received DESC"
+    const res = await this.query(`SELECT user_id, score, given, received FROM respect_scores WHERE guild_id = $1 ORDER BY ${order} LIMIT $2`, [guildId, limit])
+    return res.rows
+  }
+
   // --- quotes ---
 
   async getQuote(guildId: number, number: number): Promise<DatabaseRow | null> {
@@ -2169,4 +2206,22 @@ CREATE TABLE IF NOT EXISTS quotes (
 );
 CREATE INDEX IF NOT EXISTS idx_quotes_guild ON quotes(guild_id, guild_quote_id);
 CREATE INDEX IF NOT EXISTS idx_quotes_author ON quotes(guild_id, author_id);
+
+CREATE TABLE IF NOT EXISTS respect_scores (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    given INTEGER NOT NULL DEFAULT 0,
+    received INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS respect_log (
+    id SERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    giver_id BIGINT NOT NULL,
+    target_id BIGINT NOT NULL,
+    delta INTEGER NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_respect_log_giver ON respect_log(guild_id, giver_id, target_id, created_at);
 `
