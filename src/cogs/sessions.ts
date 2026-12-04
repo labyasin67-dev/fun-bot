@@ -1,11 +1,47 @@
-import { V2Card, embed, COLOR, SUCCESS, DANGER, WARNING } from "../utils"
+import { V2Card, embed, COLOR, DANGER, SUCCESS, WARNING, textLayout } from "../utils"
+import { mergeCards, mergeCardAndView, mergeContentIntoLayout } from "./components_v2"
 
 export const DEFAULT_WIN_XP = 25
 
-export function truncateV2(text: string | null, limit: number): string {
-  if (!text) return ""
-  if (text.length <= limit) return text
-  return text.slice(0, Math.max(0, limit - 1)) + "\u2026"
+export function normalizeAnswer(text: string): string {
+  let t = text.normalize("NFKD")
+  t = t.replace(/[\u0300-\u036f]/g, "")
+  t = t.toLowerCase().trim()
+  t = t.replace(/[^\w\s]/g, " ")
+  t = t.replace(/\s+/g, " ").trim()
+  if (t.startsWith("the ")) t = t.slice(4)
+  return t
+}
+
+export function answersMatch(guess: string, answers: string[], opts?: { threshold?: number }): boolean {
+  const threshold = opts?.threshold ?? 0.8
+  const guessN = normalizeAnswer(guess)
+  if (!guessN) return false
+  for (const raw of answers) {
+    const name = normalizeAnswer(raw)
+    if (!name) continue
+    if (guessN === name) return true
+    const ratio = sequenceRatio(guessN, name)
+    if (ratio >= threshold) return true
+  }
+  return false
+}
+
+function sequenceRatio(a: string, b: string): number {
+  const m = a.length
+  const n = b.length
+  const dp: number[][] = []
+  for (let i = 0; i <= m; i++) dp[i] = [i]
+  for (let j = 0; j <= n; j++) dp[0][j] = j
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
+    }
+  }
+  const dist = dp[m][n]
+  const maxLen = Math.max(m, n)
+  return maxLen === 0 ? 1 : 1 - dist / maxLen
 }
 
 export class ChannelGame {
@@ -25,13 +61,9 @@ export class ChannelGame {
   constructor(bot: any, channel: any, hostId: number) {
     this.bot = bot
     this.channel = channel
-    this.channelId = getattr(channel, "id", 0)
+    this.channelId = (channel && channel.id) || 0
     this.hostId = hostId
     this.startedAt = Date.now()
-  }
-
-  getattr(obj: any, prop: string, def: any = undefined): any {
-    return obj?.[prop] ?? def
   }
 
   isStale(): boolean {
@@ -49,8 +81,9 @@ export class ChannelGame {
   async finish(result?: string): Promise<void> {
     this.finished = true
     this.bot.gameSessions.end(this.channelId)
-    if (this.task && typeof this.task.refresh !== "undefined") {
-      clearInterval(this.task as unknown as NodeJS.Timeout)
+    if (this.task) {
+      clearInterval(this.task as any)
+      this.task = null
     }
     if (this._cleaned) return
     this._cleaned = true
@@ -123,7 +156,7 @@ export async function awardXp(bot: any, user: any, channel: any, amount: number)
 
 export async function refuseIfBusy(ctx: any, bot: any): Promise<boolean> {
   const channel = ctx.channel
-  const channelId = getattr(ctx, "id", null) ?? getattr(channel, "id", null)
+  const channelId = (channel && channel.id) || null
   if (channelId == null) return false
   const existing = bot.gameSessions.get(channelId)
   if (existing == null) return false
@@ -140,25 +173,54 @@ export async function refuseIfBusy(ctx: any, bot: any): Promise<boolean> {
   return true
 }
 
-function getattr(obj: any, prop: string, def: any = undefined): any {
-  return obj?.[prop] ?? def
-}
-
 export function destUser(dest: any): any {
   return dest.interaction ? dest.interaction.user : dest.author
 }
 
-export async function endGameMessage(message: any, resultCard: V2Card, view?: any, v1 = false): Promise<void> {
+export async function endGameMessage(message: any, resultCard: V2Card, view?: any | null, opts?: { v1?: boolean }): Promise<void> {
   if (view) {
     try { await message.edit({ view }) } catch {}
   }
   try {
-    if (v1) {
-      await message.channel.send({ embeds: [resultCard.toEmbed()] })
-    } else {
-      await message.channel.send({ embeds: [resultCard.toEmbed()] })
-    }
+    await message.channel.send({ embeds: [resultCard.toEmbed()] })
   } catch {}
+}
+
+export function cleanSendKwargs(kwargs: any): any {
+  if (kwargs.file === null) delete kwargs.file
+  if (kwargs.files === null) delete kwargs.files
+  const attachments = kwargs.attachments
+  if (attachments === null) delete kwargs.attachments
+  else if (attachments !== undefined) kwargs.attachments = (attachments || []).filter((item: any) => item != null)
+  const embedVal = kwargs.embed
+  const embedsVal = kwargs.embeds
+  const contentVal = kwargs.content
+  const viewVal = kwargs.view
+  delete kwargs.embed
+  delete kwargs.embeds
+  delete kwargs.content
+  delete kwargs.view
+  if (embedVal != null || embedsVal != null) {
+    const card = embedsVal != null ? mergeCards(embedsVal) : embedVal
+    if (viewVal != null) {
+      const view = mergeCardAndView(card, viewVal)
+      kwargs.view = view
+    } else {
+      kwargs.view = card.toLayout ? card.toLayout() : card
+    }
+    if (contentVal != null) {
+      kwargs.view = mergeContentIntoLayout(contentVal, kwargs.view)
+    }
+  } else if (viewVal != null) {
+    if (contentVal != null) {
+      kwargs.view = mergeContentIntoLayout(contentVal, viewVal)
+    } else {
+      kwargs.view = viewVal
+    }
+  } else if (contentVal != null) {
+    kwargs.view = textLayout(String(contentVal))
+  }
+  return kwargs
 }
 
 export async function sendDest(dest: any, kwargs: any = {}): Promise<any> {
@@ -169,6 +231,11 @@ export async function sendDest(dest: any, kwargs: any = {}): Promise<any> {
     if (embedVal != null) kwargs.embed = embedVal.toEmbed ? embedVal.toEmbed() : embedVal
     const embedsVal = kwargs.embeds
     if (embedsVal != null) kwargs.embeds = embedsVal.map((e: any) => e.toEmbed ? e.toEmbed() : e)
+    for (const key of ["file", "files", "attachments"]) {
+      if (kwargs[key] === null) delete kwargs[key]
+    }
+  } else {
+    kwargs = cleanSendKwargs(kwargs)
   }
   const view = kwargs.view
   delete kwargs.view
@@ -177,13 +244,11 @@ export async function sendDest(dest: any, kwargs: any = {}): Promise<any> {
   const embeds = kwargs.embeds
   delete kwargs.embeds
   const sendKwargs = { ...kwargs }
-  if (view != null) sendKwargs.embeds = view ? [{ embeds: [view.toEmbed ? view.toEmbed() : view] }] : []
+  if (view != null) sendKwargs.embeds = [{ embeds: [view.toEmbed ? view.toEmbed() : view] }]
   if (embed != null) sendKwargs.embeds = [embed.toEmbed ? embed.toEmbed() : embed]
   if (embeds != null) sendKwargs.embeds = embeds.map((e: any) => e.toEmbed ? e.toEmbed() : e)
   if (dest.interaction) {
-    if (dest.responseDone) {
-      return await dest.followup.send(sendKwargs)
-    }
+    if (dest.responseDone) return await dest.followup.send(sendKwargs)
     await dest.response.sendMessage(sendKwargs)
     return await dest.originalResponse()
   }
@@ -205,7 +270,7 @@ export async function launchChannelGame(dest: any, bot: any, factory: any): Prom
   const channel = dest.channel
   const user = destUser(dest)
   const game = factory(bot, channel, user.id)
-  game.menuMessage = bot.gameSessions.takeMenu(getattr(channel, "id", 0))
+  game.menuMessage = bot.gameSessions.takeMenu((channel && channel.id) || 0)
   if (!bot.gameSessions.start(game)) {
     if (dest.interaction && !dest.responseDone) {
       await dest.response({ content: "There's already a game running in this channel.", ephemeral: true })

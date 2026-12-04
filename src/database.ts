@@ -84,11 +84,18 @@ export class Database {
     return row
   }
 
-  async addXp(guildId: number, userId: number, amount: number): Promise<[number, number]> {
+  async addXp(guildId: number, userId: number, amount: number, messageTs?: number): Promise<[number, number]> {
     await this.ensureMember(guildId, userId)
     const row = await this.getMember(guildId, userId)
     const old = Number(row?.xp ?? 0)
-    await this.query("UPDATE members SET xp = xp + $1 WHERE guild_id = $2 AND user_id = $3", [amount, guildId, userId])
+    if (messageTs !== undefined) {
+      await this.query(
+        "UPDATE members SET xp = xp + $1, last_message_xp = $2 WHERE guild_id = $3 AND user_id = $4",
+        [amount, messageTs / 1000, guildId, userId],
+      )
+    } else {
+      await this.query("UPDATE members SET xp = xp + $1 WHERE guild_id = $2 AND user_id = $3", [amount, guildId, userId])
+    }
     return [old, old + amount]
   }
 
@@ -510,6 +517,15 @@ export class Database {
     return res.rows[0] ?? null
   }
 
+  async logAnonReaction(guildId: number, channelId: number, anonMessageId: number, realUserId: number, reaction: string): Promise<void> {
+    if (!anonMessageId) return
+    await this.query(
+      `INSERT INTO anonymous_reactions (guild_id, channel_id, anon_message_id, real_user_id, reaction, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [guildId, channelId, anonMessageId, realUserId, reaction, Date.now() / 1000],
+    )
+  }
+
   // --- alt detection ---
 
   async _upsertAltConfig(guildId: number, fields: Record<string, any>): Promise<void> {
@@ -600,6 +616,36 @@ export class Database {
 
   async recentAltFlags(guildId: number, limit = 15): Promise<DatabaseRow[]> {
     const res = await this.query("SELECT * FROM alt_flags WHERE guild_id = $1 ORDER BY created_at DESC LIMIT $2", [guildId, limit])
+    return res.rows
+  }
+
+  async searchAltFlags(guildId: number, opts?: { userId?: number; minScore?: number; verdict?: string; status?: string; limit?: number }): Promise<DatabaseRow[]> {
+    const conditions: string[] = ["guild_id = $1"]
+    const params: any[] = [guildId]
+    let paramIdx = 2
+    if (opts?.userId !== undefined) {
+      conditions.push(`user_id = $${paramIdx++}`)
+      params.push(opts.userId)
+    }
+    if (opts?.minScore !== undefined) {
+      conditions.push(`score >= $${paramIdx++}`)
+      params.push(opts.minScore)
+    }
+    if (opts?.verdict) {
+      conditions.push(`verdict = $${paramIdx++}`)
+      params.push(opts.verdict)
+    }
+    if (opts?.status) {
+      conditions.push(`status = $${paramIdx++}`)
+      params.push(opts.status)
+    }
+    conditions.push(`ORDER BY created_at DESC`)
+    if (opts?.limit !== undefined) {
+      conditions.push(`LIMIT $${paramIdx++}`)
+      params.push(opts.limit)
+    }
+    const sql = `SELECT * FROM alt_flags WHERE ${conditions.join(" AND ")}`
+    const res = await this.query(sql, params)
     return res.rows
   }
 
@@ -2090,6 +2136,17 @@ CREATE TABLE IF NOT EXISTS anonymous_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_anonymous_messages_lookup ON anonymous_messages(guild_id, channel_id, anon_message_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_anonymous_messages_unique ON anonymous_messages(guild_id, channel_id, anon_message_id);
+
+CREATE TABLE IF NOT EXISTS anonymous_reactions (
+    id SERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL,
+    anon_message_id BIGINT NOT NULL,
+    real_user_id BIGINT NOT NULL,
+    reaction TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_anonymous_reactions_lookup ON anonymous_reactions(guild_id, channel_id, anon_message_id);
 
 CREATE TABLE IF NOT EXISTS quotes (
     id SERIAL PRIMARY KEY,

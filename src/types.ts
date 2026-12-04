@@ -9,6 +9,7 @@ export interface SocializeBot extends Client {
   appOwnerIds: Set<number>
   levelsOffGuilds: Set<number>
   stripePrices: Record<string, string>
+  stripeCredentials: any
   gameSessions: GameManager
 }
 

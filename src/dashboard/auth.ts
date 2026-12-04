@@ -71,3 +71,7 @@ export function avatarUrl(user: DashboardUser | null): string {
   if (user.avatar && user.id) return `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=64`
   return "https://cdn.discordapp.com/embed/avatars/0.png"
 }
+
+export function dashboardUrl(): string {
+  return process.env.DASHBOARD_URL || "http://localhost:8080"
+}

@@ -1,155 +1,273 @@
-import { ColorResolvable, EmbedBuilder } from "discord.js"
+import { EmbedBuilder } from "discord.js"
 
-export const COLOR = 0x5865F2
-export const SUCCESS = 0x57F287
+export const COLOR = 0x7B5CFA
+export const SUCCESS = 0x3BA55D
 export const DANGER = 0xED4245
 export const WARNING = 0xFEE75C
-export const NO_MENTIONS = { users: [], roles: [], everyone: false, replied_user: false }
+export const CREDIT = "Made by Whiskey/WarRaven"
 
-export const CREDIT = "Meowchi Cafe"
+export const SAFE_MENTIONS = { everyone: false, roles: false, users: true, replied_user: false }
+export const NO_MENTIONS = { everyone: false, roles: false, users: false, replied_user: false }
+
+export function tighten_v2_text(text: string | null): string {
+  if (text === null || text === undefined) return ""
+  let s = String(text).replace(/\r\n/g, "\n").replace(/\r/g, "\n")
+  const lines = s.split("\n")
+  const out: string[] = []
+  for (const raw of lines) {
+    const line = raw.trim().replace(/[ \t]{2,}/g, " ")
+    if (!line) continue
+    out.push(line)
+  }
+  return out.join("\n")
+}
 
 export function levelFromXp(xp: number): number {
   let level = 0
-  while (true) {
-    const needed = 5 * (level ** 2) + 50 * level + 100
-    if (xp < needed) break
+  let remaining = xp
+  while (remaining >= xpToNext(level)) {
+    remaining -= xpToNext(level)
     level++
   }
   return level
 }
 
+export function xpToNext(level: number): number {
+  return 5 * level * level + 50 * level + 100
+}
+
 export function xpForLevel(level: number): number {
-  return 5 * (level ** 2) + 50 * level + 100
+  let total = 0
+  for (let n = 0; n < level; n++) total += xpToNext(n)
+  return total
 }
 
-export function levelProgress(xp: number): { current: number; needed: number; progress: number } {
+export function levelProgress(xp: number): { level: number; into: number; needed: number; total: number } {
   const level = levelFromXp(xp)
-  const start = xpForLevel(level)
-  const end = xpForLevel(level + 1)
-  return { current: xp - start, needed: end - start, progress: (xp - start) / (end - start) }
-}
-
-export function progressBar(current: number, needed: number, width = 20): string {
-  const filled = Math.floor((current / needed) * width)
-  const empty = width - filled
-  return "█".repeat(filled) + "░".repeat(empty)
+  const into = xp - xpForLevel(level)
+  const needed = xpToNext(level)
+  return { level, into, needed, total: xp }
 }
 
 export function formatDuration(seconds: number): string {
+  seconds = Math.max(0, Math.floor(seconds))
   const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = Math.floor(seconds % 60)
-  if (h > 0) return `${h}h ${m}m ${s}s`
-  if (m > 0) return `${m}m ${s}s`
-  return `${s}s`
+  const rem = seconds % 3600
+  const m = Math.floor(rem / 60)
+  const s = rem % 60
+  const parts: string[] = []
+  if (h) parts.push(`${h}h`)
+  if (m || h) parts.push(`${m}m`)
+  parts.push(`${s}s`)
+  if (h >= 24) {
+    const d = Math.floor(h / 24)
+    const h2 = h % 24
+    return `${d}d ${h2}h ${m}m`
+  }
+  return parts.join(" ")
+}
+
+export function progressBar(current: number, maximum: number, size = 10): string {
+  let filled: number
+  if (maximum <= 0) filled = size
+  else filled = Math.max(0, Math.min(size, Math.round(size * current / maximum)))
+  return "█".repeat(filled) + "░".repeat(Math.max(0, size - filled))
 }
 
 export function parseUserId(raw: string): number | null {
-  const m = raw.match(/<@!?(\d{15,25})>/)
-  if (m) return Number(m[1])
-  if (/^\d{15,25}$/.test(raw)) return Number(raw)
-  return null
+  const text = (raw || "").trim()
+  const m = text.match(/^(?:<@!?(\d{15,20})>|(\d{15,20}))$/)
+  if (!m) return null
+  return Number(m[1] || m[2])
 }
 
 export function resolveMember(guild: any, raw: string): any | null {
-  const id = parseUserId(raw)
-  if (id) {
-    const m = guild.members.cache.get(id)
-    if (m) return m
+  const text = (raw || "").trim()
+  if (!text) return null
+  const userId = parseUserId(text)
+  if (userId !== null) {
+    return guild.members.cache.get(userId) ?? null
   }
-  return guild.members.cache.find((m: any) => m.user.username.toLowerCase() === raw.toLowerCase() || m.displayName.toLowerCase() === raw.toLowerCase()) ?? null
+  const needle = text.replace(/^@/, "").toLowerCase()
+  const exact: any[] = []
+  const partial: any[] = []
+  for (const member of guild.members.cache.values()) {
+    const names = new Set([
+      member.user.username.toLowerCase(),
+      member.displayName.toLowerCase(),
+      member.user.tag.toLowerCase(),
+    ])
+    const globalName = member.user.globalName
+    if (globalName) names.add(globalName.toLowerCase())
+    if (names.has(needle)) exact.push(member)
+    else if ([...names].some((n) => n.startsWith(needle))) partial.push(member)
+  }
+  if (exact.length === 1) return exact[0]
+  if (!exact.length && partial.length === 1) return partial[0]
+  return null
+}
+
+export class _Field {
+  name: string
+  value: string
+  inline: boolean
+  constructor(name: string, value: string, inline = false) {
+    this.name = name
+    this.value = value
+    this.inline = inline
+  }
+}
+
+export class _Footer {
+  text: string | null = null
+  iconUrl: string | null = null
+  constructor(text?: string | null, iconUrl?: string | null) {
+    this.text = text ?? null
+    this.iconUrl = iconUrl ?? null
+  }
+}
+
+export class _Media {
+  url: string | null = null
+  constructor(url?: string | null) {
+    this.url = url ?? null
+  }
 }
 
 export class V2Card {
   title: string | null = null
   description: string | null = null
   color: number | null = null
-  footer: { text: string } | null = null
-  timestamp: Date | null = null
-  thumbnail: { url: string } | null = null
-  fields: Array<{ name: string; value: string; inline?: boolean }> = []
-  author: { name: string; icon_url?: string } | null = null
-  image: { url: string } | null = null
+  footer: _Footer = new _Footer()
+  thumbnail: _Media = new _Media()
+  image: _Media = new _Media()
+  fields: _Field[] = []
+  authorName: string | null = null
+  authorIconUrl: string | null = null
+  authorUrl: string | null = null
+  url: string | null = null
 
-  setFooter(text: string): this {
-    this.footer = { text }
+  constructor(title?: string | null, description?: string | null, opts?: { color?: number | null; footer?: string | null; url?: string | null }) {
+    this.title = title ?? null
+    this.description = description ?? null
+    this.color = opts?.color ?? null
+    this.footer = new _Footer(opts?.footer ?? null)
+    this.url = opts?.url ?? null
+  }
+
+  setFooter(text: string | null, iconUrl?: string | null): this {
+    this.footer = new _Footer(text, iconUrl ?? null)
+    return this
+  }
+
+  setThumbnail(url: string | null): this {
+    this.thumbnail = new _Media(url)
+    return this
+  }
+
+  setImage(url: string | null): this {
+    this.image = new _Media(url)
+    return this
+  }
+
+  setAuthor(name: string | null, iconUrl?: string | null, url?: string | null): this {
+    this.authorName = name
+    this.authorIconUrl = iconUrl ?? null
+    this.authorUrl = url ?? null
     return this
   }
 
   addField(name: string, value: string, inline = false): this {
-    this.fields.push({ name, value, inline })
+    this.fields.push(new _Field(name, value, inline))
     return this
   }
 
-  setThumbnail(url: string): this {
-    this.thumbnail = { url }
+  setFieldAt(index: number, name: string, value: string, inline = false): this {
+    if (index >= 0 && index < this.fields.length) {
+      this.fields[index] = new _Field(name, value, inline)
+    }
     return this
   }
 
-  setImage(url: string): this {
-    this.image = { url }
+  removeField(index: number): this {
+    if (index >= 0 && index < this.fields.length) {
+      this.fields.splice(index, 1)
+    }
     return this
   }
 
-  setAuthor(name: string, icon_url?: string): this {
-    this.author = { name, ...(icon_url ? { icon_url } : {}) }
-    return this
+  copy(): V2Card {
+    const c = new V2Card(this.title, this.description, { color: this.color, footer: this.footer.text ?? undefined, url: this.url })
+    c.fields = [...this.fields.map((f) => new _Field(f.name, f.value, f.inline))]
+    c.footer = new _Footer(this.footer.text, this.footer.iconUrl)
+    c.thumbnail = new _Media(this.thumbnail.url)
+    c.image = new _Media(this.image.url)
+    c.authorName = this.authorName
+    c.authorIconUrl = this.authorIconUrl
+    c.authorUrl = this.authorUrl
+    return c
   }
 
   toEmbed(): EmbedBuilder {
-    const embed = new EmbedBuilder()
-    if (this.title) embed.setTitle(this.title)
-    if (this.description) embed.setDescription(this.description)
-    if (this.color !== null) embed.setColor(this.color)
-    if (this.footer) embed.setFooter({ text: this.footer.text })
-    if (this.timestamp) embed.setTimestamp(this.timestamp)
-    if (this.thumbnail) embed.setThumbnail(this.thumbnail.url)
-    if (this.image) embed.setImage(this.image.url)
-    if (this.author) embed.setAuthor({ name: this.author.name, iconURL: this.author.icon_url })
-    for (const f of this.fields) embed.addFields({ name: f.name, value: f.value, inline: f.inline })
-    return embed
+    const e = new EmbedBuilder()
+    if (this.title) e.setTitle(this.title)
+    if (this.description) e.setDescription(this.description)
+    if (this.color !== null) e.setColor(this.color)
+    if (this.url) e.setURL(this.url)
+    if (this.authorName || this.authorIconUrl || this.authorUrl) {
+      e.setAuthor({ name: this.authorName ?? "", iconURL: this.authorIconUrl ?? undefined, url: this.authorUrl ?? undefined })
+    }
+    if (this.thumbnail.url) e.setThumbnail(this.thumbnail.url)
+    if (this.image.url) e.setImage(this.image.url)
+    for (const f of this.fields) e.addFields({ name: f.name, value: f.value, inline: f.inline })
+    if (this.footer.text || this.footer.iconUrl) e.setFooter({ text: this.footer.text ?? "", iconURL: this.footer.iconUrl ?? undefined })
+    return e
+  }
+
+  _text(): string {
+    const parts: string[] = []
+    if (this.authorName) parts.push(`**${this.authorName}**`)
+    if (this.title) parts.push(`## ${this.title}`)
+    if (this.description) parts.push(this.description)
+    for (const f of this.fields) {
+      if (f.name) parts.push(`**${f.name}**\n${f.value}`)
+      else parts.push(f.value)
+    }
+    if (this.footer.text) parts.push(`-# ${this.footer.text}`)
+    const cleaned = parts.map((p) => tighten_v2_text(p)).filter((p) => p)
+    return cleaned.join("\n")
   }
 
   toLayout(): any {
     return { embeds: [this.toEmbed()] }
   }
 
-  copy(): V2Card {
-    const c = new V2Card()
-    c.title = this.title
-    c.description = this.description
-    c.color = this.color
-    c.footer = this.footer ? { text: this.footer.text } : null
-    c.timestamp = this.timestamp ? new Date(this.timestamp) : null
-    c.thumbnail = this.thumbnail ? { url: this.thumbnail.url } : null
-    c.image = this.image ? { url: this.image.url } : null
-    c.fields = [...this.fields]
-    c.author = this.author ? { name: this.author.name, icon_url: this.author.icon_url } : null
-    return c
+  valueOf(): boolean {
+    return true
+  }
+
+  get author(): { name: string | null; iconUrl: string | null; url: string | null } | null {
+    if (this.authorName === null && this.authorIconUrl === null && this.authorUrl === null) return null
+    return { name: this.authorName, iconUrl: this.authorIconUrl, url: this.authorUrl }
+  }
+
+  get colour(): number | null {
+    return this.color
+  }
+
+  set colour(value: number | null) {
+    this.color = value
   }
 }
 
-export function embed(title: string, description: string | null, opts?: { color?: number; footer?: string }): V2Card {
-  const card = new V2Card()
-  card.title = title
-  card.description = description
-  if (opts?.color !== undefined) card.color = opts.color
-  if (opts?.footer) card.setFooter(opts.footer)
-  return card
+export function embed(title: string | null, description: string | null, opts?: { color?: number; footer?: string }): V2Card {
+  return new V2Card(title, description, opts)
 }
 
 export function textLayout(text: string): V2Card {
-  return embed("", text, { color: COLOR })
+  return embed("", tighten_v2_text(text) || "", { color: COLOR })
 }
 
-export function makeEmbed(title: string, description: string | null, opts?: { color?: number; footer?: string }): V2Card {
-  return embed(title, description, opts)
-}
-
-export function tighten_v2_text(text: string | null): string {
-  if (!text) return ""
-  return text
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
+export function layout(): V2Card {
+  return textLayout("")
 }

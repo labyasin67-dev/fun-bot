@@ -60,11 +60,36 @@ export async function loadStripeCredentials(db: Database | null): Promise<Stripe
   }
 }
 
+export function credentialsFromEnv(): StripeCredentials | null {
+  const secret = process.env.STRIPE_SECRET_KEY
+  if (!secret) return null
+  return {
+    source: "legacy_env",
+    secret_key: secret,
+    publishable_key: process.env.STRIPE_PUBLISHABLE_KEY ?? "",
+    webhook_secret: process.env.STRIPE_WEBHOOK_SECRET ?? null,
+    account_id: null,
+    account_email: null,
+    account_country: null,
+    price_monthly: null,
+    price_yearly: null,
+    price_lifetime: null,
+  }
+}
+
 export function maskSecret(key: string): string {
   if (!key) return "—"
   const parts = key.split("_")
   if (parts.length >= 3) return `${parts[0]}_${parts[1]}_${"*".repeat(12)}`
   return key.slice(0, 4) + "*".repeat(Math.max(0, key.length - 8)) + key.slice(-4)
+}
+
+export function isStripeConfigured(db: Database | null): boolean {
+  return Boolean(process.env.STRIPE_SECRET_KEY || (db ? true : false))
+}
+
+export function stripeConfigured(db: Database | null): boolean {
+  return isStripeConfigured(db)
 }
 
 export async function verifyStripeConnection(creds: StripeCredentials): Promise<{ account_id?: string; email?: string; country?: string; charges_enabled?: boolean; payouts_enabled?: boolean }> {
@@ -79,7 +104,37 @@ export async function verifyStripeConnection(creds: StripeCredentials): Promise<
   }
 }
 
-export async function ensureStripePrices(creds: StripeCredentials): Promise<Record<string, string>> {
+export function planFromPriceId(priceId: string | null, creds: StripeCredentials | null, prices?: Record<string, string>): string | null {
+  if (!priceId) return null
+  if (prices) {
+    for (const [plan, id] of Object.entries(prices)) {
+      if (id === priceId) return plan
+    }
+  }
+  return null
+}
+
+export function _priceIdFromSubscription(sub: any): string | null {
+  if (!sub) return null
+  return sub.id ?? null
+}
+
+export function _periodEnd(sub: any): number | null {
+  if (!sub) return null
+  return sub.current_period_end ?? null
+}
+
+export async function _lookupOrCreatePrice(stripe: Stripe, productName: string, amountCents: number, interval: string | null): Promise<string> {
+  const search = await stripe.prices.search({ query: `active:'true' AND product.name:'${productName}'` })
+  if (search.data.length > 0) return search.data[0].id
+  const product = await stripe.products.create({ name: productName })
+  const priceOpts: any = { product: product.id, unit_amount: amountCents, currency: "aud" }
+  if (interval) priceOpts.recurring = { interval }
+  const price = await stripe.prices.create(priceOpts)
+  return price.id
+}
+
+export async function ensureStripePricesForDb(creds: StripeCredentials): Promise<Record<string, string>> {
   const stripe = new Stripe(creds.secret_key, { apiVersion: "2024-04-10" })
   const prices: Record<string, string> = {}
   const plans = [
@@ -88,18 +143,13 @@ export async function ensureStripePrices(creds: StripeCredentials): Promise<Reco
     { id: "lifetime", name: "Meowchi Premium Lifetime", amount: 20000, interval: null },
   ]
   for (const plan of plans) {
-    const existing = await stripe.prices.search({ query: `active:'true' AND product.name:'${plan.name}'` })
-    if (existing.data.length > 0) {
-      prices[plan.id] = existing.data[0].id
-      continue
-    }
-    const product = await stripe.products.create({ name: plan.name })
-    const priceOpts: any = { product: product.id, unit_amount: plan.amount, currency: "aud" }
-    if (plan.interval) priceOpts.recurring = { interval: plan.interval }
-    const price = await stripe.prices.create(priceOpts)
-    prices[plan.id] = price.id
+    prices[plan.id] = await _lookupOrCreatePrice(stripe, plan.name, plan.amount, plan.interval)
   }
   return prices
+}
+
+export async function ensureStripePrices(creds: StripeCredentials): Promise<Record<string, string>> {
+  return ensureStripePricesForDb(creds)
 }
 
 export async function createCheckoutSession(opts: {
@@ -167,8 +217,23 @@ export async function handleStripeEvent(db: Database, event: Stripe.Event, price
   }
 }
 
-export function isStripeConfigured(db: Database | null): boolean {
-  return Boolean(process.env.STRIPE_SECRET_KEY || (db ? true : false))
+export function _couponRow(coupon: any): { code: string; percent_off?: number; amount_off?: number; currency: string; duration: string } {
+  return {
+    code: coupon.id,
+    ...(coupon.percent_off !== undefined ? { percent_off: coupon.percent_off } : {}),
+    ...(coupon.amount_off !== undefined ? { amount_off: coupon.amount_off } : {}),
+    currency: coupon.currency,
+    duration: coupon.duration,
+  }
+}
+
+export async function getCoupon(creds: StripeCredentials, code: string): Promise<any | null> {
+  const stripe = new Stripe(creds.secret_key, { apiVersion: "2024-04-10" })
+  try {
+    return await stripe.coupons.retrieve(code)
+  } catch {
+    return null
+  }
 }
 
 export async function listCoupons(creds: StripeCredentials, limit = 50): Promise<any[]> {
@@ -181,15 +246,6 @@ export async function listPromotionCodes(creds: StripeCredentials): Promise<any[
   const stripe = new Stripe(creds.secret_key, { apiVersion: "2024-04-10" })
   const codes = await stripe.promotionCodes.list({ limit: 50 })
   return codes.data
-}
-
-export async function getCoupon(creds: StripeCredentials, code: string): Promise<any | null> {
-  const stripe = new Stripe(creds.secret_key, { apiVersion: "2024-04-10" })
-  try {
-    return await stripe.coupons.retrieve(code)
-  } catch {
-    return null
-  }
 }
 
 export async function getPromotionCode(creds: StripeCredentials, code: string): Promise<any | null> {

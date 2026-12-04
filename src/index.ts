@@ -1,31 +1,31 @@
 import "dotenv/config"
-import { Events } from "discord.js"
+import { Events, ActivityType } from "discord.js"
 import express, { Request, Response } from "express"
 import session from "express-session"
+import * as fs from "fs"
+import * as path from "path"
 import { createBot, SocializeBot, registerCog } from "./types"
 import { Database } from "./database"
-import * as path from "path"
+import { ownerIdsFromEnv, PremiumRequired } from "./premium"
 import { createDashboardRouter } from "./dashboard/routes"
+import { ensureStripePricesForDb, loadStripeCredentials } from "./stripe_billing"
 
 const TOKEN = process.env.DISCORD_TOKEN || ""
 const DATABASE_URL = process.env.DATABASE_URL || "postgres://postgres:postgres@localhost:5432/funbot"
 const PORT = Number(process.env.PORT || 8080)
+const DATA_DIR = process.env.DATA_DIR || "./data"
 
-const ownerIdsRaw = process.env.OWNER_IDS || ""
-const ownerIds = new Set<number>()
-for (const part of ownerIdsRaw.split(",")) {
-  const trimmed = part.trim()
-  if (!trimmed) continue
-  const n = Number(trimmed)
-  if (!isNaN(n)) ownerIds.add(n)
-}
-
+const ownerIds = ownerIdsFromEnv()
 const db = new Database(DATABASE_URL)
 const bot = createBot(TOKEN, db, ownerIds)
 
+async function ensureDataDir(): Promise<void> {
+  const dir = path.resolve(DATA_DIR)
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
+}
+
 async function loadCogs(): Promise<void> {
   const cogsDir = path.join(__dirname, "cogs")
-  const fs = await import("fs")
   const files = fs.readdirSync(cogsDir).filter((f) => f.endsWith(".ts") || f.endsWith(".js"))
   for (const file of files) {
     const name = file.replace(/\.(ts|js)$/, "")
@@ -80,13 +80,77 @@ async function startDashboard(bot: SocializeBot): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  await ensureDataDir()
   await db.setup()
+
+  // Load owner IDs from env and Discord app info
+  try {
+    const info = await bot.application?.fetch()
+    if (info?.owner) ownerIds.add(Number(info.owner.id))
+  } catch {
+    console.error("Could not fetch the application owner id")
+  }
+  bot.ownerIds = ownerIds
+  bot.appOwnerIds = new Set(ownerIds)
+  console.log(`Premium admin owners loaded: ${ownerIds.size} id(s)`)
+
+  // Bootstrap Stripe prices
+  bot.stripePrices = {}
+  let stripeCreds: any = null
+  try {
+    stripeCreds = await loadStripeCredentials(db)
+  } catch {
+    stripeCreds = null
+  }
+  if (stripeCreds === null) {
+    console.info("Stripe is not connected; /pricing will show payments unavailable until the owner connects Stripe in /admin")
+  } else {
+    bot.stripeCredentials = stripeCreds
+    try {
+      bot.stripePrices = await ensureStripePricesForDb(stripeCreds)
+      console.info("Stripe prices are ready")
+    } catch {
+      console.error("Could not ensure Stripe prices; checkout will stay unavailable")
+    }
+  }
+
   await loadCogs()
   await startDashboard(bot)
 
-  bot.on(Events.ClientReady, (c) => {
+  bot.on(Events.ClientReady, async (c) => {
     console.log(`Logged in as ${c.user.tag} (${c.user.id})`)
     console.log(`Serving ${c.guilds.cache.size} guilds`)
+
+    // Initial premium grants
+    if (!(bot as any)._initialPremiumGranted) {
+      let granted = 0
+      for (const guild of c.guilds.cache.values()) {
+        const gid = Number(guild.id)
+        if (await db.hasInitialGuildGrant(gid)) continue
+        await db.addPremiumGrant({
+          grantType: "guild",
+          guildId: gid,
+          expiresAt: null,
+          note: "initial",
+          grantedBy: null,
+        })
+        granted++
+      }
+      ;(bot as any)._initialPremiumGranted = true
+      console.log(`Granted initial lifetime premium to ${granted} server(s)`)
+    }
+
+    try {
+      const synced = await c.application?.commands?.set([])
+      console.log(`Synced app commands`)
+    } catch {
+      console.error("Failed to sync application commands")
+    }
+
+    await c.user?.setPresence?.({
+      activities: [{ type: ActivityType.Playing, name: ".games | /help" }],
+      status: "online",
+    })
   })
 
   bot.on(Events.Error, (err) => {
