@@ -1,5 +1,6 @@
 import { Client, Collection, GatewayIntentBits, Partials } from "discord.js"
 import { Database } from "./database"
+import { GameManager } from "./cogs/sessions"
 
 export interface SocializeBot extends Client {
   db: Database
@@ -8,6 +9,7 @@ export interface SocializeBot extends Client {
   appOwnerIds: Set<number>
   levelsOffGuilds: Set<number>
   stripePrices: Record<string, string>
+  gameSessions: GameManager
 }
 
 export function createBot(token: string, db: Database, ownerIds: Set<number>): SocializeBot {
@@ -29,6 +31,7 @@ export function createBot(token: string, db: Database, ownerIds: Set<number>): S
   client.appOwnerIds = new Set(ownerIds)
   client.levelsOffGuilds = new Set()
   client.stripePrices = {}
+  client.gameSessions = new GameManager()
 
   return client
 }

@@ -1411,6 +1411,33 @@ export class Database {
     return res.rows
   }
 
+  // --- troll effects ---
+
+  async setTrollEffect(guildId: number, userId: number, effect: string, expiresAt: number): Promise<void> {
+    await this.query(
+      `INSERT INTO troll_effects (guild_id, user_id, effect, expires_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (guild_id, user_id) DO UPDATE SET effect = EXCLUDED.effect, expires_at = EXCLUDED.expires_at`,
+      [guildId, userId, effect, expiresAt],
+    )
+  }
+
+  async getTrollEffect(guildId: number, userId: number): Promise<{ effect: string; expires_at: number } | null> {
+    const res = await this.query("SELECT effect, expires_at FROM troll_effects WHERE guild_id = $1 AND user_id = $2 AND expires_at > $3", [guildId, userId, Date.now() / 1000])
+    const row = res.rows[0]
+    if (!row) return null
+    return { effect: String(row.effect), expires_at: Number(row.expires_at) }
+  }
+
+  async clearTrollEffect(guildId: number, userId: number): Promise<boolean> {
+    const res = await this.query("DELETE FROM troll_effects WHERE guild_id = $1 AND user_id = $2", [guildId, userId])
+    return (res.rowCount ?? 0) > 0
+  }
+
+  async listTrollEffects(guildId: number): Promise<Array<{ user_id: number; effect: string; expires_at: number }>> {
+    const res = await this.query("SELECT user_id, effect, expires_at FROM troll_effects WHERE guild_id = $1 AND expires_at > $2 ORDER BY expires_at ASC", [guildId, Date.now() / 1000])
+    return res.rows.map((r: any) => ({ user_id: Number(r.user_id), effect: String(r.effect), expires_at: Number(r.expires_at) }))
+  }
+
   // --- quotes ---
 
   async getQuote(guildId: number, number: number): Promise<DatabaseRow | null> {
@@ -1997,6 +2024,14 @@ CREATE TABLE IF NOT EXISTS youtube_schedule (
     posted_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_youtube_schedule_guild ON youtube_schedule(guild_id, scheduled_at);
+
+CREATE TABLE IF NOT EXISTS troll_effects (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    effect TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    PRIMARY KEY (guild_id, user_id)
+);
 
 CREATE TABLE IF NOT EXISTS fun_slaps (
     id SERIAL PRIMARY KEY,

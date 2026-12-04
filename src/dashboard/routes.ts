@@ -104,6 +104,213 @@ export function createDashboardRouter(bot: any, db: Database): express.Router {
     res.render("overview", { user, avatarUrl: avatarUrl(user), guild, guildId, memberCount: guild.memberCount, onlineCount: online, flash: popFlash(req) })
   })
 
+  router.get("/servers/:guildId/channels", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const textChannels = guild.channels.cache.filter((c: any) => c.isText?.() && !c.isThread?.()).map((c: any) => ({ id: c.id, name: c.name }))
+    const features = ["welcome", "levelups", "modlog", "alts", "counting", "anonymous", "troll", "games", "jtc"]
+    const assignments: Record<string, number[]> = {}
+    for (const f of features) {
+      assignments[f] = await db.getFeatureChannels(guildId, f)
+    }
+    res.render("channels", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, textChannels, assignments, flash: popFlash(req) })
+  })
+
+  router.post("/servers/:guildId/channels", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const { feature, channel_id } = req.body
+    if (channel_id === "none" || channel_id === "") {
+      await db.setFeatureChannel(guildId, feature, null)
+      flash(req, "ok", `Cleared ${feature} channel.`)
+    } else {
+      await db.setFeatureChannel(guildId, feature, Number(channel_id))
+      flash(req, "ok", `Set ${feature} channel.`)
+    }
+    res.redirect(`/servers/${guildId}/channels`)
+  })
+
+  router.get("/servers/:guildId/levels", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const levelRoles = await db.levelRoles(guildId)
+    res.render("levels", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, levelRoles, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/moderation", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const logs = await db.recentModLog(guildId, 40)
+    res.render("moderation", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, logs, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/billing", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const sub = await db.getSubscriptionForGuild(guildId)
+    const paymentsReady = Boolean(process.env.STRIPE_SECRET_KEY)
+    res.render("billing", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, sub, planText: sub?.plan || null, statusText: sub ? `Status: ${sub.status}` : "Not subscribed.", paymentsReady, flash: popFlash(req) })
+  })
+
+  router.post("/servers/:guildId/billing/portal", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const sub = await db.getSubscriptionForGuild(guildId)
+    if (!sub || !sub.stripe_customer_id) {
+      flash(req, "error", "No active Stripe subscription found.")
+      return res.redirect(`/servers/${guildId}/billing`)
+    }
+    try {
+      const url = await require("../stripe_billing").createPortalSession({
+        creds: { secret_key: process.env.STRIPE_SECRET_KEY || "", publishable_key: "", webhook_secret: null, account_id: null, account_email: null, account_country: null, price_monthly: null, price_yearly: null, price_lifetime: null },
+        customerId: sub.stripe_customer_id,
+        returnUrl: `${process.env.DASHBOARD_URL || "http://localhost:8080"}/servers/${guildId}/billing`,
+      })
+      res.redirect(url)
+    } catch (e: any) {
+      flash(req, "error", `Could not open Stripe portal: ${e.message}`)
+      res.redirect(`/servers/${guildId}/billing`)
+    }
+  })
+
+  router.get("/servers/:guildId/tickets", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const open = await db.listReportTickets(guildId, "open", 50, 0)
+    const closed = await db.listReportTickets(guildId, "closed", 50, 0)
+    res.render("tickets", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, open, closed, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/customroles", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const roles = await db.listCustomRoles(guildId)
+    res.render("customroles", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, roles, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/auditlogs", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    res.render("auditlogs", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/creator_panel", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    res.render("creator_panel", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/games", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const disabled = await db.disabledGameKeys(guildId)
+    res.render("games", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, disabled, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/welcome", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const settings = await db.getSettings(guildId)
+    res.render("welcome", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, settings, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/selfroles", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const selfRoles = await db.selfRoles(guildId)
+    res.render("selfroles", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, selfRoles, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/reports", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const open = await db.listReportTickets(guildId, "open", 50, 0)
+    res.render("reports", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, open, flash: popFlash(req) })
+  })
+
+  router.get("/servers/:guildId/alts", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const config = await db.getAltConfig(guildId)
+    const flags = await db.recentAltFlags(guildId, 15)
+    const whitelist = await db.listAltWhitelist(guildId)
+    res.render("alts", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, config, flags, whitelist, flash: popFlash(req) })
+  })
+
+  router.get("/admin", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const ownerIds = new Set<number>()
+    const raw = process.env.OWNER_IDS || ""
+    for (const part of raw.split(",")) {
+      const n = Number(part.trim())
+      if (!isNaN(n)) ownerIds.add(n)
+    }
+    if (!ownerIds.has(Number(user.id))) {
+      flash(req, "error", "Bot owner only.")
+      return res.redirect("/servers")
+    }
+    const adminUsers = await db.listAdminUsers()
+    const grants = await db.listPremiumGrants(true)
+    res.render("admin", { user, avatarUrl: avatarUrl(user), adminUsers, grants, flash: popFlash(req) })
+  })
+
   router.get("/health", (_req: Request, res: Response) => {
     res.json({ status: "ok", bot_ready: bot.isReady?.() })
   })

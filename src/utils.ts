@@ -68,7 +68,8 @@ export class V2Card {
   timestamp: Date | null = null
   thumbnail: { url: string } | null = null
   fields: Array<{ name: string; value: string; inline?: boolean }> = []
-  author: { name: string } | null = null
+  author: { name: string; icon_url?: string } | null = null
+  image: { url: string } | null = null
 
   setFooter(text: string): this {
     this.footer = { text }
@@ -85,6 +86,16 @@ export class V2Card {
     return this
   }
 
+  setImage(url: string): this {
+    this.image = { url }
+    return this
+  }
+
+  setAuthor(name: string, icon_url?: string): this {
+    this.author = { name, ...(icon_url ? { icon_url } : {}) }
+    return this
+  }
+
   toEmbed(): EmbedBuilder {
     const embed = new EmbedBuilder()
     if (this.title) embed.setTitle(this.title)
@@ -93,7 +104,8 @@ export class V2Card {
     if (this.footer) embed.setFooter({ text: this.footer.text })
     if (this.timestamp) embed.setTimestamp(this.timestamp)
     if (this.thumbnail) embed.setThumbnail(this.thumbnail.url)
-    if (this.author) embed.setAuthor({ name: this.author.name })
+    if (this.image) embed.setImage(this.image.url)
+    if (this.author) embed.setAuthor({ name: this.author.name, iconURL: this.author.icon_url })
     for (const f of this.fields) embed.addFields({ name: f.name, value: f.value, inline: f.inline })
     return embed
   }
@@ -110,8 +122,9 @@ export class V2Card {
     c.footer = this.footer ? { text: this.footer.text } : null
     c.timestamp = this.timestamp ? new Date(this.timestamp) : null
     c.thumbnail = this.thumbnail ? { url: this.thumbnail.url } : null
+    c.image = this.image ? { url: this.image.url } : null
     c.fields = [...this.fields]
-    c.author = this.author ? { name: this.author.name } : null
+    c.author = this.author ? { name: this.author.name, icon_url: this.author.icon_url } : null
     return c
   }
 }
@@ -131,4 +144,12 @@ export function textLayout(text: string): V2Card {
 
 export function makeEmbed(title: string, description: string | null, opts?: { color?: number; footer?: string }): V2Card {
   return embed(title, description, opts)
+}
+
+export function tighten_v2_text(text: string | null): string {
+  if (!text) return ""
+  return text
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
 }

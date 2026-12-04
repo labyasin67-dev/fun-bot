@@ -1,11 +1,11 @@
-import { BaseCog } from "../base-cog"
-import { SocializeBot } from "../types"
-
-export class EmojiAssets extends BaseCog {
-  setup(): void {}
+export function emoji_discord(name: string): string | null {
+  return null
 }
 
-export async function setup(bot: SocializeBot): Promise<void> {
-  const cog = new EmojiAssets(bot)
-  await cog.setup()
+export function emoji_path(name: string): string | null {
+  return null
+}
+
+export function is_custom_emoji(text: string): boolean {
+  return /^<a?:[A-Za-z0-9_]+:\d+>$/.test(text)
 }
