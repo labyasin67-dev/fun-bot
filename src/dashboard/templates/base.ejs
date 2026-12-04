@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title><%- pageTitle || "Meowchi Bot Dashboard" %></title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b0c10; color: #c1c2c5; line-height: 1.6; }
+    a { color: #5865f2; text-decoration: none; }
+    .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+    .navbar { background: #181b21; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #2f3136; position: sticky; top: 0; z-index: 100; }
+    .navbar .logo { font-weight: 700; font-size: 1.25rem; color: #fff; }
+    .navbar .nav-links { display: flex; gap: 24px; align-items: center; }
+    .navbar .nav-links a { color: #c1c2c5; font-weight: 500; }
+    .navbar .nav-links a:hover { color: #fff; }
+    .user-chip { display: flex; align-items: center; gap: 10px; background: #2f3136; padding: 6px 12px; border-radius: 24px; border: 1px solid #3e4146; }
+    .user-chip img { width: 32px; height: 32px; border-radius: 50%; }
+    .flash { padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; }
+    .flash.ok { background: #1f3d2f; color: #57f287; border: 1px solid #3a664c; }
+    .flash.error { background: #4c1d1d; color: #ed4245; border: 1px solid #7a2c2c; }
+    .card { background: #181b21; border: 1px solid #2f3136; border-radius: 12px; padding: 24px; margin-bottom: 24px; }
+    .card h2 { color: #fff; margin-bottom: 16px; font-size: 1.25rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 20px; }
+    .guild-card { background: #181b21; border: 1px solid #2f3136; border-radius: 12px; padding: 16px; display: flex; align-items: center; gap: 16px; }
+    .guild-card img { width: 64px; height: 64px; border-radius: 8px; background: #2f3136; }
+    .guild-info { flex: 1; }
+    .guild-name { color: #fff; font-weight: 600; }
+    .guild-meta { color: #8e9297; font-size: 0.875rem; }
+    .btn { background: #5865f2; color: #fff; border: none; padding: 10px 20px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    .btn:hover { background: #4752c4; }
+    .btn-secondary { background: #2f3136; color: #c1c2c5; }
+    .btn-secondary:hover { background: #3e4146; color: #fff; }
+    .stat { font-size: 2rem; font-weight: 700; color: #fff; }
+    .stat-label { color: #8e9297; font-size: 0.875rem; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    th, td { padding: 12px; text-align: left; border-bottom: 1px solid #2f3136; color: #c1c2c5; }
+    th { color: #8e9297; font-weight: 600; font-size: 0.875rem; }
+    .empty { text-align: center; color: #8e9297; padding: 40px; }
+  </style>
+</head>
+<body>
+  <nav class="navbar">
+    <div class="logo">Meowchi Bot Dashboard</div>
+    <div class="nav-links">
+      <% if (user) { %>
+        <a href="/servers">Servers</a>
+        <a href="/pricing">Pricing</a>
+        <div class="user-chip">
+          <img src="<%- avatarUrl(user) %>" alt="avatar">
+          <span><%- user.username %></span>
+          <a href="/logout" style="color:#5865f2;margin-left:8px;">Logout</a>
+        </div>
+      <% } else { %>
+        <a href="/login">Login with Discord</a>
+      <% } %>
+    </div>
+  </nav>
+
+  <div class="container">
+    <% if (flash && flash.length) { %>
+      <% flash.forEach(function(f) { %>
+        <div class="flash <%= f.kind %>"><%= f.message %></div>
+      <% }) %>
+    <% } %>
+    <%- body %>
+  </div>
+</body>
+</html>

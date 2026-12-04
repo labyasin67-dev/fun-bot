@@ -1,0 +1,286 @@
+{% extends "base.html" %}
+{% block title %}Owner admin{% endblock %}
+{% block body %}
+<div class="page-head">{{ ui.cat_icon('admin') }}<div><h1 class="page-title">Owner admin</h1>
+<p class="lede">Servers the bot is in, Stripe subscriptions, and manual Premium grants.</p></div></div>
+
+<div class="uk-card card" style="margin-bottom:14px">
+  <h2>Stripe · Owner Settings</h2>
+  <p class="faint">Connect <strong>your own</strong> Stripe account so payments go to you. Keys are stored <strong>only in the bot database</strong> (on the host's persistent disk) — never in the repo, render.yaml, or any file in the site — so they survive code updates and redeploys. They are never shown in full again; only the masked form below.</p>
+  {% if stripe_settings %}
+  <p><strong>Status:</strong>
+    {% if stripe_settings.connected %}
+      Connected {% if stripe_settings.source == 'legacy_env' %}(legacy env vars — move them here, then delete them from the host's env vars){% else %}(Owner Settings in the database){% endif %}
+    {% else %}
+      Not connected — new checkouts are disabled until you connect Stripe.
+    {% endif %}
+  </p>
+  <p class="faint">Secret key: <code>{{ stripe_settings.masked_secret }}</code> · Webhook secret: <code>{{ stripe_settings.masked_webhook }}</code>
+  {% if stripe_settings.account_id %} · Stripe account: <code>{{ stripe_settings.account_id }}</code>{% if stripe_settings.account_email %} ({{ stripe_settings.account_email }}){% endif %}{% if stripe_settings.account_country %} · {{ stripe_settings.account_country }}{% endif %}{% endif %}</p>
+  {% endif %}
+  <form method="post" style="margin-top:12px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="save_stripe">
+    <div class="field">
+      <label class="uk-form-label">Stripe Secret key (sk_live_… or sk_test_…) — leave blank to keep the saved one</label>
+      <input class="uk-input" type="password" name="stripe_secret_key" autocomplete="off" placeholder="sk_live_…">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Webhook Signing secret (whsec_…) — leave blank to keep the saved one</label>
+      <input class="uk-input" type="password" name="stripe_webhook_secret" autocomplete="off" placeholder="whsec_…">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Publishable key (pk_live_… / pk_test_…) — optional, leave blank to keep</label>
+      <input class="uk-input" type="password" name="stripe_publishable_key" autocomplete="off" placeholder="pk_live_…">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Price ID overrides — optional, leave blank to auto-create (Monthly / Yearly / Lifetime)</label>
+      <input class="uk-input" type="text" name="stripe_price_monthly" placeholder="price_… (Monthly)" value="{{ stripe_settings.price_monthly if stripe_settings else '' }}">
+      <input class="uk-input" type="text" name="stripe_price_yearly" placeholder="price_… (Yearly)" value="{{ stripe_settings.price_yearly if stripe_settings else '' }}" style="margin-top:6px">
+      <input class="uk-input" type="text" name="stripe_price_lifetime" placeholder="price_… (Lifetime, one-time)" value="{{ stripe_settings.price_lifetime if stripe_settings else '' }}" style="margin-top:6px">
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Save Stripe settings</button>
+  </form>
+  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px">
+    <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="test_stripe"><button class="uk-btn uk-btn-secondary btn" type="submit">Test connection</button></form>
+    <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="refresh_stripe_prices"><button class="uk-btn uk-btn-secondary btn" type="submit">Refresh Stripe prices</button></form>
+    <form method="post" onsubmit="return confirm('Disconnect Stripe? Saved keys will be deleted from the bot database and new checkouts will stop until you reconnect.')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="action" value="disconnect_stripe"><button class="uk-btn uk-btn-danger btn" type="submit">Disconnect Stripe</button></form>
+  </div>
+  <details style="margin-top:12px"><summary>How to connect (2 minutes)</summary>
+    <ol class="muted">
+      <li>In <strong>your</strong> Stripe Dashboard (dashboard.stripe.com) → Developers → API keys → copy your <strong>Secret key</strong> and paste it above. Never paste keys in Discord, GitHub, or a .env file in the repo.</li>
+      <li>In Stripe Dashboard → Developers → Webhooks → Add endpoint → URL: <code>{{ webhook_url }}</code> → select <code>checkout.session.completed</code>, <code>customer.subscription.created / updated / deleted</code>, <code>invoice.payment_failed</code>, <code>charge.refunded</code> → copy the <strong>Signing secret</strong> and paste it above.</li>
+      <li>Save, then <strong>Test connection</strong>. If it passes, payments go to your Stripe account. Try a test checkout on /pricing.</li>
+      <li>Switching keys later: paste the new key here and save — no code change, no redeploy, and the old key is replaced in the database.</li>
+    </ol>
+  </details>
+</div>
+
+<div class="uk-card card">
+  <h2>Servers</h2>
+  <div class="table-wrap">
+    <table class="uk-table uk-table-divider uk-table-hover table">
+      <tr><th>Server</th><th>ID</th><th>Status</th><th>Renewal</th></tr>
+      {% for row in servers %}
+        <tr>
+          <td data-label="Server">{{ row.name }}</td>
+          <td class="faint" data-label="ID">{{ row.id }}</td>
+          <td data-label="Status"><span class="pill {% if row.access.allowed %}on{% endif %}">{{ row.status }}</span></td>
+          <td data-label="Renewal">{{ row.renewal }}</td>
+        </tr>
+      {% endfor %}
+      {% if not servers %}
+        <tr><td colspan="4" class="muted">The bot is not in any servers yet.</td></tr>
+      {% endif %}
+    </table>
+  </div>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Grant Premium to a server</h2>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="grant_guild">
+    <div class="field">
+      <label class="uk-form-label">Guild ID</label>
+      <input class="uk-input" type="text" name="guild_id" inputmode="numeric" required>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Until (leave blank for lifetime)</label>
+      <input class="uk-input" type="date" name="until">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Note</label>
+      <input class="uk-input" type="text" name="note" placeholder="optional">
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Grant</button>
+  </form>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Grant Premium by user (owned servers)</h2>
+  <p class="faint">Any server where this Discord user is the <strong>server owner</strong> is treated as Premium.</p>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="grant_user">
+    <div class="field">
+      <label class="uk-form-label">Discord user ID</label>
+      <input class="uk-input" type="text" name="user_id" inputmode="numeric" required>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Until (leave blank for lifetime)</label>
+      <input class="uk-input" type="date" name="until">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Note</label>
+      <input class="uk-input" type="text" name="note" placeholder="optional">
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Grant user</button>
+  </form>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Active Stripe subscriptions &amp; Lifetime purchases</h2>
+  <div class="table-wrap">
+    <table class="uk-table uk-table-divider uk-table-hover table">
+      <tr><th>Guild</th><th>Plan</th><th>Status</th><th>Renewal</th><th>Customer</th></tr>
+      {% for s in stripe_subs %}
+        <tr>
+          <td data-label="Guild">{{ s['guild_id'] }}</td>
+          <td data-label="Plan">{{ s['plan'] or '—' }}</td>
+          <td data-label="Status">{{ s['status'] }}</td>
+          <td data-label="Renewal">{{ format_renewal(s['current_period_end']) }}</td>
+          <td class="faint" data-label="Customer">{{ s['stripe_customer_id'] or '—' }}</td>
+        </tr>
+      {% endfor %}
+      {% if not stripe_subs %}
+        <tr><td colspan="5" class="muted">No Stripe subscriptions stored.</td></tr>
+      {% endif %}
+    </table>
+  </div>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Manual grants</h2>
+  <div class="table-wrap">
+    <table class="uk-table uk-table-divider uk-table-hover table">
+      <tr><th>ID</th><th>Type</th><th>Target</th><th>Until</th><th>Note</th><th></th></tr>
+      {% for g in grants %}
+        <tr>
+          <td data-label="ID">{{ g['id'] }}</td>
+          <td data-label="Type">{{ g['grant_type'] }}</td>
+          <td data-label="Target">{% if g['grant_type']=='guild' %}guild {{ g['guild_id'] }}{% else %}user {{ g['user_id'] }}{% endif %}</td>
+          <td data-label="Until">{{ format_renewal(g['expires_at']) }}</td>
+          <td data-label="Note">{{ g['note'] or '—' }}</td>
+          <td data-label="">
+            <form method="post">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="action" value="revoke">
+              <input type="hidden" name="grant_id" value="{{ g['id'] }}">
+              <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Revoke</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      {% if not grants %}
+        <tr><td colspan="6" class="muted">No active manual grants.</td></tr>
+      {% endif %}
+    </table>
+  </div>
+</div>
+<div class="uk-card card" style="margin-top:14px">
+  <h2>All payments</h2>
+  <p class="faint">Every payment Stripe reports — checkouts, renewals, failed payments and refunds — not just active subscriptions. Refunds update the original payment row to "refunded".</p>
+  {% if payment_totals %}
+  <p><strong>{{ payment_totals.count }}</strong> payment(s) recorded ·
+    Paid: <strong>${{ "%.2f"|format(payment_totals.paid_cents / 100) }}</strong> ·
+    Refunded: <strong>${{ "%.2f"|format(payment_totals.refunded_cents / 100) }}</strong> ·
+    Coupon discounts given: <strong>${{ "%.2f"|format(payment_totals.discount_cents / 100) }}</strong></p>
+  {% endif %}
+  {% if payments %}
+  <div class="table-wrap"><table class="uk-table uk-table-divider"><thead><tr><th>Status</th><th>Server</th><th>Plan</th><th>Amount</th><th>Discount</th><th>Coupon</th></tr></thead><tbody>
+    {% for pay in payments %}
+      <tr>
+        <td>{{ pay.status }}</td>
+        <td>{{ pay.guild_id or "—" }}</td>
+        <td>{{ pay.plan or "—" }}</td>
+        <td>{% if pay.amount_cents is not none %}${{ "%.2f"|format(pay.amount_cents / 100) }}{% else %}—{% endif %}</td>
+        <td>{% if pay.amount_discount_cents %}${{ "%.2f"|format(pay.amount_discount_cents / 100) }}{% else %}—{% endif %}</td>
+        <td>{{ pay.coupon_code or "—" }}</td>
+      </tr>
+    {% endfor %}
+  </tbody></table></div>
+  {% else %}
+  <p class="muted">No payments recorded yet. They appear here as Stripe reports them.</p>
+  {% endif %}
+</div>
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Coupons</h2>
+  <p class="faint">Coupons live in Stripe. Buyers enter a code in the site cart, or type a Stripe promo code on Stripe's checkout page. Create one here without opening the Stripe Dashboard.</p>
+  {% if coupons %}
+  <ul class="muted">
+    {% for c in coupons %}
+      <li><strong>{{ c.code }}</strong>{% if c.percent_off %} — {{ c.percent_off }}% off{% elif c.amount_off %} — ${{ "%.2f"|format(c.amount_off / 100) }} off{% endif %} · {{ c.duration }}{% if not c.valid %} · inactive{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No coupons in Stripe yet. Create one on the Coupons page. Codes are random and unguessable by default.</p>
+  {% endif %}
+  <form method="post" style="margin-top:12px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="create_coupon">
+    <div class="field">
+      <label class="uk-form-label">New coupon code</label>
+      <input class="uk-input" type="text" name="coupon_code" placeholder="e.g. WELCOME10" style="max-width:280px" required>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Percent off (e.g. 10) — or amount off below, not both</label>
+      <input class="uk-input" type="number" name="coupon_percent" min="1" max="100" placeholder="10" style="max-width:140px">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Amount off in AUD (e.g. 5.00)</label>
+      <input class="uk-input" type="number" name="coupon_amount" min="0.01" step="0.01" placeholder="5.00" style="max-width:140px">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Applies to</label>
+      <select class="uk-select" name="coupon_duration" style="max-width:280px">
+        <option value="once">Once — first payment only</option>
+        <option value="forever">Forever — every payment</option>
+        <option value="repeating">Repeating — first payment (same as once for subscriptions)</option>
+      </select>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Create coupon in Stripe</button>
+  </form>
+  <p class="faint" style="margin-top:10px">{{ cancellation_policy }}</p>
+</div>
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Admin users</h2>
+  <p class="faint">Grant other Discord users access to the shared admin settings page (/admin-settings). Admins can adjust settings that persist across updates, but cannot manage Stripe keys or premium grants by user (owner only).</p>
+  <form method="post" class="row" style="margin-top:12px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="add_admin">
+    <div class="field">
+      <label class="uk-form-label">Discord user ID</label>
+      <input class="uk-input" type="text" name="admin_user_id" inputmode="numeric" placeholder="e.g. 123456789012345678" required>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Add admin</button>
+  </form>
+  <div class="table-wrap" style="margin-top:12px">
+    <table class="uk-table uk-table-divider uk-table-hover table">
+      <tr><th>User ID</th><th>Added by</th><th>Added at</th><th></th></tr>
+      {% for a in admin_users %}
+        <tr>
+          <td data-label="User ID">@<{{ a.user_id }}>{{ a.user_id }}</td>
+          <td data-label="Added by" class="faint">{{ a.added_by }}</td>
+          <td data-label="Added at" class="faint">{{ format_renewal(a.added_at) }}</td>
+          <td data-label="">
+            <form method="post" onsubmit="return confirm('Remove admin access for <@{{ a.user_id }}>?')">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="action" value="remove_admin">
+              <input type="hidden" name="admin_user_id" value="{{ a.user_id }}">
+              <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      {% if not admin_users %}
+        <tr><td colspan="4" class="muted">No admins yet. Add one above.</td></tr>
+      {% endif %}
+    </table>
+  </div>
+</div>
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Contact page</h2>
+  <p class="faint">This appears on the public Contact Us page (/contact). Use a line starting with # for a heading. Leave a blank line between paragraphs. Saving replaces the current published text.</p>
+  <form method="post" style="margin-top:16px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="save_page">
+    <input type="hidden" name="page_key" value="contact">
+    <div class="field">
+      <label class="uk-form-label">Contact Us (/contact)</label>
+      <textarea class="uk-textarea page-textarea" name="body" maxlength="20000">{{ contact_body }}</textarea>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Save contact page</button>
+  </form>
+</div>
+{% endblock %}

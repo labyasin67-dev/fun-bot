@@ -1,0 +1,12 @@
+<% layout('./base') -%>
+<% body = `
+<div class="card">
+  <h2>Welcome to Meowchi Bot</h2>
+  <p>Manage your Discord servers with powerful moderation, leveling, games, tickets, and premium features.</p>
+  <% if (!user) { %>
+    <p><a href="/login" class="btn">Login with Discord</a></p>
+  <% } else { %>
+    <p><a href="/servers" class="btn">Go to Servers</a></p>
+  <% } %>
+</div>
+` %>

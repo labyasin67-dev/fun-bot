@@ -1,0 +1,33 @@
+<% layout('./base') -%>
+<% body = `
+<div class="card">
+  <h2>Your Servers</h2>
+  <% if (!servers || servers.length === 0) { %>
+    <div class="empty">No servers found. Make sure the bot is added to your server and you have Administrator permissions.</div>
+  <% } else { %>
+    <div class="grid">
+      <% servers.forEach(function(s) { %>
+        <div class="guild-card">
+          <% if (s.icon) { %>
+            <img src="<%- s.icon %>" alt="<%- s.name %>">
+          <% } else { %>
+            <div style="width:64px;height:64px;background:#2f3136;border-radius:8px;"></div>
+          <% } %>
+          <div class="guild-info">
+            <div class="guild-name"><%- s.name %></div>
+            <div class="guild-meta">
+              <span><%- s.present ? "Online" : "Bot not in server" %></span>
+              <% if (s.members) { %> <span>· <%- s.members %> members</span><% } %>
+            </div>
+          </div>
+          <% if (s.present) { %>
+            <a href="/servers/<%- s.id %>" class="btn">Manage</a>
+          <% } else { %>
+            <a href="#" class="btn btn-secondary">Add Bot</a>
+          <% } %>
+        </div>
+      <% }) %>
+    </div>
+  <% } %>
+</div>
+` %>

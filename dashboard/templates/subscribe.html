@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Subscribe · Meowchi Cafe Premium{% endblock %}
+{% block body %}
+<div class="page-head">{{ ui.cat_icon('credit-card') }}<div><h1 class="page-title">Choose a server</h1>
+<p class="lede">You're buying the <strong>{{ plan_label }}</strong> plan (${{ price }} AUD). Pick a server you can manage that already has Meowchi Cafe in it.</p>
+{% if plan_row %}<p class="muted">{{ plan_row.renewal_note }}</p>{% endif %}
+{% if trial_available %}<p class="muted"><strong>{{ trial_days }}-day free trial available:</strong> tick the trial box below and your card is not charged until the trial ends.</p>{% endif %}
+<p class="muted">{{ cancellation_policy }}</p></div></div>
+{% if servers %}
+  <form method="post" action="/subscribe/checkout">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="plan" value="{{ plan }}">
+    <div class="field">
+      <label class="uk-form-label">Server</label>
+      <select class="uk-select" name="guild_id" required>
+        {% for s in servers %}
+          <option value="{{ s.id }}">{{ s.name }} ({{ s.id }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if trial_available %}
+    <div class="field">
+      <label><input type="checkbox" name="trial" value="1"{% if trial_selected %} checked{% endif %}> Start with a {{ trial_days }}-day free trial (card not charged until it ends)</label>
+    </div>
+    {% endif %}
+    <div class="field">
+      <label class="uk-form-label">Coupon code (optional)</label>
+      <input class="uk-input" type="text" name="coupon_code" placeholder="Enter a promo code" style="max-width:280px">
+      <span class="faint">Coupons live in Stripe. You can also type a Stripe promo code on Stripe's checkout page.</span>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">{% if plan == 'lifetime' %}Pay once with Stripe{% else %}Continue to Stripe{% endif %}</button>
+  </form>
+  <form method="post" action="/cart" style="margin-top:10px">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="add">
+    <input type="hidden" name="plan" value="{{ plan }}">
+    <div class="field">
+      <label class="uk-form-label">Or add this server to your cart instead (see the order on our site first, then pay via Stripe)</label>
+      <select class="uk-select" name="guild_id" required>
+        {% for s in servers %}
+          <option value="{{ s.id }}">{{ s.name }} ({{ s.id }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if trial_available %}
+    <div class="field">
+      <label><input type="checkbox" name="trial" value="1"{% if trial_selected %} checked{% endif %}> Start with a {{ trial_days }}-day free trial</label>
+    </div>
+    {% endif %}
+    <button class="uk-btn uk-btn-secondary btn" type="submit">Add to cart</button>
+    <a class="uk-btn uk-btn-secondary btn" href="/cart">View cart</a>
+  </form>
+{% else %}
+  <p class="muted">I don't see any servers where you have Administrator and the bot is already a member. Invite the bot first, then come back.</p>
+  <a class="uk-btn uk-btn-primary btn" href="{{ invite_url }}">Invite Meowchi Cafe</a>
+{% endif %}
+{% endblock %}

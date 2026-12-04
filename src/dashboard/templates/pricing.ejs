@@ -1,0 +1,20 @@
+<% layout('./base') -%>
+<% body = `
+<div class="card">
+  <h2>Pricing</h2>
+  <p>Meowchi Premium is billed per server.</p>
+  <div class="grid">
+    <% plans.forEach(function(p) { %>
+      <div class="card" style="padding:20px;">
+        <h3><%- p.label %></h3>
+        <div class="stat">A$<%- p.price_dollars %></div>
+        <div class="stat-label"><%- p.period_label %></div>
+        <form method="POST" action="/subscribe/checkout" style="margin-top:16px;">
+          <input type="hidden" name="plan" value="<%- p.key || p.label.toLowerCase() %>">
+          <button type="submit" class="btn" style="width:100%;">Subscribe</button>
+        </form>
+      </div>
+    <% }) %>
+  </div>
+</div>
+` %>

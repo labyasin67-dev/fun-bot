@@ -1,0 +1,22 @@
+<% layout('./base') -%>
+<% body = `
+<div class="card">
+  <h2>Feature Channels</h2>
+  <p>Assign bot features to specific channels.</p>
+  <form method="POST" action="/servers/<%= guildId %>/channels">
+    <label style="display:block;margin-bottom:8px;">Feature</label>
+    <select name="feature" style="width:100%;padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;margin-bottom:16px;">
+      <option value="welcome">Welcome Messages</option>
+      <option value="levelups">Level-up Announcements</option>
+      <option value="modlog">Moderation Log</option>
+      <option value="alts">Alt Detection Alerts</option>
+      <option value="counting">Counting Channel</option>
+      <option value="anonymous">Anonymous Channel</option>
+    </select>
+    <label style="display:block;margin-bottom:8px;">Channel ID (or none to clear)</label>
+    <input name="channel_id" type="text" style="width:100%;padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;" placeholder="Channel ID or 'none'">
+    <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
+    <button type="submit" class="btn">Save Assignment</button>
+  </form>
+</div>
+` %>

@@ -1,0 +1,15 @@
+<% layout('./base') -%>
+<% body = `
+<div class="card">
+  <h2>Billing</h2>
+  <p><%- statusText %></p>
+  <p>Plan: <%- planText || "None" %></p>
+  <% if (paymentsReady) { %>
+    <form method="POST" action="/servers/<%= guildId %>/billing/portal">
+      <button type="submit" class="btn">Manage Subscription (Stripe Portal)</button>
+    </form>
+  <% } else { %>
+    <p style="color:#ed4245;">Stripe payments not configured.</p>
+  <% } %>
+</div>
+` %>

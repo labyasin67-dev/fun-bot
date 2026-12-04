@@ -1,0 +1,16 @@
+<% layout('./base') -%>
+<% body = `
+<div class="card">
+  <h2>Server Overview</h2>
+  <div style="display:flex;gap:24px;margin-bottom:24px;">
+    <div class="stat"><%= memberCount %></div>
+    <div class="stat-label">Total Members</div>
+    <div class="stat"><%= onlineCount %></div>
+    <div class="stat-label">Online</div>
+  </div>
+  <p>Manage settings for <strong><%- guild.name %></strong>.</p>
+  <a href="/servers/<%- guildId %>/channels" class="btn">Feature Channels</a>
+  <a href="/servers/<%- guildId %>/levels" class="btn btn-secondary">Levels</a>
+  <a href="/servers/<%- guildId %>/moderation" class="btn btn-secondary">Moderation</a>
+</div>
+` %>
