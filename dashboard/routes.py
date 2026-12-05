@@ -906,8 +906,8 @@ def register_routes(app: FastAPI) -> None:
                     continue
                 label = role.name[:80]
                 emoji = None
-                color = str(form.get("color") or "").strip() or None
-                await db.add_self_role(guild.id, role_id, label, emoji, color)
+                style = str(form.get("style") or "secondary").strip() or None
+                await db.add_self_role(guild.id, role_id, label, emoji, style)
                 existing_ids.add(role_id)
                 added += 1
             if added:
@@ -929,14 +929,14 @@ def register_routes(app: FastAPI) -> None:
                 msgs.append(f"Removed all {count} self-role(s) from the panel.")
             else:
                 msgs.append("No self-roles to remove.")
-        elif action == "update_color":
+        elif action == "update_style":
             try:
                 role_id = int(form.get("role_id") or 0)
             except ValueError:
                 role_id = 0
-            color = str(form.get("color") or "").strip() or None
-            if await db.update_self_role_color(guild.id, role_id, color):
-                msgs.append("Updated button color.")
+            style = str(form.get("style") or "secondary").strip() or None
+            if await db.update_self_role_style(guild.id, role_id, style):
+                msgs.append("Updated button style.")
             else:
                 return ajax_respond(request, False, "Role not found on panel.", redirect=redirect_url, status_code=400)
         elif action == "post":

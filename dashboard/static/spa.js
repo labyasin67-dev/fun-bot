@@ -433,15 +433,15 @@
       }, { passive: false });
 
     document.addEventListener("change", function (event) {
-      var picker = event.target.closest(".color-picker");
+      var picker = event.target.closest(".style-select");
       if (!picker) return;
       var roleId = picker.getAttribute("data-role-id");
       var meta = document.querySelector('meta[name="csrf-token"]');
       var csrf = meta ? meta.getAttribute("content") : "";
       var formData = new FormData();
-      formData.append("action", "update_color");
+      formData.append("action", "update_style");
       formData.append("role_id", roleId);
-      formData.append("color", picker.value);
+      formData.append("style", picker.value);
       formData.append("csrf_token", csrf);
       fetch(location.pathname + location.search, {
         method: "POST",

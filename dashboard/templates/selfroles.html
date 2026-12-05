@@ -29,8 +29,13 @@
       <input class="uk-input" type="text" name="emoji" maxlength="32" placeholder="🙂">
     </div>
     <div class="field" style="flex:0 0 120px">
-      <label class="uk-form-label">Button color</label>
-      <input class="uk-input" type="color" name="color" value="#38bdf8">
+      <label class="uk-form-label">Button style</label>
+      <select class="uk-select" name="style">
+        <option value="secondary">Secondary</option>
+        <option value="primary">Primary</option>
+        <option value="success">Success</option>
+        <option value="danger">Danger</option>
+      </select>
     </div>
     <button class="uk-btn uk-btn-primary btn" type="submit">Add</button>
   </form>
@@ -42,13 +47,18 @@
     <div style="flex:1">
       {% if items %}
       <table class="uk-table uk-table-divider uk-table-hover table">
-        <tr><th>Role</th><th>Label</th><th>Color</th><th></th></tr>
+        <tr><th>Role</th><th>Label</th><th>Style</th><th></th></tr>
         {% for item in items %}
           <tr data-role-id="{{ item.role_id }}">
             <td data-label="Role">{% if item.role %}@{{ item.role.name }}{% else %}deleted ({{ item.role_id }}){% endif %}</td>
             <td data-label="Label">{{ item.row.emoji or '' }} {{ item.row.label }}</td>
-            <td data-label="Color">
-              <input type="color" name="color" value="{{ item.row.color or '#38bdf8' }}" class="color-picker" data-role-id="{{ item.role_id }}" style="width:40px;height:32px;border:none;border-radius:6px;cursor:pointer;background:none;padding:0;">
+            <td data-label="Style">
+              <select class="uk-select style-select" data-role-id="{{ item.role_id }}">
+                <option value="secondary" {% if item.row.style == 'secondary' %}selected{% endif %}>Secondary</option>
+                <option value="primary" {% if item.row.style == 'primary' %}selected{% endif %}>Primary</option>
+                <option value="success" {% if item.row.style == 'success' %}selected{% endif %}>Success</option>
+                <option value="danger" {% if item.row.style == 'danger' %}selected{% endif %}>Danger</option>
+              </select>
             </td>
             <td data-label="">
               <button type="button" class="btn btn-danger btn-small selfrole-remove" data-action="selfrole-remove" data-role-id="{{ item.role_id }}" data-csrf="{{ csrf_token }}" aria-label="Remove {{ item.role.name or item.role_id }}">

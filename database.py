@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS self_roles (
     role_id INTEGER NOT NULL,
     label TEXT NOT NULL,
     emoji TEXT,
-    color TEXT,
+    style TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, role_id)
 );
@@ -752,7 +752,7 @@ class Database:
 
     # --- self roles ---
 
-    async def add_self_role(self, guild_id: int, role_id: int, label: str, emoji: str | None, color: str | None = None) -> None:
+    async def add_self_role(self, guild_id: int, role_id: int, label: str, emoji: str | None, style: str | None = None) -> None:
         cur = await self.db.execute(
             "SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM self_roles WHERE guild_id = ?",
             (guild_id,),
@@ -761,11 +761,11 @@ class Database:
         order = int(row["n"]) if row else 1
         await self.db.execute(
             """
-            INSERT INTO self_roles (guild_id, role_id, label, emoji, color, sort_order)
+            INSERT INTO self_roles (guild_id, role_id, label, emoji, style, sort_order)
             VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(guild_id, role_id) DO UPDATE SET label = excluded.label, emoji = excluded.emoji, color = excluded.color
+            ON CONFLICT(guild_id, role_id) DO UPDATE SET label = excluded.label, emoji = excluded.emoji, style = excluded.style
             """,
-            (guild_id, role_id, label, emoji, color, order),
+            (guild_id, role_id, label, emoji, style, order),
         )
         await self.db.commit()
 
@@ -785,10 +785,10 @@ class Database:
         await self.db.commit()
         return cur.rowcount
 
-    async def update_self_role_color(self, guild_id: int, role_id: int, color: str | None) -> bool:
+    async def update_self_role_style(self, guild_id: int, role_id: int, style: str | None) -> bool:
         cur = await self.db.execute(
-            "UPDATE self_roles SET color = ? WHERE guild_id = ? AND role_id = ?",
-            (color, guild_id, role_id),
+            "UPDATE self_roles SET style = ? WHERE guild_id = ? AND role_id = ?",
+            (style, guild_id, role_id),
         )
         await self.db.commit()
         return cur.rowcount > 0
@@ -3129,8 +3129,8 @@ class Database:
         cols = {row[1] for row in await cur.fetchall()}
         if not cols:
             return
-        if "color" not in cols:
-            await self.db.execute("ALTER TABLE self_roles ADD COLUMN color TEXT")
+        if "style" not in cols:
+            await self.db.execute("ALTER TABLE self_roles ADD COLUMN style TEXT")
 
     # --- quotes ---
 
