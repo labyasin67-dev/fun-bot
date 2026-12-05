@@ -70,34 +70,33 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="action" value="post">
     <div class="field">
-      <label class="uk-form-label">Channel</label>
-      {{ chansel('channel_id', grouped, allow_none=False) }}
-    </div>
-    <div class="field">
       <label class="check"><input type="checkbox" name="include_message" id="include-message"> <span>Include a message with the panel</span></label>
       <p class="uk-form-help">When on, the formatted message below is posted above the role buttons.</p>
     </div>
+    <div id="message-editor" class="message-editor separated-editor" style="display:none;margin-top:10px">
+      <div class="field">
+        <label class="uk-form-label">Message</label>
+        <div class="rt-toolbar" data-editor="panel-message">
+          <button type="button" data-format="bold" title="Bold"><b>B</b></button>
+          <button type="button" data-format="italic" title="Italic"><i>I</i></button>
+          <button type="button" data-format="underline" title="Underline"><u>U</u></button>
+          <button type="button" data-format="strike" title="Strikethrough"><span style="text-decoration:line-through">S</span></button>
+          <button type="button" data-format="unordered-list" title="Bulleted list">• List</button>
+          <button type="button" data-format="ordered-list" title="Numbered list">1. List</button>
+          <button type="button" data-format="quote" title="Quote block">❝</button>
+          <button type="button" data-format="heading" title="Heading">H</button>
+          <button type="button" data-format="code" title="Inline code">`</button>
+          <button type="button" data-format="link" title="Link">🔗</button>
+          <button type="button" data-format="clear" title="Clear formatting">✕</button>
+        </div>
+        <textarea id="panel-message" name="message" class="uk-input rt-editor" rows="6" placeholder="Type a message to post with the panel..."></textarea>
+      </div>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Channel</label>
+      {{ chansel('channel_id', grouped, allow_none=False) }}
+    </div>
     <button class="uk-btn uk-btn-primary btn green" type="submit">Post panel</button>
   </form>
-
-  <div id="message-editor" class="message-editor separated-editor" style="display:none;margin-top:18px">
-    <div class="field">
-      <label class="uk-form-label">Message</label>
-      <div class="rt-toolbar" data-editor="panel-message">
-        <button type="button" data-format="bold" title="Bold"><b>B</b></button>
-        <button type="button" data-format="italic" title="Italic"><i>I</i></button>
-        <button type="button" data-format="underline" title="Underline"><u>U</u></button>
-        <button type="button" data-format="strike" title="Strikethrough"><span style="text-decoration:line-through">S</span></button>
-        <button type="button" data-format="unordered-list" title="Bulleted list">• List</button>
-        <button type="button" data-format="ordered-list" title="Numbered list">1. List</button>
-        <button type="button" data-format="quote" title="Quote block">❝</button>
-        <button type="button" data-format="heading" title="Heading">H</button>
-        <button type="button" data-format="code" title="Inline code">`</button>
-        <button type="button" data-format="link" title="Link">🔗</button>
-        <button type="button" data-format="clear" title="Clear formatting">✕</button>
-      </div>
-      <textarea id="panel-message" name="message" class="uk-input rt-editor" rows="6" placeholder="Type a message to post with the panel..."></textarea>
-    </div>
-  </div>
 </div>
 {% endblock %}
