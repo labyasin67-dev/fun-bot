@@ -269,6 +269,14 @@
     form.dataset.submitting = "1";
     formSubmitting = true;
     var method = (form.getAttribute("method") || "GET").toUpperCase();
+
+    // Sync the editable Discord preview back into the textarea so it submits.
+    var preview = document.getElementById("panel-preview");
+    var textarea = document.getElementById("panel-message");
+    if (preview && textarea && textarea.style.display === "none") {
+      textarea.value = preview.textContent || "";
+    }
+
     var formData = new FormData(form);
     var btn = form.querySelector("button[type=submit], input[type=submit]");
     if (btn) btn.disabled = true;
@@ -616,18 +624,20 @@
 
   function togglePreview() {
     var textarea = document.getElementById("panel-message");
-    var previewView = document.getElementById("preview-view");
-    var previewContent = document.getElementById("preview-content");
-    if (!textarea || !previewView || !previewContent) return;
+    var preview = document.getElementById("panel-preview");
+    if (!textarea || !preview) return;
     var showing = textarea.style.display === "none";
     if (showing) {
-      // back to edit
+      // return to raw edit: capture what they typed in preview
+      textarea.value = preview.textContent || "";
       textarea.style.display = "";
-      previewView.style.display = "none";
+      preview.style.display = "none";
     } else {
-      previewContent.innerHTML = discordMarkdownToHtml(textarea.value);
+      // enter preview: render markdown into the editable preview div
+      preview.textContent = textarea.value;
       textarea.style.display = "none";
-      previewView.style.display = "";
+      preview.style.display = "";
+      preview.focus();
     }
   }
 

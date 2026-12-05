@@ -1470,9 +1470,8 @@ body.site .nav-highlight > a { color: #bae6fd !important; }
 .discord-preview .spoiler:hover { color: #dcddde; }
 
 /* Inline preview toggle for the message editor */
-.rt-preview-view { background: #36393f; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
-.rt-preview-view .discord-preview { margin: 0; border-radius: 0; border: none; }
-.rt-preview-view button.btn-ghost { margin-top: 8px; float: right; }
+.rt-editor-preview { background: #36393f; border: 1px solid var(--line); border-radius: 8px; color: #dcddde; font-family: "Whitney", "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 16px; line-height: 1.6; min-height: 240px; outline: none; white-space: pre-wrap; word-wrap: break-word; }
+.rt-editor-preview[contenteditable="true"]:focus { outline: 2px solid var(--accent-hex); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
   .nav-highlight { animation: none; }
   #dashboard-content { transition: none; }
