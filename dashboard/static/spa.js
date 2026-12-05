@@ -13,6 +13,7 @@
   var cache = {};
   var inFlight = null;
   var listenersBound = false;
+  var CACHE_TTL = 300000; // 5 minutes — serve cached pages instantly
 
   function init() {
     contentEl = document.getElementById(CONTENT_ID);
@@ -81,9 +82,22 @@
   function navigate(path, replace) {
     if (inFlight) return;
     currentPath = path;
-    clearCache(path);
     if (!replace) {
       history.pushState(null, document.title, path);
+    }
+    var cached = cache[path];
+    var now = Date.now();
+    if (cached && now - cached.time < CACHE_TTL) {
+      if (cached.title) document.title = cached.title;
+      if (cached.flash && cached.flash.length) {
+        renderFlash(cached.flash);
+      }
+      contentEl.innerHTML = cached.html;
+      bindLinks();
+      bindForms();
+      initPageScripts();
+      window.scrollTo(0, 0);
+      return;
     }
     fetchPage(path, function (html, title, flashMessages) {
       if (title) document.title = title;
