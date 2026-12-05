@@ -97,6 +97,11 @@
       if (!isSameOrigin(href)) return;
       var path = normalizePath(href);
       if (path === currentPath) return;
+      // "Manage" buttons on server cards: full page reload so the guild sidebar re-renders.
+      if (link.classList.contains("server-go")) {
+        location.href = href;
+        return;
+      }
       event.preventDefault();
       navigate(path);
     }, { capture: true, passive: false });
