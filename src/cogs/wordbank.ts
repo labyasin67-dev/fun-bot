@@ -185,7 +185,7 @@ export function buildWordRules(minAnswers: number = 15): Array<[string, string, 
   const idx = buildIndex(words)
   const rules: Array<[string, string, string]> = []
   const _add = (prompt: string, kind: string, payload: string) => {
-    if (answersFor(kind, payload, words).length >= minAnswers) {
+    if (answersFor(kind, payload).length >= minAnswers) {
       rules.push([prompt, kind, payload])
     }
   }
