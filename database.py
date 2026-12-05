@@ -795,6 +795,11 @@ class Database:
         return cur.rowcount > 0
 
     async def set_panel_exclusive(self, guild_id: int, exclusive: bool) -> None:
+        # Ensure the column exists (defensive for databases created before the migration ran)
+        cur = await self.db.execute("PRAGMA table_info(self_roles)")
+        cols = {row[1] for row in await cur.fetchall()}
+        if cols and "exclusive" not in cols:
+            await self.db.execute("ALTER TABLE self_roles ADD COLUMN exclusive INTEGER NOT NULL DEFAULT 0")
         await self.db.execute(
             "UPDATE self_roles SET exclusive = ? WHERE guild_id = ?",
             (1 if exclusive else 0, guild_id),
@@ -802,6 +807,10 @@ class Database:
         await self.db.commit()
 
     async def get_panel_exclusive(self, guild_id: int) -> bool:
+        cur = await self.db.execute("PRAGMA table_info(self_roles)")
+        cols = {row[1] for row in await cur.fetchall()}
+        if not cols or "exclusive" not in cols:
+            return False
         cur = await self.db.execute(
             "SELECT exclusive FROM self_roles WHERE guild_id = ? LIMIT 1",
             (guild_id,),
