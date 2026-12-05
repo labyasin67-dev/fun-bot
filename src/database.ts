@@ -1521,6 +1521,186 @@ export class Database {
     return res.rows
   }
 
+  // --- ticket settings ---
+
+  async getTicketSettings(guildId: number): Promise<any> {
+    await this.query("INSERT INTO ticket_settings (guild_id) VALUES ($1) ON CONFLICT DO NOTHING", [guildId])
+    const res = await this.query("SELECT * FROM ticket_settings WHERE guild_id = $1", [guildId])
+    return res.rows[0]
+  }
+
+  async setTicketSettings(guildId: number, fields: Record<string, any>): Promise<any> {
+    await this.getTicketSettings(guildId)
+    const allowed = { enabled: 1, alert_channel_id: 1, closed_channel_id: 1, category_id: 1, staff_role_id: 1, mode: 1 }
+    const unknown = Object.keys(fields).filter((k) => !(k in allowed))
+    if (unknown.length > 0) throw new Error(`Unknown ticket settings: ${unknown.join(", ")}`)
+    const cols = Object.keys(fields).map((k, i) => `${k} = $${i + 2}`).join(", ")
+    const values = Object.values(fields)
+    await this.query(`UPDATE ticket_settings SET ${cols} WHERE guild_id = $1`, [guildId, ...values])
+    return this.getTicketSettings(guildId)
+  }
+
+  async ticketSettings(guildId: number): Promise<any> {
+    return this.getTicketSettings(guildId)
+  }
+
+  // --- ticket categories ---
+
+  async listTicketCategories(guildId: number, enabledOnly = false): Promise<any[]> {
+    if (enabledOnly) {
+      const res = await this.query("SELECT * FROM ticket_categories WHERE guild_id = $1 AND enabled = 1 ORDER BY id ASC", [guildId])
+      return res.rows
+    }
+    const res = await this.query("SELECT * FROM ticket_categories WHERE guild_id = $1 ORDER BY id ASC", [guildId])
+    return res.rows
+  }
+
+  async getTicketCategory(guildId: number, categoryId: number): Promise<any | null> {
+    const res = await this.query("SELECT * FROM ticket_categories WHERE guild_id = $1 AND id = $2", [guildId, categoryId])
+    return res.rows[0] ?? null
+  }
+
+  async findTicketCategory(guildId: number, name: string): Promise<any | null> {
+    const res = await this.query("SELECT * FROM ticket_categories WHERE guild_id = $1 AND lower(name) = lower($2)", [guildId, name.trim()])
+    return res.rows[0] ?? null
+  }
+
+  async addTicketCategory(guildId: number, name: string, parentId: number | null, premiumOnly: boolean): Promise<any> {
+    const exists = await this.findTicketCategory(guildId, name)
+    if (exists) throw new Error("A category with that name already exists.")
+    const res = await this.query("INSERT INTO ticket_categories (guild_id, name, parent_id, premium_only, enabled) VALUES ($1, $2, $3, $4, 1) RETURNING *", [guildId, name.trim(), parentId, premiumOnly ? 1 : 0])
+    return res.rows[0]
+  }
+
+  async updateTicketCategory(guildId: number, categoryId: number, fields: Record<string, any>): Promise<any> {
+    const allowed = { name: 1, parent_id: 1, premium_only: 1, enabled: 1, emoji: 1, route: 1 }
+    const unknown = Object.keys(fields).filter((k) => !(k in allowed))
+    if (unknown.length > 0) throw new Error(`Unknown category fields: ${unknown.join(", ")}`)
+    if ("premium_only" in fields) fields.premium_only = fields.premium_only ? 1 : 0
+    if ("enabled" in fields) fields.enabled = fields.enabled ? 1 : 0
+    const cols = Object.keys(fields).map((k, i) => `${k} = $${i + 2}`).join(", ")
+    const values = Object.values(fields)
+    await this.query(`UPDATE ticket_categories SET ${cols} WHERE guild_id = $1 AND id = $${values.length + 1}`, [guildId, ...values])
+    return this.getTicketCategory(guildId, categoryId)
+  }
+
+  async deleteTicketCategory(guildId: number, categoryId: number): Promise<void> {
+    await this.query("DELETE FROM ticket_categories WHERE guild_id = $1 AND id = $2", [guildId, categoryId])
+  }
+
+  // --- tickets ---
+
+  async nextTicketCode(guildId: number): Promise<string> {
+    const res = await this.query("SELECT MAX(CAST(substr(code, 6) AS INTEGER)) AS max_code FROM tickets WHERE guild_id = $1", [guildId])
+    const maxCode = res.rows[0]?.max_code ?? 0
+    const nextCode = Number(maxCode) + 1
+    return `MEOW-${String(nextCode).padStart(4, "0")}`
+  }
+
+  async createTicket(opts: {
+    guildId: number; code: string; openerId: number; openerName?: string | null; openerAvatar?: string | null;
+    categoryId?: number | null; categoryName?: string | null; subject?: string | null; channelId?: number | null;
+    messageChannelId?: number | null; messageId?: number | null; announceChannelId?: number | null; announceMessageId?: number | null
+  }): Promise<number> {
+    const now = Date.now() / 1000
+    const res = await this.query(
+      `INSERT INTO tickets (guild_id, code, opener_id, opener_name, opener_avatar, category_id, category_name, subject, status, channel_id, message_channel_id, message_id, announce_channel_id, announce_message_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'open', $9, $10, $11, $12, $13, $14) RETURNING id`,
+      [opts.guildId, opts.code, opts.openerId, opts.openerName ?? null, opts.openerAvatar ?? null, opts.categoryId ?? null, opts.categoryName ?? null, opts.subject ?? null, opts.channelId ?? null, opts.messageChannelId ?? null, opts.messageId ?? null, opts.announceChannelId ?? null, opts.announceMessageId ?? null, now],
+    )
+    return Number(res.rows[0].id)
+  }
+
+  async getTicket(guildId: number, ticketId: number): Promise<any | null> {
+    const res = await this.query("SELECT * FROM tickets WHERE guild_id = $1 AND id = $2", [guildId, ticketId])
+    return res.rows[0] ?? null
+  }
+
+  async getTicketByCode(guildId: number, code: string): Promise<any | null> {
+    const res = await this.query("SELECT * FROM tickets WHERE guild_id = $1 AND code = $2", [guildId, code])
+    return res.rows[0] ?? null
+  }
+
+  async ticketForChannel(guildId: number, channelId: number): Promise<any | null> {
+    const res = await this.query("SELECT * FROM tickets WHERE guild_id = $1 AND channel_id = $2", [guildId, channelId])
+    return res.rows[0] ?? null
+  }
+
+  async listTickets(guildId: number, state?: string, limit = 20): Promise<any[]> {
+    if (state) {
+      const res = await this.query("SELECT * FROM tickets WHERE guild_id = $1 AND status = $2 ORDER BY created_at DESC LIMIT $3", [guildId, state, limit])
+      return res.rows
+    }
+    const res = await this.query("SELECT * FROM tickets WHERE guild_id = $1 ORDER BY created_at DESC LIMIT $2", [guildId, limit])
+    return res.rows
+  }
+
+  async claimTicket(guildId: number, ticketId: number, userId: number, userName: string | null, userAvatar: string | null): Promise<void> {
+    const now = Date.now() / 1000
+    await this.query("UPDATE tickets SET claimed_by = $1, claimed_by_name = $2, claimed_by_avatar = $3, claimed_at = $4, status = 'claimed' WHERE id = $5 AND guild_id = $6 AND status = 'open'", [userId, userName ?? null, userAvatar ?? null, now, ticketId, guildId])
+  }
+
+  async closeTicket(guildId: number, ticketId: number, userId: number | null, userName: string | null, userAvatar: string | null): Promise<void> {
+    const now = Date.now() / 1000
+    await this.query("UPDATE tickets SET status = CASE WHEN status IN ('open','claimed') THEN 'closed' ELSE status END, closed_at = $1, closed_by = $2, closed_by_name = $3, closed_by_avatar = $4 WHERE id = $5 AND guild_id = $6", [now, userId, userName ?? null, userAvatar ?? null, ticketId, guildId])
+  }
+
+  async decideTicket(guildId: number, ticketId: number, status: string, decidedBy: number | null, decidedByName: string | null, decidedByAvatar: string | null, decisionReason: string | null): Promise<void> {
+    const now = Date.now() / 1000
+    await this.query(
+      "UPDATE tickets SET status = $1, decided_by = $2, decided_by_name = $3, decided_by_avatar = $4, decided_at = $5, decision_reason = $6 WHERE id = $7 AND guild_id = $8 AND status = 'open'",
+      [status, decidedBy, decidedByName ?? null, decidedByAvatar ?? null, now, decisionReason ?? null, ticketId, guildId],
+    )
+  }
+
+  async deleteTicket(guildId: number, ticketId: number): Promise<boolean> {
+    const res = await this.query("DELETE FROM tickets WHERE guild_id = $1 AND id = $2", [guildId, ticketId])
+    return (res.rowCount ?? 0) > 0
+  }
+
+  async setTicketPanel(ticketId: number, opts: { channelId?: number | null; messageChannelId?: number | null; messageId?: number | null; announceChannelId?: number | null; announceMessageId?: number | null }): Promise<void> {
+    await this.query(
+      `UPDATE tickets SET channel_id = $1, message_channel_id = $2, message_id = $3, announce_channel_id = $4, announce_message_id = $5 WHERE id = $6`,
+      [opts.channelId ?? null, opts.messageChannelId ?? null, opts.messageId ?? null, opts.announceChannelId ?? null, opts.announceMessageId ?? null, ticketId],
+    )
+  }
+
+  async setTicketReporterDM(ticketId: number, channelId: number, messageId: number): Promise<void> {
+    await this.query("UPDATE tickets SET reporter_dm_channel_id = $1, reporter_dm_message_id = $2 WHERE id = $3", [channelId, messageId, ticketId])
+  }
+
+  async ticketChannelStats(guildId: number): Promise<{ open: number; closed: number; total: number }> {
+    const res = await this.query("SELECT status, COUNT(*) AS n FROM tickets WHERE guild_id = $1 GROUP BY status", [guildId])
+    const stats = { open: 0, closed: 0, total: 0 }
+    for (const row of res.rows) {
+      stats.total += Number(row.n)
+      if (row.status === "open") stats.open = Number(row.n)
+      else if (row.status === "closed" || row.status === "claimed") stats.closed = Number(row.n)
+    }
+    return stats
+  }
+
+  async setTicketChannel(ticketId: number, channelId: number | null): Promise<void> {
+    await this.query("UPDATE tickets SET channel_id = $1 WHERE id = $2", [channelId, ticketId])
+  }
+
+  // --- ticket messages ---
+
+  async addTicketMessage(ticketId: number, opts: { guildId: number; channelId: number; authorId: number; authorName: string; content: string; attachments?: string | null; embeds?: string | null }): Promise<number> {
+    const now = Date.now() / 1000
+    const res = await this.query(
+      `INSERT INTO ticket_messages (guild_id, ticket_id, channel_id, author_id, author_name, content, attachments, embeds, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [opts.guildId, ticketId, opts.channelId, opts.authorId, opts.authorName, opts.content, opts.attachments ?? null, opts.embeds ?? null, now],
+    )
+    return Number(res.rows[0].id)
+  }
+
+  async listTicketMessages(ticketId: number, limit = 500): Promise<any[]> {
+    const res = await this.query("SELECT * FROM ticket_messages WHERE ticket_id = $1 ORDER BY created_at ASC LIMIT $2", [ticketId, limit])
+    return res.rows
+  }
+
   // --- quotes ---
 
   async getQuote(guildId: number, number: number): Promise<DatabaseRow | null> {
@@ -1732,6 +1912,243 @@ export class Database {
     if (cols.size > 0 && !cols.has("author_username")) {
       await client.query("ALTER TABLE quotes ADD COLUMN author_username TEXT")
     }
+  }
+
+  // ===== Premium package methods =====
+  async getActivePackage(guildId: number): Promise<DatabaseRow | null> {
+    const res = await this.query(
+      `SELECT * FROM premium_grants WHERE guild_id = $1 AND (expires_at IS NULL OR expires_at > $2) AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+      [guildId, Date.now() / 1000],
+    )
+    return res.rows[0] ?? null
+  }
+
+  async guildHasPremium(guildId: number): Promise<boolean> {
+    const res = await this.query(
+      `SELECT 1 FROM premium_grants WHERE grant_type = 'guild' AND guild_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2) LIMIT 1`,
+      [guildId, Date.now() / 1000],
+    )
+    return res.rows.length > 0
+  }
+
+  async grantPackage(opts: { guildId: number; packageKey: string; grantedBy: number; grantedVia: string; note: string | null; startsAt: number; endsAt: number | null }): Promise<void> {
+    await this.query(
+      `INSERT INTO premium_grants (grant_type, guild_id, expires_at, note, granted_by, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [opts.packageKey, opts.guildId, opts.endsAt, opts.note, opts.grantedBy, opts.startsAt],
+    )
+  }
+
+  async revokePackage(guildId: number, grantedBy: number, note: string | null): Promise<boolean> {
+    const res = await this.query(
+      `UPDATE premium_grants SET revoked_at = $1 WHERE guild_id = $2 AND revoked_at IS NULL`,
+      [Date.now() / 1000, guildId],
+    )
+    return (res.rowCount ?? 0) > 0
+  }
+
+  async getPackageHistory(guildId: number, limit = 10): Promise<DatabaseRow[]> {
+    const res = await this.query(
+      `SELECT * FROM premium_grants WHERE guild_id = $1 ORDER BY created_at DESC LIMIT $2`,
+      [guildId, limit],
+    )
+    return res.rows
+  }
+
+  async hasUsedTrial(guildId: number, key: string): Promise<boolean> {
+    const res = await this.query(
+      `SELECT 1 FROM premium_grants WHERE guild_id = $1 AND grant_type = $2 LIMIT 1`,
+      [guildId, key],
+    )
+    return res.rows.length > 0
+  }
+
+  async hasUsedAnyTrial(guildId: number): Promise<boolean> {
+    const res = await this.query(
+      `SELECT 1 FROM premium_grants WHERE guild_id = $1 AND grant_type = 'trial' LIMIT 1`,
+      [guildId],
+    )
+    return res.rows.length > 0
+  }
+
+  // ===== YouTube methods =====
+  async isYoutubeEnabled(guildId: number): Promise<boolean> {
+    const res = await this.query(`SELECT enabled FROM youtube_settings WHERE guild_id = $1`, [guildId])
+    return res.rows.length > 0 && Number(res.rows[0].enabled) === 1
+  }
+
+  async setYoutubeEnabled(guildId: number, enabled: boolean): Promise<void> {
+    await this.query(
+      `INSERT INTO youtube_settings (guild_id, enabled) VALUES ($1, $2)
+       ON CONFLICT (guild_id) DO UPDATE SET enabled = EXCLUDED.enabled`,
+      [guildId, enabled ? 1 : 0],
+    )
+  }
+
+  async getYoutubeToken(userId: number, guildId: number): Promise<DatabaseRow | null> {
+    const res = await this.query(
+      `SELECT * FROM youtube_tokens WHERE user_id = $1 AND guild_id = $2`,
+      [userId, guildId],
+    )
+    return res.rows[0] ?? null
+  }
+
+  async saveYoutubeToken(userId: number, guildId: number, accessToken: string, refreshToken: string | null, expiresAt: number): Promise<void> {
+    await this.query(
+      `INSERT INTO youtube_tokens (user_id, guild_id, access_token, refresh_token, expires_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (user_id, guild_id) DO UPDATE SET access_token = EXCLUDED.access_token, refresh_token = EXCLUDED.refresh_token, expires_at = EXCLUDED.expires_at`,
+      [userId, guildId, accessToken, refreshToken, expiresAt, Date.now() / 1000],
+    )
+  }
+
+  async addYoutubeSchedule(guildId: number, channelId: number, videoUrl: string, scheduledAt: number): Promise<number> {
+    const res = await this.query(
+      `INSERT INTO youtube_schedule (guild_id, channel_id, video_url, scheduled_at, posted, posted_at)
+       VALUES ($1, $2, $3, $4, 0, NULL) RETURNING id`,
+      [guildId, channelId, videoUrl, scheduledAt],
+    )
+    return Number(res.rows[0].id)
+  }
+
+  async listYoutubeSchedule(guildId: number): Promise<DatabaseRow[]> {
+    const res = await this.query(
+      `SELECT * FROM youtube_schedule WHERE guild_id = $1 AND posted = 0 ORDER BY scheduled_at ASC`,
+      [guildId],
+    )
+    return res.rows
+  }
+
+  // ===== Creator platform methods =====
+  async getCreatorPlatform(guildId: number, userId: number): Promise<DatabaseRow[]> {
+    const res = await this.query(
+      `SELECT * FROM creator_platforms WHERE guild_id = $1 AND user_id = $2`,
+      [guildId, userId],
+    )
+    return res.rows
+  }
+
+  async addCreatorPlatform(guildId: number, userId: number, platform: string, handle: string): Promise<void> {
+    await this.query(
+      `INSERT INTO creator_platforms (guild_id, user_id, platform, handle) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (guild_id, user_id, platform) DO UPDATE SET handle = EXCLUDED.handle`,
+      [guildId, userId, platform, handle],
+    )
+  }
+
+  async removeCreatorPlatform(guildId: number, userId: number, platform: string): Promise<boolean> {
+    const res = await this.query(
+      `DELETE FROM creator_platforms WHERE guild_id = $1 AND user_id = $2 AND platform = $3`,
+      [guildId, userId, platform],
+    )
+    return (res.rowCount ?? 0) > 0
+  }
+
+  async hasCreatorPlatform(guildId: number, userId: number, platform: string): Promise<boolean> {
+    const res = await this.query(
+      `SELECT 1 FROM creator_platforms WHERE guild_id = $1 AND user_id = $2 AND platform = $3 LIMIT 1`,
+      [guildId, userId, platform],
+    )
+    return res.rows.length > 0
+  }
+
+  async countCreatorLinks(guildId: number, userId: number): Promise<number> {
+    const res = await this.query(
+      `SELECT COUNT(*) as c FROM creator_platforms WHERE guild_id = $1 AND user_id = $2`,
+      [guildId, userId],
+    )
+    return Number(res.rows[0].c)
+  }
+
+  async maxCreatorLinks(guildId: number, userId: number): Promise<number | null> {
+    const res = await this.query(
+      `SELECT value FROM owner_settings WHERE key = 'max_creator_links'`,
+      [],
+    )
+    return res.rows.length ? Number(res.rows[0].value) : null
+  }
+
+  // ===== Creator alert methods =====
+  async enableCreatorAlert(guildId: number, userId: number, platform: string): Promise<void> {
+    await this.query(
+      `INSERT INTO creator_alerts (guild_id, user_id, platform, enabled) VALUES ($1, $2, $3, 1)
+       ON CONFLICT (guild_id, user_id, platform) DO UPDATE SET enabled = 1`,
+      [guildId, userId, platform],
+    )
+  }
+
+  async disableCreatorAlert(guildId: number, userId: number, platform: string): Promise<void> {
+    await this.query(
+      `INSERT INTO creator_alerts (guild_id, user_id, platform, enabled) VALUES ($1, $2, $3, 0)
+       ON CONFLICT (guild_id, user_id, platform) DO UPDATE SET enabled = 0`,
+      [guildId, userId, platform],
+    )
+  }
+
+  async getCreatorAlerts(guildId: number, userId: number): Promise<DatabaseRow[]> {
+    const res = await this.query(
+      `SELECT * FROM creator_alerts WHERE guild_id = $1 AND user_id = $2`,
+      [guildId, userId],
+    )
+    return res.rows
+  }
+
+  async setCreatorAlertChannel(guildId: number, channelId: number): Promise<void> {
+    await this.query(
+      `INSERT INTO creator_alert_channels (guild_id, channel_id) VALUES ($1, $2)
+       ON CONFLICT (guild_id) DO UPDATE SET channel_id = EXCLUDED.channel_id`,
+      [guildId, channelId],
+    )
+  }
+
+  // ===== Twitch methods =====
+  async setTwitchEnabled(guildId: number, enabled: boolean): Promise<void> {
+    await this.query(
+      `INSERT INTO twitch_settings (guild_id, enabled) VALUES ($1, $2)
+       ON CONFLICT (guild_id) DO UPDATE SET enabled = EXCLUDED.enabled`,
+      [guildId, enabled ? 1 : 0],
+    )
+  }
+
+  async setTwitchChannel(guildId: number, channelId: number): Promise<void> {
+    await this.query(
+      `INSERT INTO twitch_settings (guild_id, channel_id) VALUES ($1, $2)
+       ON CONFLICT (guild_id) DO UPDATE SET channel_id = EXCLUDED.channel_id`,
+      [guildId, channelId],
+    )
+  }
+
+  async getTrackedStreamers(guildId: number): Promise<DatabaseRow[]> {
+    const res = await this.query(
+      `SELECT * FROM tracked_streamers WHERE guild_id = $1`,
+      [guildId],
+    )
+    return res.rows
+  }
+
+  async addTrackedStreamer(guildId: number, slug: string): Promise<void> {
+    await this.query(
+      `INSERT INTO tracked_streamers (guild_id, slug) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [guildId, slug],
+    )
+  }
+
+  async removeTrackedStreamer(guildId: number, slug: string): Promise<boolean> {
+    const res = await this.query(
+      `DELETE FROM tracked_streamers WHERE guild_id = $1 AND slug = $2`,
+      [guildId, slug],
+    )
+    return (res.rowCount ?? 0) > 0
+  }
+
+  async isTwitchEnabled(guildId: number): Promise<boolean> {
+    const res = await this.query(`SELECT enabled FROM twitch_settings WHERE guild_id = $1`, [guildId])
+    return res.rows.length > 0 && Number(res.rows[0].enabled) === 1
+  }
+
+  async getTwitchChannel(guildId: number): Promise<number | null> {
+    const res = await this.query(`SELECT channel_id FROM twitch_settings WHERE guild_id = $1`, [guildId])
+    return res.rows.length ? Number(res.rows[0].channel_id) : null
   }
 }
 
@@ -2078,6 +2495,16 @@ CREATE TABLE IF NOT EXISTS report_tickets (
     reporter_dm_channel_id BIGINT,
     reporter_dm_message_id BIGINT
 );
+CREATE TABLE IF NOT EXISTS report_notes (
+    id SERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    ticket_id BIGINT NOT NULL,
+    author_id BIGINT NOT NULL,
+    author_name TEXT NOT NULL,
+    author_avatar TEXT,
+    body TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_report_notes_ticket ON report_notes(ticket_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_report_tickets_guild ON report_tickets(guild_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_report_tickets_reporter ON report_tickets(guild_id, reporter_id, status);
@@ -2224,4 +2651,112 @@ CREATE TABLE IF NOT EXISTS respect_log (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_respect_log_giver ON respect_log(guild_id, giver_id, target_id, created_at);
-`
+
+CREATE TABLE IF NOT EXISTS ticket_settings (
+    guild_id BIGINT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    alert_channel_id BIGINT,
+    closed_channel_id BIGINT,
+    category_id BIGINT,
+    staff_role_id BIGINT,
+    mode TEXT NOT NULL DEFAULT 'channel'
+);
+
+CREATE TABLE IF NOT EXISTS ticket_categories (
+    id SERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    name TEXT NOT NULL,
+    parent_id BIGINT,
+    premium_only INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    emoji TEXT,
+    route TEXT NOT NULL DEFAULT 'channel',
+    UNIQUE (guild_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS tickets (
+    id SERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    code TEXT NOT NULL,
+    opener_id BIGINT NOT NULL,
+    opener_name TEXT,
+    opener_avatar TEXT,
+    category_id BIGINT,
+    category_name TEXT,
+    subject TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    claimed_by BIGINT,
+    claimed_by_name TEXT,
+    claimed_by_avatar TEXT,
+    claimed_at REAL,
+    decided_by BIGINT,
+    decided_by_name TEXT,
+    decided_by_avatar TEXT,
+    decided_at REAL,
+    decision_reason TEXT,
+    created_at REAL NOT NULL,
+    closed_at REAL,
+    closed_by BIGINT,
+    closed_by_name TEXT,
+    closed_by_avatar TEXT,
+    channel_id BIGINT,
+    message_channel_id BIGINT,
+    message_id BIGINT,
+    announce_channel_id BIGINT,
+    announce_message_id BIGINT,
+    reporter_dm_channel_id BIGINT,
+    reporter_dm_message_id BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_tickets_guild ON tickets(guild_id, status);
+CREATE INDEX IF NOT EXISTS idx_tickets_code ON tickets(guild_id, code);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_code_guild ON tickets(guild_id, code);
+
+CREATE TABLE IF NOT EXISTS ticket_messages (
+    id SERIAL PRIMARY KEY,
+    guild_id BIGINT NOT NULL,
+    ticket_id BIGINT NOT NULL,
+    channel_id BIGINT NOT NULL,
+    author_id BIGINT NOT NULL,
+    author_name TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    attachments TEXT,
+    embeds TEXT,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ticket_messages_ticket ON ticket_messages(ticket_id, created_at);
+
+CREATE TABLE IF NOT EXISTS creator_platforms (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    platform TEXT NOT NULL,
+    handle TEXT,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (guild_id, user_id, platform)
+);
+
+CREATE TABLE IF NOT EXISTS creator_alerts (
+    guild_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    platform TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (guild_id, user_id, platform)
+);
+
+CREATE TABLE IF NOT EXISTS creator_alert_channels (
+    guild_id BIGINT PRIMARY KEY,
+    channel_id BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS twitch_settings (
+    guild_id BIGINT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    channel_id BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS tracked_streamers (
+    guild_id BIGINT NOT NULL,
+    slug TEXT NOT NULL,
+    PRIMARY KEY (guild_id, slug)
+);
+`;
+

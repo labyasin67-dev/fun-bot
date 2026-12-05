@@ -1,8 +1,32 @@
 <% layout('./base') -%>
 <% body = `
-<div class="card">
-  <h2>Tickets</h2>
-  <p>View and manage support tickets.</p>
-  <div class="empty">Ticket management coming soon.</div>
+<div class="page-head"><div class="icon">🎫</div><div><h1 class="page-title">Tickets</h1><p class="lede">Private tickets with unique IDs, routed by type, with saved transcripts.</p></div></div>
+
+<div class="uk-card card">
+  <h2>Open tickets</h2>
+  <% if (open && open.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr><th>#</th><th>Subject</th><th>Status</th><th>Reporter</th><th>Closed?</th></tr>
+    <% open.forEach(function(item) { %>
+      <tr><td><%- item.id %></td><td><%- item.subject %></td><td><%- item.status %></td><td><%- item.reporter_name %></td><td><span class="muted">No</span></td></tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">No open tickets.</p>
+  <% } %>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Closed tickets</h2>
+  <% if (closed && closed.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr><th>#</th><th>Subject</th><th>Status</th><th>Reporter</th><th>Closed by</th></tr>
+    <% closed.forEach(function(item) { %>
+      <tr><td><%- item.id %></td><td><%- item.subject %></td><td><%- item.status %></td><td><%- item.reporter_name %></td><td><span class="muted">—</span></td></tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">No closed tickets.</p>
+  <% } %>
 </div>
 ` %>

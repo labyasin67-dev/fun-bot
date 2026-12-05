@@ -1,9 +1,137 @@
 <% layout('./base') -%>
 <% body = `
-<div class="card">
-  <h2>Levels</h2>
-  <p>Configure level-up rewards and announcements.</p>
-  <a href="#" class="btn">Configure Level Roles</a>
-  <a href="#" class="btn btn-secondary">View Leaderboard</a>
+<div class="page-head"><div class="icon">📊</div><div><h1 class="page-title">Levels</h1><p class="lede">Automatic roles, where level-ups are announced, the current leaderboard, and tools to add or remove XP.</p></div></div>
+<% if (levels_switch_ready) { %>
+<div class="uk-card card levels-switch<% if (levels_on) { %> is-on<% } else { %> is-off<% } %>">
+  <h2>Levelling — XP and levels <span class="pill<% if (levels_on) { %> pill-on<% } else { %> pill-off<% } %>"><% if (levels_on) { %>On<% } else { %>Paused<% } %></span></h2>
+  <p class="faint">The server's levelling system. <% if (levels_on) { %>Members earn XP from chatting, voice chat, and games.{% } else { %>Levelling is paused. Nobody earns XP from chatting, voice chat, or games. Games give 0 XP. Everyone keeps the XP and levels they already have.{% } %> Currently tracking <strong><%- xp_total %> XP</strong> across <strong><%- xp_members %> member(s)</strong>.</p>
+  <div class="row">
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+      <input type="hidden" name="action" value="danger_on">
+      <button class="uk-btn uk-btn-primary btn" type="submit" <% if (levels_on) { %>disabled<% } %>>Resume levelling</button>
+    </form>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+      <input type="hidden" name="action" value="danger_off">
+      <button class="uk-btn uk-btn-destructive btn danger" type="submit" <% if (!levels_on) { %>disabled<% } %>>Pause levelling</button>
+    </form>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+      <input type="hidden" name="action" value="danger_reset">
+      <button class="uk-btn uk-btn-destructive btn danger" type="submit">Delete all XP</button>
+    </form>
+  </div>
+  <% if (confirm_reset) { %>
+  <div class="uk-card card" style="margin-top:14px">
+    <h2>Delete everyone's XP and levels?</h2>
+    <p>Delete everyone's XP and levels? This will delete ALL XP for EVERY member — everyone goes back to 0. This can't be undone. Voice-time totals are kept, and level roles already given are not removed. Levelling stays on, so members will start earning XP again from now on. That's <strong><%- xp_total %> XP</strong> across <strong><%- xp_members %> member(s)</strong>.</p>
+    <div class="row">
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+        <input type="hidden" name="action" value="danger_reset_confirm">
+        <button class="uk-btn uk-btn-destructive btn danger" type="submit">Yes, delete everything</button>
+      </form>
+      <form method="get" action="/servers/<%- guildId %>/levels">
+        <button class="uk-btn uk-btn-primary btn" type="submit">No, keep everything</button>
+      </form>
+    </div>
+  </div>
+  <% } %>
+</div>
+<% } %>
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Level-up channel</h2>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+    <input type="hidden" name="action" value="channel">
+    <div class="field">
+      <label class="uk-form-label">Announce level-ups in</label>
+      <select class="uk-select" name="levelup_channel">
+        <option value="">None</option>
+        <% textChannels.forEach(function(c) { %>
+          <option value="<%- c.id %>" <% if (levelup_id && levelup_id == c.id) { %>selected<% } %>>#<%- c.name %></option>
+        <% }) %>
+      </select>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Save</button>
+  </form>
+  <p class="faint">If not set, chat level-ups are posted in the channel where they happened.</p>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Add or remove XP</h2>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+    <input type="hidden" name="action" value="xp">
+    <div class="field">
+      <label class="uk-form-label">Member</label>
+      <input class="uk-input" type="text" name="member" placeholder="User ID, @mention, or username" required>
+    </div>
+    <div class="field" style="flex:0 0 140px">
+      <label class="uk-form-label">Amount</label>
+      <input class="uk-input" type="number" name="amount" min="1" max="1000000" required>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit" name="xp_op" value="add">Add XP</button>
+    <button class="uk-btn uk-btn-destructive btn danger" type="submit" name="xp_op" value="remove">Remove XP</button>
+  </form>
+  <p class="faint">Works like <code>.addxp</code> and <code>.removexp</code>: 1 to 1,000,000 XP, and XP never goes below 0.</p>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Level roles</h2>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+    <input type="hidden" name="action" value="add">
+    <div class="field" style="flex:0 0 120px">
+      <label class="uk-form-label">Level</label>
+      <input class="uk-input" type="number" name="level" min="1" max="1000" required>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Role</label>
+      <select class="uk-select" name="role_id" required>
+        <option value="">Select a role</option>
+        <% assignableRoles.forEach(function(role) { %>
+          <option value="<%- role.id %>">@<%- role.name %></option>
+        <% }) %>
+      </select>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Add</button>
+  </form>
+  <% if (role_rows && role_rows.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr><th>Level</th><th>Role</th><th></th></tr>
+    <% role_rows.forEach(function(item) { %>
+      <tr>
+        <td data-label="Level"><%- item.level %></td>
+        <td data-label="Role"><% if (item.role) { %><@<%- item.role.name %><% } else { %><span class="muted">deleted (<%- item.role_id %>)</span><% } %></td>
+        <td data-label="">
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="remove">
+            <input type="hidden" name="level" value="<%- item.level %>">
+            <button class="uk-btn uk-btn-destructive btn danger" type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">No level roles yet.</p>
+  <% } %>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Leaderboard</h2>
+  <% if (board && board.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr><th>#</th><th>Member</th><th>Level</th><th>XP</th></tr>
+    <% board.forEach(function(row) { %>
+      <tr><td data-label="#"><%- row.rank %></td><td data-label="Member"><%- row.name %></td><td data-label="Level"><%- row.level %></td><td data-label="XP"><%- row.xp %></td></tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">No XP has been tracked yet.</p>
+  <% } %>
 </div>
 ` %>

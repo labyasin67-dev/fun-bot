@@ -1,7 +1,17 @@
 import express, { Request, Response } from "express"
 import { Database } from "../database"
+import { MENU_GAMES } from "../cogs/banks"
 import { currentUser, requireUser, canManageGuild, ensureCsrf, requireCsrf, flash, popFlash, avatarUrl } from "./auth"
-import * as path from "path"
+import { registerAuditRoutes } from "./audit_routes"
+import { registerBillingRoutes } from "./billing_routes"
+import { registerCreatorRoutes } from "./creator_routes"
+import { registerTicketRoutes } from "./tickets_routes"
+import { registerTwitchRoutes } from "./twitch_routes"
+import * as archiver from "archiver"
+import * as csvParse from "csv-parse/sync"
+import * as csvStringify from "csv-stringify/sync"
+import * as fs from "fs"
+import * as os from "os"
 
 const PLANS: Record<string, { label: string; price_cents: number; price_dollars: number; period_label: string }> = {
   monthly: { label: "Monthly", price_cents: 1000, price_dollars: 10, period_label: "per month" },
@@ -469,6 +479,236 @@ export function createDashboardRouter(bot: any, db: Database): express.Router {
     res.render("welcome", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, settings, flash: popFlash(req) })
   })
 
+  router.post("/servers/:guildId/welcome", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const form = req.body as any
+    const action = String(form.action || "")
+    const db = (bot as any).db
+    const settingsCog = (bot as any).cogModules?.get("welcome") as any
+    if (action === "save") {
+      const valid = new Set<number>()
+      for (const ch of guild.channels.cache.values()) {
+        if (ch.isTextBased()) valid.add(Number(ch.id))
+      }
+      const channelId = String(req.body.channel_id || "").trim()
+      const chId = channelId && /^\d+$/.test(channelId) && valid.has(Number(channelId)) ? Number(channelId) : null
+      const message = String(req.body.message || "").trim().slice(0, 1800)
+      const leave_enabled = String(req.body.leave_enabled || "") === "1"
+      const leave_channel_id = String(req.body.leave_channel_id || "").trim()
+      const leave_ch_id = leave_channel_id && /^\d+$/.test(leave_channel_id) && valid.has(Number(leave_channel_id)) ? Number(leave_channel_id) : null
+      const leave_message = String(req.body.leave_message || "").trim().slice(0, 1800)
+      const ban_dm_enabled = String(req.body.ban_dm_enabled || "") === "1"
+      const ban_dm_message = String(req.body.ban_dm_message || "").trim().slice(0, 1800)
+      const ban_announce_enabled = String(req.body.ban_announce_enabled || "") === "1"
+      const ban_announce_channel_id = String(req.body.ban_announce_channel_id || "").trim()
+      const ban_announce_ch_id = ban_announce_channel_id && /^\d+$/.test(ban_announce_channel_id) && valid.has(Number(ban_announce_channel_id)) ? Number(ban_announce_channel_id) : null
+      const ban_announce_message = String(req.body.ban_announce_message || "").trim().slice(0, 1800)
+      await db.setSettings(guildId, {
+        welcome_channel_id: chId,
+        welcome_message: message,
+        leave_enabled: leave_enabled ? 1 : 0,
+        leave_channel_id: leave_ch_id,
+        leave_message: leave_message,
+        ban_dm_enabled: ban_dm_enabled ? 1 : 0,
+        ban_dm_message: ban_dm_message,
+        ban_announce_enabled: ban_announce_enabled ? 1 : 0,
+        ban_announce_channel_id: ban_announce_ch_id,
+        ban_announce_message: ban_announce_message,
+      })
+      flash(req, "ok", "Welcome settings saved.")
+    } else if (action === "test") {
+      const cog = (bot as any).cogModules?.get("welcome")
+      if (!cog) { flash(req, "error", "Welcome module is still starting."); return res.redirect(`/servers/${guildId}/welcome`) }
+      try {
+        await cog.send_test_welcome(guild)
+        flash(req, "ok", "Test welcome message sent.")
+      } catch (e: any) {
+        flash(req, "error", String(e.message || e))
+      }
+    }
+    res.redirect(`/servers/${guildId}/welcome`)
+  })
+
+  router.get("/servers/:guildId/youtube", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    res.redirect(`/servers/${req.params.guildId}/integrations`)
+  })
+
+  router.get("/servers/:guildId/integrations", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const cog = bot.cogModules?.get("creator_alerts")
+    const alerts = cog ? await cog.getAlerts(guildId) : []
+    const platforms = await db.getCreatorPlatform(guildId, Number(user.id)) || []
+    res.render("creator_panel", { user, avatarUrl: avatarUrl(user), guildId, guildName: guild.name, platforms, alerts, flash: popFlash(req) })
+  })
+
+  router.post("/servers/:guildId/levels", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const form = req.body as any
+    const action = String(form.action || "")
+    const cog = bot.cogModules?.get("levels_switch") as { setEnabled: (guildId: number, enabled: boolean) => Promise<void> } | undefined
+    const levelingCog = bot.cogModules?.get("leveling") as { addXp?: (guildId: number, userId: number, xp: number) => Promise<void>; removeXp?: (guildId: number, userId: number, xp: number) => Promise<void> } | undefined
+    const valid = new Set<number>()
+    for (const ch of guild.channels.cache.values()) {
+      if (ch.isTextBased()) valid.add(Number(ch.id))
+    }
+    if (action === "levels_switch") {
+      const turnOn = String(form.levels_state || "") === "1"
+      if (cog) await cog.setEnabled(guildId, turnOn)
+      flash(req, "ok", turnOn ? "Levelling is back on — members will earn XP from chatting, voice chat, and games again." : "Levelling paused — nobody earns XP right now. Everyone keeps the XP and levels they already have.")
+    } else if (action === "danger_on") {
+      if (cog) await cog.setEnabled(guildId, true)
+      flash(req, "ok", "Levelling is back on — members will earn XP from chatting, voice chat, and games again.")
+    } else if (action === "danger_off") {
+      if (cog) await cog.setEnabled(guildId, false)
+      flash(req, "ok", "Levelling paused — nobody earns XP right now. Everyone keeps the XP and levels they already have.")
+    } else if (action === "danger_reset_confirm") {
+      const [count, total] = await db.resetGuildXp(guildId)
+      flash(req, "ok", `Deleted ${total.toLocaleString()} XP across ${count.toLocaleString()} member${count === 1 ? "" : "'s"} — everyone is back to 0. Voice-time totals were kept, and level roles already given were not removed. Levelling stays on.`)
+    } else if (action === "channel") {
+      const value = String(form.levelup_channel || "").trim()
+      const channelId = value && /^\d+$/.test(value) && valid.has(Number(value)) ? Number(value) : null
+      await db.setFeatureChannel(guildId, "levelups", channelId)
+      flash(req, "ok", channelId ? `Level-up channel set to <#${channelId}>.` : "Level-up channel cleared.")
+    } else if (action === "xp") {
+      const raw = String(form.member || "").trim()
+      const op = String(form.xp_op || "add")
+      try {
+        const amount = Math.abs(Number(form.amount || 0))
+        if (amount <= 0 || amount > 1000000) throw new Error("invalid")
+        const member = guild.members.cache.get(raw) || guild.members.cache.find((m: any) => m.user.username === raw || m.displayName === raw)
+        const userId = member?.id || (raw.match(/^\d+$/) ? Number(raw) : null)
+        if (userId === null) {
+          flash(req, "error", "I couldn't find that member. Use a user ID, @mention, or username.")
+        } else {
+          const delta = op === "remove" ? -amount : amount
+          try {
+            const result: any = await levelingCog?.addXp?.(guildId, userId, delta)
+            const label = member?.displayName || `ID ${userId}`
+            const verb = delta > 0 ? "Added" : "Removed"
+            const newXp = result?.new_xp ?? 0
+            const newLevel = result?.level ?? 0
+            flash(req, "ok", `${verb} ${Math.abs(delta).toLocaleString()} XP ${delta > 0 ? "to" : "from"} ${label}. They now have ${newXp.toLocaleString()} XP (level ${newLevel}).`)
+          } catch (e: any) {
+            flash(req, "error", String(e.message || e))
+          }
+        }
+      } catch {
+        flash(req, "error", "Enter a positive XP amount between 1 and 1,000,000.")
+      }
+    }
+    res.redirect(`/servers/${guildId}/levels`)
+  })
+
+  router.post("/servers/:guildId/alts", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const form = req.body as any
+    const action = String(form.action || "")
+    const cog = bot.cogModules?.get("altdetect") as { setConfig?: (guildId: number, config: any) => Promise<void>; applyAction?: (guildId: number, flagId: number, action: string) => Promise<void> } | undefined
+    if (action === "save") {
+      const enabled = String(form.enabled || "") === "1"
+      const minAge = Math.max(0, Math.min(365, Number(form.min_age_days || 7)))
+      const actionVal = String(form.alt_action || "log")
+      const roleRaw = String(form.quarantine_role_id || "").trim()
+      const roleId = roleRaw && /^\d+$/.test(roleRaw) && guild.roles.cache.has(roleRaw) ? Number(roleRaw) : null
+      const logRaw = String(form.log_channel_id || "").trim()
+      const logId = logRaw && /^\d+$/.test(logRaw) && guild.channels.cache.has(logRaw) ? Number(logRaw) : null
+      await cog?.setConfig?.(guildId, { enabled, min_age_days: minAge, action: actionVal, quarantine_role_id: roleId, log_channel_id: logId })
+      flash(req, "ok", "Alt detection settings saved. They apply to new joins immediately.")
+    } else if (action === "whitelist_add") {
+      const raw = String(form.user_id || "").trim()
+      if (!/^\d+$/.test(raw)) {
+        flash(req, "error", "Enter a numeric Discord user ID.")
+      } else if (await db.addAltWhitelist(guildId, Number(raw), Number(user.id))) {
+        flash(req, "ok", `Whitelisted <@${raw}>.`)
+      } else {
+        flash(req, "error", "That user is already whitelisted.")
+      }
+    } else if (action === "whitelist_remove") {
+      const raw = String(form.user_id || "").trim()
+      if (/^\d+$/.test(raw) && await db.removeAltWhitelist(guildId, Number(raw))) {
+        flash(req, "ok", "Removed from the whitelist.")
+      } else {
+        flash(req, "error", "That user was not on the whitelist.")
+      }
+    } else if (action === "log_action") {
+      const review = String(form.review || "")
+      const flagId = Number(form.flag_id || 0)
+      const flag = await db.getAltFlag(flagId, guildId)
+      const actor = guild.members.cache.get(user.id)
+      if (!flag) {
+        flash(req, "error", "That flag entry was not found.")
+      } else if (!actor) {
+        flash(req, "error", "I couldn't find you in this server, so I can't apply that action.")
+      } else {
+        const ok = await cog?.applyAction?.(guildId, flagId, review)
+        flash(req, ok ? "ok" : "error", ok ? "Action applied." : "Failed to apply action.")
+      }
+      const q = String(form.q || "")
+      const risk = String(form.risk || "")
+      const page = String(form.page || "1")
+      return res.redirect(`/servers/${guildId}/alts?q=${encodeURIComponent(q)}&risk=${encodeURIComponent(risk)}&page=${encodeURIComponent(page)}`)
+    }
+    res.redirect(`/servers/${guildId}/alts`)
+  })
+
+  router.post("/servers/:guildId/games", async (req: Request, res: Response) => {
+    const user = requireUser(req, res)
+    if (!user) return
+    const guildId = Number(req.params.guildId)
+    if (!canManageGuild(req, guildId)) { flash(req, "error", "You need Administrator in that community."); return res.redirect("/servers") }
+    const guild = bot.guilds?.cache.get(guildId)
+    if (!guild) { flash(req, "error", "The bot is not in that server."); return res.redirect("/servers") }
+    const form = req.body as any
+    const action = String(form.action || "")
+    const valid = new Set<number>()
+    for (const ch of guild.channels.cache.values()) {
+      if (ch.isTextBased()) valid.add(Number(ch.id))
+    }
+    if (action === "game_settings") {
+      const enabledRaw = String(form.enabled_games || "")
+      const enabled = enabledRaw ? enabledRaw.split(",").filter(Boolean) : []
+      for (const g of MENU_GAMES) {
+        await db.setGameEnabled(guildId, g[0], enabled.includes(g[0]))
+      }
+      const channelRaw = String(form.games_channel || "").trim()
+      const channelId = channelRaw && /^\d+$/.test(channelRaw) && valid.has(Number(channelRaw)) ? Number(channelRaw) : null
+      await db.setGameSettings(guildId, { required_role_id: undefined })
+      if (channelId !== null) {
+        await db.setGameSettings(guildId, { required_role_id: channelId })
+      }
+      const roleRaw = String(form.required_role || "").trim()
+      const roleId = roleRaw && /^\d+$/.test(roleRaw) && guild.roles.cache.has(roleRaw) ? Number(roleRaw) : null
+      await db.setGameSettings(guildId, { required_role_id: roleId as number | undefined })
+      const winXp = Math.max(0, Math.min(1000000, Number(form.win_xp || 25)))
+      const cooldown = Math.max(0, Math.min(3600, Number(form.cooldown_seconds || 0)))
+      await db.setGameSettings(guildId, { win_xp: winXp, cooldown_seconds: cooldown })
+      flash(req, "ok", "Game settings saved.")
+    }
+    res.redirect(`/servers/${guildId}/games`)
+  })
+
   router.get("/servers/:guildId/selfroles", async (req: Request, res: Response) => {
     const user = requireUser(req, res)
     if (!user) return
@@ -543,6 +783,13 @@ export function createDashboardRouter(bot: any, db: Database): express.Router {
   router.get("/health", (_req: Request, res: Response) => {
     res.json({ status: "ok", bot_ready: bot.isReady?.() })
   })
+
+  // --- Register feature route modules ---
+  registerAuditRoutes(router, bot, db)
+  registerBillingRoutes(router, bot, db)
+  registerCreatorRoutes(router, bot, db)
+  registerTicketRoutes(router, bot, db)
+  registerTwitchRoutes(router, bot, db)
 
   return router
 }

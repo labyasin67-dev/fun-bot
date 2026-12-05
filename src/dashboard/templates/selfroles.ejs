@@ -1,8 +1,74 @@
 <% layout('./base') -%>
 <% body = `
-<div class="card">
-  <h2>Self Roles</h2>
-  <p>Configure self-assignable roles.</p>
-  <div class="empty">Self role configuration coming soon.</div>
+<div class="page-head"><div class="icon">🎭</div><div><h1 class="page-title">Self Roles</h1><p class="lede">Members can tap a button to add or remove these roles. Post or refresh the panel into a channel below.</p></div></div>
+
+<div class="uk-card card">
+  <h2>Add a role</h2>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+    <input type="hidden" name="action" value="add">
+    <div class="field">
+      <label class="uk-form-label">Roles</label>
+      <select class="uk-select" name="role_id" multiple required size="6">
+        <option value="">Select one or more roles</option>
+        <% assignable.forEach(function(role) { %>
+          <option value="<%- role.id %>">@<%- role.name %></option>
+        <% }) %>
+      </select>
+      <p class="uk-form-help">Hold Ctrl (or Cmd on Mac) to select multiple roles.</p>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Button label (optional)</label>
+      <input class="uk-input" type="text" name="label" maxlength="80" placeholder="Defaults to the role name">
+    </div>
+    <div class="field" style="flex:0 0 120px">
+      <label class="uk-form-label">Emoji</label>
+      <input class="uk-input" type="text" name="emoji" maxlength="32" placeholder="🙂">
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Add</button>
+  </form>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>On the panel</h2>
+  <% if (items && items.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr><th>Role</th><th>Label</th><th></th></tr>
+    <% items.forEach(function(item) { %>
+      <tr>
+        <td data-label="Role"><% if (item.role) { %><@<%- item.role.name %>% } else { %><span class="muted">deleted (<%- item.role_id %>)</span><% } %></td>
+        <td data-label="Label"><%- item.row.emoji || '' %> <%- item.row.label %></td>
+        <td data-label="">
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="remove">
+            <input type="hidden" name="role_id" value="<%- item.role_id %>">
+            <button class="uk-btn uk-btn-destructive btn danger" type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">No self-roles yet.</p>
+  <% } %>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Post or refresh the panel</h2>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+    <input type="hidden" name="action" value="post">
+    <div class="field">
+      <label class="uk-form-label">Channel</label>
+      <select class="uk-select" name="channel_id">
+        <option value="">None</option>
+        <% textChannels.forEach(function(c) { %>
+          <option value="<%- c.id %>">#<%- c.name %></option>
+        <% }) %>
+      </select>
+    </div>
+    <button class="uk-btn uk-btn-primary btn green" type="submit">Post panel</button>
+  </form>
 </div>
 ` %>

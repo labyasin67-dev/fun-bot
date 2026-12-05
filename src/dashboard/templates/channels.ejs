@@ -1,22 +1,57 @@
 <% layout('./base') -%>
 <% body = `
-<div class="card">
-  <h2>Feature Channels</h2>
-  <p>Assign bot features to specific channels.</p>
-  <form method="POST" action="/servers/<%= guildId %>/channels">
-    <label style="display:block;margin-bottom:8px;">Feature</label>
-    <select name="feature" style="width:100%;padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;margin-bottom:16px;">
-      <option value="welcome">Welcome Messages</option>
-      <option value="levelups">Level-up Announcements</option>
-      <option value="modlog">Moderation Log</option>
-      <option value="alts">Alt Detection Alerts</option>
-      <option value="counting">Counting Channel</option>
-      <option value="anonymous">Anonymous Channel</option>
-    </select>
-    <label style="display:block;margin-bottom:8px;">Channel ID (or none to clear)</label>
-    <input name="channel_id" type="text" style="width:100%;padding:10px;background:#2f3136;border:1px solid #3e4146;border-radius:8px;color:#fff;" placeholder="Channel ID or 'none'">
-    <input type="hidden" name="csrf_token" value="<%= csrfToken %>">
-    <button type="submit" class="btn">Save Assignment</button>
-  </form>
-</div>
+<div class="page-head"><div class="icon">📋</div><div><h1 class="page-title">Channels</h1><p class="lede">Point each feature at a channel. Anonymous and Troll can use more than one channel. Game channels moved to the <a href="/servers/<%- guildId %>/games">Games page</a>. Changes apply immediately, without a restart.</p></div></div>
+<form method="post" class="uk-card card">
+  <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+  <% features.forEach(function(f) { %>
+    <div class="field">
+      <label class="uk-form-label" for="f-<%- f.key %>"><%- f.key %> — <%- f.label %></label>
+      <% if (f.key === 'anonymous') { %>
+        <select class="uk-select" name="anonymous" multiple style="min-height:120px">
+          <% textChannels.forEach(function(ch) { %>
+            <option value="<%- ch.id %>" <% if (assigned['anonymous'] && assigned['anonymous'].includes(ch.id)) { %>selected<% } %>>#<%- ch.name %></option>
+          <% }) %>
+        </select>
+        <span class="faint">Hold Ctrl/Cmd to select multiple. Every message in these channels is deleted and re-posted as a locked <strong>Anonymous User #XXXX</strong> with a random default Discord avatar — real name, roles and badges never show, and the message text itself is not changed.</span>
+        <div class="anon-box">
+          <strong>👻 Anonymous channels</strong>
+          <p class="muted">Every message is re-posted as a locked <strong>Anonymous User #XXXX</strong>. Use <strong>Send anonymously</strong> to post without a typing indicator.</p>
+        </div>
+      <% } else if (f.key === 'troll') { %>
+        <select class="uk-select" name="troll" multiple style="min-height:120px">
+          <% textChannels.forEach(function(ch) { %>
+            <option value="<%- ch.id %>" <% if (assigned['troll'] && assigned['troll'].includes(ch.id)) { %>selected<% } %>>#<%- ch.name %></option>
+          <% }) %>
+        </select>
+        <span class="faint">Hold Ctrl/Cmd to select multiple. Trolled members' messages are only deleted and re-posted with the effect in these channels. If you pick none, troll effects apply in every channel.</span>
+      <% } else { %>
+        <select class="uk-select" name="<%- f.key %>">
+          <option value="">None</option>
+          <% textChannels.forEach(function(ch) { %>
+            <option value="<%- ch.id %>" <% if (assigned[f.key] && assigned[f.key] == ch.id) { %>selected<% } %>>#<%- ch.name %></option>
+          <% }) %>
+        </select>
+      <% } %>
+    </div>
+  <% }) %>
+  <% if (anon_ids && anon_ids.length) { %>
+  <h2>Anonymous settings</h2>
+  <p class="faint">Per anonymous channel. Pick channels above, save, then come back here to tweak a newly added channel.</p>
+  <% anon_ids.forEach(function(cid) { %>
+    <% const ch = textChannels.find(function(c) { return c.id === cid }) %>
+    <% const st = anon_settings[cid] || { allow_images: 1, allow_links: 1, slowmode_seconds: 5, modal_only: 0, bump_control: 1 } %>
+    <div class="anon-channel-settings">
+      <strong>#<%- ch ? ch.name : cid %></strong>
+      <div class="row" style="margin-top:8px">
+        <label class="check"><input class="uk-checkbox" type="checkbox" name="anon_allow_images_<%- cid %>" <% if (st.allow_images) { %>checked<% } %>> Allow images</label>
+        <label class="check"><input class="uk-checkbox" type="checkbox" name="anon_allow_links_<%- cid %>" <% if (st.allow_links) { %>checked<% } %>> Allow links</label>
+        <label class="check"><input class="uk-checkbox" type="checkbox" name="anon_modal_only_<%- cid %>" <% if (st.modal_only) { %>checked<% } %>> Modal only (block direct typing)</label>
+        <label class="check"><input class="uk-checkbox" type="checkbox" name="anon_bump_control_<%- cid %>" <% if (st.bump_control) { %>checked<% } %>> Keep Send anonymously button at bottom</label>
+        <label class="check">Slowmode (seconds per identity) <input class="uk-input" type="number" name="anon_slowmode_<%- cid %>" value="<%- st.slowmode_seconds %>" min="0" max="120" style="width:80px"></label>
+      </div>
+    </div>
+  <% }) %>
+  <% } %>
+  <button class="uk-btn uk-btn-primary btn" type="submit">Save assignments</button>
+</form>
 ` %>

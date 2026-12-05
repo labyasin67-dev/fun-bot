@@ -1,8 +1,0 @@
-{% extends "base.html" %}
-{% block title %}Creator Integration · Twitch alerts · {{ guild_name }}{% endblock %}
-{% block body %}
-<div class="page-head">{{ ui.cat_icon('twitch') }}<div><h1 class="page-title">Creator Integration</h1>
-<p class="lede">Twitch live alerts for {{ guild_name }}.</p></div></div>
-{% if show_menu %}{{ ui.creator_menu(guild_id, 'twitch') }}{% endif %}
-{{ ui.twitch_panel(panel) }}
-{% endblock %}

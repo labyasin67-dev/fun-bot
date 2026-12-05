@@ -1,8 +1,152 @@
 <% layout('./base') -%>
 <% body = `
-<div class="card">
-  <h2>Creator Integration</h2>
-  <p>Set up upload alerts for YouTube, TikTok, and more.</p>
-  <div class="empty">Creator Integration coming soon.</div>
+<div class="page-head"><div class="icon">📺</div><div><h1 class="page-title">Creator Integration</h1><p class="lede">Post new uploads from YouTube, TikTok, Dailymotion, Spotify or Google News in a channel, with an optional @everyone, @here or role ping. Schedule videos and play them as embeds. Twitch live alerts are in the menu under Twitch alerts.</p></div></div>
+
+<div class="uk-card card creator-add">
+  <h2>Creator alerts</h2>
+  <p class="faint">Pick a platform, then paste a channel link, @handle, Spotify link, or — for Google — a search query. No YouTube login is needed. New uploads are checked about every 5 minutes, and items that already exist are never posted. Spotify alerts work best when the bot has API credentials set; without them, Spotify only checks the public page. Twitch live alerts are under the Twitch alerts menu.</p>
+  <form method="post" action="/servers/<%- guildId %>/creator" class="creator-form">
+    <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+    <input type="hidden" name="action" value="add">
+    <div class="field">
+      <label class="uk-form-label">Platform</label>
+      <select class="uk-select" name="platform">
+        <% creatorPlatforms.forEach(function(p) { %>
+          <option value="<%- p[0] %>" <% if (p[0] === 'youtube') { %>selected<% } %>><%- p[1] %></option>
+        <% }) %>
+      </select>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Channel / link / query</label>
+      <input class="uk-input" type="text" name="link" placeholder="YouTube: https://youtube.com/@name, @name or UC… ID · TikTok: tiktok.com/@handle · Dailymotion: dailymotion.com/name · Spotify: open.spotify.com/… link · Google: a search query" required maxlength="300">
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Post in</label>
+      <select class="uk-select" name="discord_channel">
+        <% creatorGrouped.forEach(function(group) { %>
+          <optgroup label="<%- group[0] %>">
+            <% group[1].forEach(function(c) { %>
+              <option value="<%- c.id %>"><%- c.name %></option>
+            <% }) %>
+          </optgroup>
+        <% }) %>
+      </select>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Ping</label>
+      <select class="uk-select" name="ping_type">
+        <option value="none" selected>None</option>
+        <option value="everyone">@everyone</option>
+        <option value="here">@here</option>
+        <option value="role">A role…</option>
+      </select>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Role (only if “A role…”)</label>
+      <select class="uk-select" name="ping_role">
+        <option value="">—</option>
+        <% creatorRoles.forEach(function(role) { %>
+          <option value="<%- role.id %>">@<%- role.name %></option>
+        <% }) %>
+      </select>
+    </div>
+    <div class="field creator-wide">
+      <label class="uk-form-label">Message (optional)</label>
+      <textarea class="uk-textarea" name="message" maxlength="1500" rows="3" placeholder="<%- creatorDefaultMessage %>"></textarea>
+      <span class="faint">Placeholders: <%- creatorPlaceholders %>. Leave blank for the default. The video link is always included.</span>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Add alert</button>
+  </form>
 </div>
+
+<div class="creator-list">
+  <% if (!creatorCards || creatorCards.length === 0) { %>
+  <div class="uk-card card" style="margin-top:14px"><p class="muted">No alerts yet. Add a channel above.</p></div>
+  <% } %>
+  <% creatorCards.forEach(function(a) { %>
+  <div class="uk-card card creator-card <% if (!a.enabled) { %>is-off<% } %>" style="margin-top:14px">
+    <div class="creator-head">
+      <div class="creator-title">
+        <strong><%- a.name %></strong>
+        <span class="pill<% if (a.enabled) { %> on<% } else { %> bad<% } %>"><% if (a.enabled) { %>On<% } else { %>Off<% } %></span>
+        <span class="pill">#<%- a.num %></span>
+        <% if (a.platformLabel) { %><span class="pill"><%- a.platformLabel %></span><% } %>
+      </div>
+      <a class="faint" href="<%- a.ytUrl %>" target="_blank" rel="noopener noreferrer">View on <%- a.platformLabel || 'YouTube' %></a>
+    </div>
+    <p class="creator-meta">
+      Posts in <strong><% if (a.channelName) { %><#<%- a.channelName %>><% } else { %>a missing channel<% } %></strong>
+      · Ping: <strong><%- a.pingLabel %></strong>
+    </p>
+    <% if (a.message) { %><p class="creator-msg faint"><%- a.message %></p>{% } else { %><p class="creator-msg faint">Default message</p>{% } %>
+    <% if (a.warnings && a.warnings.length) { %>
+      <% a.warnings.forEach(function(w) { %>
+        <div class="flash error creator-warn">⚠ <%- w %></div>
+      <% }) %>
+    <% } %>
+    <div class="creator-actions">
+      <form method="post" action="/servers/<%- guildId %>/creator">
+        <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+        <input type="hidden" name="action" value="toggle"><input type="hidden" name="num" value="<%- a.num %>">
+        <button class="uk-btn uk-btn-secondary btn secondary" type="submit"><% if (a.enabled) { %>Turn off<% } else { %>Turn on<% } %></button>
+      </form>
+      <form method="post" action="/servers/<%- guildId %>/creator">
+        <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+        <input type="hidden" name="action" value="test"><input type="hidden" name="num" value="<%- a.num %>">
+        <button class="uk-btn uk-btn-secondary btn secondary" type="submit">Send test</button>
+      </form>
+      <form method="post" action="/servers/<%- guildId %>/creator" onsubmit="return confirm('Remove this alert?');">
+        <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+        <input type="hidden" name="action" value="remove"><input type="hidden" name="num" value="<%- a.num %>">
+        <button class="uk-btn uk-btn-destructive btn danger" type="submit">Remove</button>
+      </form>
+    </div>
+    <details class="creator-edit">
+      <summary>Edit</summary>
+      <form method="post" action="/servers/<%- guildId %>/creator" class="creator-form">
+        <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+        <input type="hidden" name="action" value="edit"><input type="hidden" name="num" value="<%- a.num %>">
+        <div class="field">
+          <label class="uk-form-label">Post in</label>
+          <select class="uk-select" name="discord_channel">
+            <% creatorGrouped.forEach(function(group) { %>
+              <optgroup label="<%- group[0] %>">
+                <% group[1].forEach(function(c) { %>
+                  <option value="<%- c.id %>" <% if (a.channelId && a.channelId === c.id) { %>selected<% } %>><%- c.name %></option>
+                <% }) %>
+              </optgroup>
+            <% }) %>
+          </select>
+        </div>
+        <div class="field">
+          <label class="uk-form-label">Ping</label>
+          <select class="uk-select" name="ping_type">
+            <option value="none" <% if (a.pingType === 'none') { %>selected<% } %>>None</option>
+            <option value="everyone" <% if (a.pingType === 'everyone') { %>selected<% } %>>@everyone</option>
+            <option value="here" <% if (a.pingType === 'here') { %>selected<% } %>>@here</option>
+            <option value="role" <% if (a.pingType === 'role') { %>selected<% } %>>A role…</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="uk-form-label">Role</label>
+          <select class="uk-select" name="ping_role">
+            <option value="">—</option>
+            <% creatorRoles.forEach(function(role) { %>
+              <option value="<%- role.id %>" <% if (a.roleId === role.id) { %>selected<% } %>>@<%- role.name %></option>
+            <% }) %>
+          </select>
+        </div>
+        <div class="field creator-wide">
+          <label class="uk-form-label">Message</label>
+          <textarea class="uk-textarea" name="message" maxlength="1500" rows="3" placeholder="<%- creatorDefaultMessage %>"><%- a.message %></textarea>
+          <span class="faint"><%- creatorPlaceholders %>. Clear it to use the default.</span>
+        </div>
+        <button class="uk-btn uk-btn-primary btn" type="submit">Save</button>
+      </form>
+    </details>
+  </div>
+  <% }) %>
+</div>
+<p class="faint" style="margin-top:10px">Commands: <code>.creator &lt;platform&gt; add</code>, <code>list</code>, <code>remove</code>, <code>test</code> — e.g. <code>.creator tiktok add tiktok.com/@name #posts</code> — plus <code>.creator message</code>, <code>ping</code>, <code>toggle</code>. @everyone needs the bot to have Mention Everyone in that channel. Twitch live alerts are under the Twitch alerts menu, or <code>/twitch link</code>.</p>
+<div style="height:14px"></div>
 ` %>

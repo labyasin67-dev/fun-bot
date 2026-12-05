@@ -1,11 +1,16 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Contact Us</title>
-</head>
-<body>
-  <h1>Contact Us</h1>
-  <p>Contact the Meowchi Bot operator.</p>
-</body>
-</html>
+<% layout('./base') -%>
+<% body = `
+<div class="page-head"><div class="icon">📄</div><div><h1 class="page-title">Site page</h1><p class="lede">Edit custom site page content.</p></div></div>
+
+<div class="uk-card card">
+  <h2>Site page editor</h2>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+    <div class="field">
+      <label class="uk-form-label">Content</label>
+      <textarea class="uk-textarea" name="body" rows="10"><%- body || '' %></textarea>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Save</button>
+  </form>
+</div>
+` %>

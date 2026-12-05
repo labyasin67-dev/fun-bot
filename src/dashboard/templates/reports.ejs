@@ -1,8 +1,385 @@
 <% layout('./base') -%>
 <% body = `
-<div class="card">
-  <h2>Reports</h2>
-  <p>View and manage user reports.</p>
-  <div class="empty">Report management coming soon.</div>
+<div class="page-head"><div class="icon">🎫</div><div><h1 class="page-title">Reports</h1><p class="lede">Members can report a message or a person with <code>.report</code> or the <strong>Report Message</strong> right-click menu. By default, reports are posted as an embed in your tickets channel. A private ticket channel is optional.</p></div></div>
+
+<div class="uk-card card">
+  <h2>Settings</h2>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+    <input type="hidden" name="action" value="settings">
+    <div class="field" style="flex:0 0 140px">
+      <label class="uk-form-label">Feature</label>
+      <select class="uk-select" name="enabled">
+        <option value="1" <% if (enabled) { %>selected<% } %>>On</option>
+        <option value="0" <% if (!enabled) { %>selected<% } %>>Off</option>
+      </select>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Delivery</label>
+      <select class="uk-select" name="mode">
+        <option value="channel" <% if (mode !== 'ticket') { %>selected<% } %>>Tickets channel (default)</option>
+        <option value="ticket" <% if (mode === 'ticket') { %>selected<% } %>>Private ticket channel</option>
+      </select>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Tickets channel</label>
+      <select class="uk-select" name="alert_channel_id">
+        <option value="">Not set</option>
+        <% textChannels.forEach(function(c) { %>
+          <option value="<%- c.id %>" <% if (alertChannelId && alertChannelId == c.id) { %>selected<% } %>>#<%- c.name %></option>
+        <% }) %>
+      </select>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Closed tickets channel</label>
+      <select class="uk-select" name="closed_channel_id">
+        <option value="">Not set</option>
+        <% textChannels.forEach(function(c) { %>
+          <option value="<%- c.id %>" <% if (closedChannelId && closedChannelId == c.id) { %>selected<% } %>>#<%- c.name %></option>
+        <% }) %>
+      </select>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Ticket category (optional)</label>
+      <select class="uk-select" name="category_id">
+        <option value="">No category</option>
+        <% categories.forEach(function(cat) { %>
+          <option value="<%- cat.id %>" <% if (categoryId === cat.id) { %>selected<% } %>>#<%- cat.name %></option>
+        <% }) %>
+      </select>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Staff role</label>
+      <select class="uk-select" name="staff_role_id">
+        <option value="">Don't ping a role</option>
+        <% assignableRoles.forEach(function(role) { %>
+          <option value="<%- role.id %>" <% if (staffRoleId === role.id) { %>selected<% } %>>@<%- role.name %></option>
+        <% }) %>
+      </select>
+    </div>
+    <button class="uk-btn uk-btn-primary btn" type="submit">Save</button>
+  </form>
+  <p class="faint">When this is off, <code>.report</code> tells members that reports are disabled. New reports go to the tickets channel (or a ticket under the category, in ticket mode). When a report is approved, denied or closed, a summary is posted to the closed tickets channel and the original is removed. Only the staff role is pinged for new reports. Decision reasons are sent to the reporter by DM.</p>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Open reports</h2>
+  <% if (openItems && openItems.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr>
+      <th>#</th>
+      <th>Reporter</th>
+      <th>Reported</th>
+      <th>Reason</th>
+      <th>Message</th>
+      <th>Claimed by</th>
+      <th>Opened</th>
+      <th></th>
+    </tr>
+    <% openItems.forEach(function(item) { %>
+      <tr>
+        <td data-label="#"><%- item.id %></td>
+        <td data-label="Reporter"><%- item.reporter.name %></td>
+        <td data-label="Reported"><%- item.reported.name %></td>
+        <td data-label="Reason"><%- item.reason || '—' %></td>
+        <td data-label="Message"><% if (item.messageLink) { %><a href="<%- item.messageLink %>" target="_blank" rel="noopener noreferrer">Open</a><% } else { %>—<% } %></td>
+        <td data-label="Claimed by"><%- item.claimed.name %><% if (item.claimedAt) { %><br><span class="muted"><%- item.claimedAt %></span><% } %></td>
+        <td data-label="Opened"><%- item.created %></td>
+        <td data-label="">
+          <form method="post" style="display:inline">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="approve">
+            <input type="hidden" name="ticket_id" value="<%- item.id %>">
+            <input class="uk-input" type="text" name="reason" maxlength="500" placeholder="Reason (optional)" style="width:140px">
+            <button class="uk-btn uk-btn-primary uk-btn-sm btn green small" type="submit">Approve</button>
+          </form>
+          <form method="post" style="display:inline">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="deny">
+            <input type="hidden" name="ticket_id" value="<%- item.id %>">
+            <input class="uk-input" type="text" name="reason" maxlength="500" placeholder="Reason (optional)" style="width:140px">
+            <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Deny</button>
+          </form>
+          <form method="post" style="display:inline" onsubmit="return confirm('Delete report #<%- item.id %>? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="ticket_id" value="<%- item.id %>">
+            <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">None.</p>
+  <% } %>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Approved reports</h2>
+  <% if (approvedItems && approvedItems.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr>
+      <th>#</th>
+      <th>Reporter</th>
+      <th>Reported</th>
+      <th>Reason</th>
+      <th>Message</th>
+      <th>Claimed by</th>
+      <th>Decision</th>
+      <th></th>
+    </tr>
+    <% approvedItems.forEach(function(item) { %>
+      <tr>
+        <td data-label="#"><%- item.id %></td>
+        <td data-label="Reporter"><%- item.reporter.name %></td>
+        <td data-label="Reported"><%- item.reported.name %></td>
+        <td data-label="Reason"><%- item.reason || '—' %></td>
+        <td data-label="Message"><% if (item.messageLink) { %><a href="<%- item.messageLink %>" target="_blank" rel="noopener noreferrer">Open</a><% } else { %>—<% } %></td>
+        <td data-label="Claimed by"><%- item.claimed.name %><% if (item.claimedAt) { %><br><span class="muted"><%- item.claimedAt %></span><% } %></td>
+        <td data-label="Decision"><%- item.decided.name %><% if (item.decidedAt) { %><br><span class="muted"><%- item.decidedAt %></span><% } %><% if (item.decisionReason) { %><br>{{ item.decisionReason }}{% } %></td>
+        <td data-label="">
+          <form method="post" style="display:inline" onsubmit="return confirm('Delete report #<%- item.id %>? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="ticket_id" value="<%- item.id %>">
+            <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">None.</p>
+  <% } %>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Denied reports</h2>
+  <% if (deniedItems && deniedItems.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr>
+      <th>#</th>
+      <th>Reporter</th>
+      <th>Reported</th>
+      <th>Reason</th>
+      <th>Message</th>
+      <th>Claimed by</th>
+      <th>Decision</th>
+      <th></th>
+    </tr>
+    <% deniedItems.forEach(function(item) { %>
+      <tr>
+        <td data-label="#"><%- item.id %></td>
+        <td data-label="Reporter"><%- item.reporter.name %></td>
+        <td data-label="Reported"><%- item.reported.name %></td>
+        <td data-label="Reason"><%- item.reason || '—' %></td>
+        <td data-label="Message"><% if (item.messageLink) { %><a href="<%- item.messageLink %>" target="_blank" rel="noopener noreferrer">Open</a><% } else { %>—<% } %></td>
+        <td data-label="Claimed by"><%- item.claimed.name %><% if (item.claimedAt) { %><br><span class="muted"><%- item.claimedAt %></span><% } %></td>
+        <td data-label="Decision"><%- item.decided.name %><% if (item.decidedAt) { %><br><span class="muted"><%- item.decidedAt %></span><% } %><% if (item.decisionReason) { %><br>{{ item.decisionReason }}{% } %></td>
+        <td data-label="">
+          <form method="post" style="display:inline" onsubmit="return confirm('Delete report #<%- item.id %>? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="ticket_id" value="<%- item.id %>">
+            <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">None.</p>
+  <% } %>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Withdrawn reports</h2>
+  <% if (withdrawnItems && withdrawnItems.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr>
+      <th>#</th>
+      <th>Reporter</th>
+      <th>Reported</th>
+      <th>Reason</th>
+      <th>Message</th>
+      <th>Claimed by</th>
+      <th>Decision</th>
+      <th></th>
+    </tr>
+    <% withdrawnItems.forEach(function(item) { %>
+      <tr>
+        <td data-label="#"><%- item.id %></td>
+        <td data-label="Reporter"><%- item.reporter.name %></td>
+        <td data-label="Reported"><%- item.reported.name %></td>
+        <td data-label="Reason"><%- item.reason || '—' %></td>
+        <td data-label="Message"><% if (item.messageLink) { %><a href="<%- item.messageLink %>" target="_blank" rel="noopener noreferrer">Open</a><% } else { %>—<% } %></td>
+        <td data-label="Claimed by"><%- item.claimed.name %><% if (item.claimedAt) { %><br><span class="muted"><%- item.claimedAt %></span><% } %></td>
+        <td data-label="Decision">
+          Withdrawn by reporter
+          <% if (item.decidedAt) { %><br><span class="muted"><%- item.decidedAt %></span><% } %>
+        </td>
+        <td data-label="">
+          <form method="post" style="display:inline" onsubmit="return confirm('Delete report #<%- item.id %>? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="ticket_id" value="<%- item.id %>">
+            <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">None.</p>
+  <% } %>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Cancelled reports</h2>
+  <% if (cancelledItems && cancelledItems.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr>
+      <th>#</th>
+      <th>Reporter</th>
+      <th>Reported</th>
+      <th>Reason</th>
+      <th>Message</th>
+      <th>Claimed by</th>
+      <th>Decision</th>
+      <th></th>
+    </tr>
+    <% cancelledItems.forEach(function(item) { %>
+      <tr>
+        <td data-label="#"><%- item.id %></td>
+        <td data-label="Reporter"><%- item.reporter.name %></td>
+        <td data-label="Reported"><%- item.reported.name %></td>
+        <td data-label="Reason"><%- item.reason || '—' %></td>
+        <td data-label="Message"><% if (item.messageLink) { %><a href="<%- item.messageLink %>" target="_blank" rel="noopener noreferrer">Open</a><% } else { %>—<% } %></td>
+        <td data-label="Claimed by"><%- item.claimed.name %><% if (item.claimedAt) { %><br><span class="muted"><%- item.claimedAt %></span><% } %></td>
+        <td data-label="Decision">
+          Cancelled by <%- item.decided.name %><% if (item.decidedAt) { %><br><span class="muted"><%- item.decidedAt %></span><% } %><% if (item.decisionReason) { %><br>{{ item.decisionReason }}{% } %>
+        </td>
+        <td data-label="">
+          <form method="post" style="display:inline" onsubmit="return confirm('Delete report #<%- item.id %>? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="ticket_id" value="<%- item.id %>">
+            <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">None.</p>
+  <% } %>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Closed reports</h2>
+  <% if (closedItems && closedItems.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr>
+      <th>#</th>
+      <th>Reporter</th>
+      <th>Reported</th>
+      <th>Reason</th>
+      <th>Message</th>
+      <th>Claimed by</th>
+      <th>Decision</th>
+      <th></th>
+    </tr>
+    <% closedItems.forEach(function(item) { %>
+      <tr>
+        <td data-label="#"><%- item.id %></td>
+        <td data-label="Reporter"><%- item.reporter.name %></td>
+        <td data-label="Reported"><%- item.reported.name %></td>
+        <td data-label="Reason"><%- item.reason || '—' %></td>
+        <td data-label="Message"><% if (item.messageLink) { %><a href="<%- item.messageLink %>" target="_blank" rel="noopener noreferrer">Open</a><% } else { %>—<% } %></td>
+        <td data-label="Claimed by"><%- item.claimed.name %><% if (item.claimedAt) { %><br><span class="muted"><%- item.claimedAt %></span><% } %></td>
+        <td data-label="Decision"><%- item.decided.name %><% if (item.decidedAt) { %><br><span class="muted"><%- item.decidedAt %></span><% } %><% if (item.decisionReason) { %><br>{{ item.decisionReason }}{% } %></td>
+        <td data-label="">
+          <form method="post" style="display:inline" onsubmit="return confirm('Delete report #<%- item.id %>? This cannot be undone.');">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="ticket_id" value="<%- item.id %>">
+            <button class="uk-btn uk-btn-destructive uk-btn-sm btn danger small" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">None.</p>
+  <% } %>
+</div>
+
+<% if (ownerView) { %>
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Removed warnings</h2>
+  <% if (removedWarnings && removedWarnings.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr>
+      <th>Warning</th>
+      <th>User</th>
+      <th>Original reason</th>
+      <th>Removed by</th>
+      <th>Removal reason</th>
+      <th>Removed</th>
+    </tr>
+    <% removedWarnings.forEach(function(item) { %>
+      <tr>
+        <td data-label="Warning">#<%- item.warningId %></td>
+        <td data-label="User"><%- item.user %></td>
+        <td data-label="Original reason"><%- item.originalReason %></td>
+        <td data-label="Removed by"><%- item.removedBy %></td>
+        <td data-label="Removal reason"><%- item.removalReason %></td>
+        <td data-label="Removed"><%- item.removedAt %></td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">No warnings have been removed yet.</p>
+  <% } %>
+</div>
+<% } %>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Blocked reporters</h2>
+  <form method="post" class="row">
+    <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+    <input type="hidden" name="action" value="block">
+    <div class="field">
+      <label class="uk-form-label">Discord user ID</label>
+      <input class="uk-input" type="text" name="user_id" placeholder="User ID or @mention" required>
+    </div>
+    <div class="field">
+      <label class="uk-form-label">Reason (optional)</label>
+      <input class="uk-input" type="text" name="reason" maxlength="200">
+    </div>
+    <button class="uk-btn uk-btn-destructive btn danger" type="submit">Block</button>
+  </form>
+  <% if (blocks && blocks.length) { %>
+  <table class="uk-table uk-table-divider uk-table-hover table">
+    <tr><th>Member</th><th>Reason</th><th></th></tr>
+    <% blocks.forEach(function(item) { %>
+      <tr>
+        <td data-label="Member"><%- item.name %></td>
+        <td data-label="Reason"><%- item.reason || '—' %></td>
+        <td data-label="">
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+            <input type="hidden" name="action" value="unblock">
+            <input type="hidden" name="user_id" value="<%- item.userId %>">
+            <button class="uk-btn uk-btn-primary btn" type="submit">Unblock</button>
+          </form>
+        </td>
+      </tr>
+    <% }) %>
+  </table>
+  <% } else { %>
+    <p class="muted">Nobody is blocked from reporting.</p>
+  <% } %>
 </div>
 ` %>

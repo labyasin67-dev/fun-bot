@@ -1,12 +1,19 @@
 <% layout('./base') -%>
 <% body = `
-<div class="card">
-  <h2>Welcome to Meowchi Bot</h2>
-  <p>Manage your Discord servers with powerful moderation, leveling, games, tickets, and premium features.</p>
-  <% if (!user) { %>
-    <p><a href="/login" class="btn">Login with Discord</a></p>
-  <% } else { %>
-    <p><a href="/servers" class="btn">Go to Servers</a></p>
-  <% } %>
-</div>
+<div class="page-head"><div class="icon">🏠</div><div><h1 class="page-title">Dashboard</h1><p class="lede">Welcome to the Meowchi Bot dashboard. Select a server to manage.</p></div></div>
+
+<% if (loginDisabled) { %>
+  <div class="uk-card card">
+    <h2>Login disabled</h2>
+    <p>Discord OAuth is not configured on this bot instance. Please contact the bot owner to set up Discord login.</p>
+  </div>
+<% } else { %>
+  <div class="uk-card card">
+    <h2>Quick actions</h2>
+    <div class="row">
+      <a class="uk-btn uk-btn-primary btn" href="/servers">Browse servers</a>
+      <a class="uk-btn uk-btn-secondary btn secondary" href="/pricing">Pricing & plans</a>
+    </div>
+  </div>
+<% } %>
 ` %>

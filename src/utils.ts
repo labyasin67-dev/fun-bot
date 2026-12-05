@@ -271,3 +271,8 @@ export function textLayout(text: string): V2Card {
 export function layout(): V2Card {
   return textLayout("")
 }
+
+export function formatTs(ts: number | null): string {
+  if (!ts) return "—"
+  return `<t:${Math.floor(ts)}:F>`
+}

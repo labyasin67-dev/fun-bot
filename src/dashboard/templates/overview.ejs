@@ -1,16 +1,77 @@
 <% layout('./base') -%>
 <% body = `
-<div class="card">
-  <h2>Server Overview</h2>
-  <div style="display:flex;gap:24px;margin-bottom:24px;">
-    <div class="stat"><%= memberCount %></div>
-    <div class="stat-label">Total Members</div>
-    <div class="stat"><%= onlineCount %></div>
-    <div class="stat-label">Online</div>
+<div class="page-head"><div class="icon">🏠</div><div><h1 class="page-title">Overview</h1><p class="lede">Live status for this server.</p></div></div>
+<div class="grid stats">
+  <div class="card"><div class="stat"><%- memberCount %></div><div class="stat-label">Members</div></div>
+  <div class="card"><div class="stat"><%- onlineCount %></div><div class="stat-label">Online (approx.)</div></div>
+  <div class="card"><div class="stat"><%- botStatus %></div><div class="stat-label">Bot · <%- latencyMs %>ms</div></div>
+</div>
+<h2 class="cat-heading">Find a setting</h2>
+<div class="cat-grid">
+  <div class="uk-card card cat-card">
+    <div class="cat-icon"><%- ui.catIcon('moderation') %></div>
+    <h3>Moderation & Safety</h3>
+    <p class="faint">Review cases, flagged joins and member reports.</p>
+    <div class="cat-links">
+      <a href="/servers/<%- guildId %>/moderation">Moderation</a>
+      <a href="/servers/<%- guildId %>/alts">Alt detection</a>
+      <a href="/servers/<%- guildId %>/reports">Reports</a>
+      <a href="/servers/<%- guildId %>/auditlogs">Audit Logs</a>
+    </div>
   </div>
-  <p>Manage settings for <strong><%- guild.name %></strong>.</p>
-  <a href="/servers/<%- guildId %>/channels" class="btn">Feature Channels</a>
-  <a href="/servers/<%- guildId %>/levels" class="btn btn-secondary">Levels</a>
-  <a href="/servers/<%- guildId %>/moderation" class="btn btn-secondary">Moderation</a>
+  <div class="uk-card card cat-card">
+    <div class="cat-icon"><%- ui.catIcon('customroles') %></div>
+    <h3>Roles</h3>
+    <p class="faint">Member-made roles and button roles.</p>
+    <div class="cat-links">
+      <a href="/servers/<%- guildId %>/customroles">Custom Roles</a>
+      <a href="/servers/<%- guildId %>/selfroles">Self roles</a>
+    </div>
+  </div>
+  <div class="uk-card card cat-card">
+    <div class="cat-icon"><%- ui.catIcon('levels') %></div>
+    <h3>Community</h3>
+    <p class="faint">Levels, welcome and leave messages, games and channels.</p>
+    <div class="cat-links">
+      <a href="/servers/<%- guildId %>/levels">Levels</a>
+      <a href="/servers/<%- guildId %>/welcome">Messages</a>
+      <a href="/servers/<%- guildId %>/games">Games</a>
+      <a href="/servers/<%- guildId %>/channels">Channels</a>
+    </div>
+  </div>
+  <div class="uk-card card cat-card">
+    <div class="cat-icon"><%- ui.catIcon('youtube') %></div>
+    <h3>Creator Integration</h3>
+    <p class="faint">YouTube upload alerts and scheduled posts.</p>
+    <div class="cat-links">
+      <a href="/servers/<%- guildId %>/youtube">Creator Integration</a>
+    </div>
+  </div>
+  <div class="uk-card card cat-card">
+    <div class="cat-icon"><%- ui.catIcon('billing') %></div>
+    <h3>Premium & Billing</h3>
+    <p class="faint">Plan, renewal and subscription for this server.</p>
+    <div class="cat-links">
+      <a href="/servers/<%- guildId %>/billing">Billing</a>
+      <a href="/pricing">Pricing</a>
+    </div>
+  </div>
+</div>
+
+<div class="uk-card card" style="margin-top:14px">
+  <h2>Assigned channels</h2>
+  <% Object.entries(assigned).forEach(function([key, label]) { %>
+    <p><strong><%- label %>:</strong>
+      <% const ids = assigned[key] || [] %>
+      <% if (ids.length) { %>
+        <% ids.forEach(function(cid) { %>
+          #<%- cid %><% if (ids.indexOf(cid) !== ids.length - 1) { %>, <% } %>
+        <% }) %>
+      <% } else { %>
+        <span class="muted">Not set</span>
+      <% } %>
+    </p>
+  <% }) %>
+  <a class="uk-btn uk-btn-secondary btn secondary" href="/servers/<%- guildId %>/channels">Edit channels</a>
 </div>
 ` %>

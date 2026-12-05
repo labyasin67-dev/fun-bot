@@ -1,8 +1,65 @@
 <% layout('./base') -%>
 <% body = `
-<div class="card">
-  <h2>Audit Logs</h2>
-  <p>Configure audit event logging.</p>
-  <div class="empty">Audit log configuration coming soon.</div>
+<div class="page-head"><div class="icon">📋</div><div><h1 class="page-title">Audit Logs</h1><p class="lede">Pick a channel and choose exactly which server events are logged. Nothing is logged until a channel is set and an event is ticked.</p></div></div>
+
+<% if (!audit_ready) { %>
+<div class="uk-card card"><p class="muted">Audit logs are still starting. Refresh in a moment.</p></div>
+<% } else { %>
+<% if (!can_view_audit) { %>
+<div class="uk-card card audit-warn">
+  <strong>Moderator names need one more permission.</strong>
+  <p class="faint">Give the bot the <em>View Audit Log</em> permission to show who did bans, kicks, role and channel changes. Without it those entries say the moderator is unavailable.</p>
 </div>
+<% } %>
+
+<form method="post" class="audit-form">
+  <input type="hidden" name="csrf_token" value="<%- csrfToken %>">
+  <div class="uk-card card">
+    <h2>Log channel <span class="pill <% if (audit_channel_id && audit_events) { %>pill-on<% } else { %>pill-off<% } %>" style="margin-left:8px"><% if (audit_channel_id && audit_events) { %>Logging<% } else if (audit_channel_id) { %>No events ticked<% } else { %>Paused<% } %></span></h2>
+    <div class="field">
+      <label class="uk-form-label">Send audit logs to</label>
+      <select class="uk-select" name="channel_id">
+        <option value="">Not set (logging paused)</option>
+        <% textChannels.forEach(function(c) { %>
+          <option value="<%- c.id %>" <% if (audit_channel_id && audit_channel_id == c.id) { %>selected<% } %>>#<%- c.name %></option>
+        <% }) %>
+      </select>
+    </div>
+    <p class="faint">Use a private staff channel: message edits and deletes include the message text.</p>
+    <label class="audit-check" style="margin-top:12px">
+      <input class="uk-checkbox" type="checkbox" name="log_admins" value="1" <% if (log_admins) { %>checked<% } %>>
+      <span>Log actions by admins and the server owner</span>
+    </label>
+    <p class="faint">When this is off, actions by the server owner or anyone with Administrator are not posted. This is on by default.</p>
+  </div>
+
+  <div class="audit-groups">
+    <% auditGroups.forEach(function(group) { %>
+    <section class="uk-card card audit-group">
+      <h3><%- group %></h3>
+      <% group.items.forEach(function(item) { %>
+        <label class="audit-check">
+          <input class="uk-checkbox" type="checkbox" name="ev_<%- item.key %>" value="1" <% if (auditEvents && auditEvents.includes(item.key)) { %>checked<% } %>>
+          <span><%- item.label %></span>
+        </label>
+        <% if (item.key == 'message_delete') { %>
+        <label class="audit-check">
+          <input class="uk-checkbox" type="checkbox" name="log_admin_deletes" value="1" <% if (log_admin_deletes) { %>checked<% } %>>
+          <span>Log messages deleted by admins and the server owner</span>
+        </label>
+        <% } %>
+      <% }) %>
+    </section>
+    <% }) %>
+  </div>
+
+  <div class="uk-card card audit-actions">
+    <button class="uk-btn uk-btn-primary btn" type="submit" name="action" value="save">Save</button>
+    <button class="uk-btn uk-btn-secondary btn secondary" type="submit" name="action" value="all" formnovalidate>Turn all on</button>
+    <button class="uk-btn uk-btn-secondary btn secondary" type="submit" name="action" value="none" formnovalidate>Turn all off</button>
+    <button class="uk-btn uk-btn-secondary btn secondary" type="submit" name="action" value="test" formnovalidate>Send test message</button>
+    <p class="faint">“Save” stores the channel and the ticks above. “Turn all on/off” and “Send test” use the saved channel. You can also use <code>.auditlog channel #ch</code> and <code>.auditlog list</code>.</p>
+  </div>
+</form>
+<% } %>
 ` %>

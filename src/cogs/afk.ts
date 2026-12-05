@@ -1,37 +1,55 @@
-import { Events, GuildMember, User } from "discord.js"
+import { Events, Message } from "discord.js"
 import { BaseCog } from "../base-cog"
 import { SocializeBot } from "../types"
-import { embed, COLOR, textLayout } from "../utils"
+import { COLOR, textLayout } from "../utils"
 
-export class AFK extends BaseCog {
-  private afk: Map<string, { reason: string; started: number }> = new Map()
+async function channelSend(channel: Message["channel"], opts: unknown): Promise<void> {
+  if ("send" in channel) {
+    await (channel.send as (o: unknown) => Promise<unknown>)(opts)
+  }
+}
+
+export interface AfkEntry {
+  reason: string
+  started: number
+}
+
+export class Afk extends BaseCog {
+  private afk: Map<string, AfkEntry> = new Map()
 
   setup(): void {
-    this.bot.on(Events.MessageCreate, async (message: any) => {
+    this.bot.on(Events.MessageCreate, async (message) => {
       if (message.author.bot || !message.guild) return
-      const content = (message.content || "").toLowerCase()
-      if (content === ".afk" || content.startsWith(".afk ")) return
-      const key = `${message.guildId}:${message.author.id}`
+      const content = message.content ?? ""
+      const lowered = content.toLowerCase()
+      if (lowered === ".afk" || lowered.startsWith(".afk ")) return
+
+      const key = `${message.guild.id}:${message.author.id}`
       if (this.afk.has(key)) {
         this.afk.delete(key)
-        try { await message.channel.send(textLayout(`Welcome back, ${message.member?.displayName ?? message.author.username}.`)) } catch {}
+        try {
+          await channelSend(message.channel,textLayout(`Welcome back, ${message.author.displayName}.`))
+        } catch {}
       }
+
       const lines: string[] = []
-      const seen = new Set<number>()
+      const seen = new Set<string>()
       for (const user of message.mentions.users.values()) {
         if (user.bot || user.id === message.author.id || seen.has(user.id)) continue
-        const entry = this.afk.get(`${message.guildId}:${user.id}`)
-        if (!entry) continue
         seen.add(user.id)
-        lines.push(`${user.displayName ?? user.username} is AFK: ${entry.reason} (since <t:${Math.floor(entry.started)}:R>)`)
+        const entry = this.afk.get(`${message.guild.id}:${user.id}`)
+        if (!entry) continue
+        lines.push(`${user.displayName} is AFK: ${entry.reason} (since <t:${Math.floor(entry.started)}:R>)`)
       }
-      if (!lines.length) return
-      try { await message.channel.send(textLayout(lines.join("\n"))) } catch {}
+      if (!lines) return
+      try {
+        await channelSend(message.channel,textLayout(lines.join("\n")))
+      } catch {}
     })
   }
 }
 
 export async function setup(bot: SocializeBot): Promise<void> {
-  const cog = new AFK(bot)
-  await cog.setup()
+  const cog = new Afk(bot)
+  cog.setup()
 }

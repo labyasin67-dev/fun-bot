@@ -1,5 +1,0 @@
-{% extends "base.html" %}
-{% block title %}Coupons · Admin{% endblock %}
-{% block body %}
-{{ ui.coupon_manager(promos=promos, csrf_token=csrf_token, stripe_ready=stripe_ready, default_code=default_code) }}
-{% endblock %}
