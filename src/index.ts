@@ -18,6 +18,7 @@ const DATA_DIR = process.env.DATA_DIR || "./data"
 const ownerIds = ownerIdsFromEnv()
 const db = new Database(DATABASE_URL)
 const bot = createBot(TOKEN, db, ownerIds)
+bot.setMaxListeners(0)
 
 async function ensureDataDir(): Promise<void> {
   const dir = path.resolve(DATA_DIR)
