@@ -104,18 +104,9 @@
         </div>
         <textarea id="panel-message" name="message" class="uk-input rt-editor" placeholder="Type a message to post with the panel..."></textarea>
       </div>
-    </div>
-
-    <div class="modal" id="preview-modal" style="display:none;">
-      <div class="modal-backdrop" onclick="closePreview()"></div>
-      <div class="modal-content">
-        <div class="modal-header">
-          <h3>Discord Preview</h3>
-          <button type="button" class="btn btn-small" onclick="closePreview()">Close</button>
-        </div>
-        <div class="modal-body">
-          <div id="preview-content" class="discord-preview"></div>
-        </div>
+      <div id="preview-view" class="rt-preview-view discord-preview" style="display:none;">
+        <div id="preview-content"></div>
+        <button type="button" class="btn btn-small btn-ghost" onclick="togglePreview()">Edit</button>
       </div>
     </div>
     <div class="spacer"></div>

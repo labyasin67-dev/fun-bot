@@ -1468,6 +1468,11 @@ body.site .nav-highlight > a { color: #bae6fd !important; }
 .discord-preview blockquote { border-left: 2px solid #7289da; margin: 8px 0; padding-left: 12px; color: #8e9297; }
 .discord-preview .spoiler { background: #2f3136; color: #2f3136; padding: 1px 4px; border-radius: 3px; cursor: pointer; user-select: none; }
 .discord-preview .spoiler:hover { color: #dcddde; }
+
+/* Inline preview toggle for the message editor */
+.rt-preview-view { background: #36393f; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
+.rt-preview-view .discord-preview { margin: 0; border-radius: 0; border: none; }
+.rt-preview-view button.btn-ghost { margin-top: 8px; float: right; }
 @media (prefers-reduced-motion: reduce) {
   .nav-highlight { animation: none; }
   #dashboard-content { transition: none; }

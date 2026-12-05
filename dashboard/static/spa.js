@@ -606,7 +606,7 @@
         break;
       case "clear": insert = selected; break;
       case "preview":
-        openPreview(textarea.value);
+        togglePreview();
         return;
       default: insert = selected;
     }
@@ -614,19 +614,21 @@
     textarea.selectionStart = textarea.selectionEnd = start + insert.length;
   }
 
-  function openPreview(markdown) {
-    var modal = document.getElementById("preview-modal");
-    var content = document.getElementById("preview-content");
-    if (!modal || !content) return;
-    content.innerHTML = discordMarkdownToHtml(markdown);
-    modal.style.display = "flex";
-    document.body.style.overflow = "hidden";
-  }
-
-  function closePreview() {
-    var modal = document.getElementById("preview-modal");
-    if (modal) modal.style.display = "none";
-    document.body.style.overflow = "";
+  function togglePreview() {
+    var textarea = document.getElementById("panel-message");
+    var previewView = document.getElementById("preview-view");
+    var previewContent = document.getElementById("preview-content");
+    if (!textarea || !previewView || !previewContent) return;
+    var showing = textarea.style.display === "none";
+    if (showing) {
+      // back to edit
+      textarea.style.display = "";
+      previewView.style.display = "none";
+    } else {
+      previewContent.innerHTML = discordMarkdownToHtml(textarea.value);
+      textarea.style.display = "none";
+      previewView.style.display = "";
+    }
   }
 
   function discordMarkdownToHtml(text) {
