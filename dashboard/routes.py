@@ -1744,12 +1744,11 @@ def register_routes(app: FastAPI) -> None:
         if not user:
             return RedirectResponse("/", status_code=302)
         bot = _bot(request)
-        owner_ids = set(getattr(bot, "app_owner_ids", None) or set())
-        ids |= set(getattr(bot, "app_owner_ids", None) or set()) if bot is not None else set()
+        owner_ids = set(getattr(bot, "app_owner_ids", None) or set()) if bot is not None else set()
         from premium import owner_ids_from_env
-        ids |= set(owner_ids_from_env())
+        owner_ids |= set(owner_ids_from_env())
         try:
-            if not owner_ids or int(user["id"]) not in ids:
+            if not owner_ids or int(user["id"]) not in owner_ids:
                 flash(request, "error", "Bot owner only.")
                 return RedirectResponse("/admin-settings", status_code=303)
         except (TypeError, ValueError):
@@ -1790,9 +1789,9 @@ def register_routes(app: FastAPI) -> None:
         bot = _bot(request)
         owner_ids = set(getattr(bot, "app_owner_ids", None) or set()) if bot is not None else set()
         from premium import owner_ids_from_env
-        ids |= set(owner_ids_from_env())
+        owner_ids |= set(owner_ids_from_env())
         try:
-            if not owner_ids or int(user["id"]) not in ids:
+            if not owner_ids or int(user["id"]) not in owner_ids:
                 flash(request, "error", "Bot owner only.")
                 return RedirectResponse("/admin-settings", status_code=303)
         except (TypeError, ValueError):
