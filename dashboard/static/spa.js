@@ -13,6 +13,7 @@
   var cache = {};
   var inFlight = null;
   var listenersBound = false;
+  var selfRolesBound = false;
   var CACHE_TTL = 300000; // 5 minutes — serve cached pages instantly
 
   function init() {
@@ -37,6 +38,7 @@
     // Pre-fetch every sidebar nav link in the background so the first
     // click on any page is instant (no network request, no DOM parse).
     setTimeout(prefetchAll, 0);
+    initSelfRoles();
   }
 
   function prefetchPage(path) {
@@ -146,33 +148,72 @@
     if (!replace) {
       history.pushState(null, document.title, path);
     }
-    var cached = cache[path];
-    var now = Date.now();
-    if (cached && now - cached.time < CACHE_TTL) {
-      if (cached.title) document.title = cached.title;
-      if (cached.flash && cached.flash.length) {
-        renderFlash(cached.flash);
+    exitContent(function () {
+      var cached = cache[path];
+      var now = Date.now();
+      if (cached && now - cached.time < CACHE_TTL) {
+        if (cached.title) document.title = cached.title;
+        if (cached.flash && cached.flash.length) {
+          renderFlash(cached.flash);
+        }
+        contentEl.innerHTML = cached.html;
+        bindLinks();
+        bindForms();
+        initPageScripts();
+        initSelfRoles();
+        enterContent();
+        window.scrollTo(0, 0);
+        highlightNav(path);
+        return;
       }
-      contentEl.innerHTML = cached.html;
-      bindLinks();
-      bindForms();
-      initPageScripts();
-      window.scrollTo(0, 0);
-      return;
-    }
-    fetchPage(path, function (html, title, flashMessages) {
-      if (title) document.title = title;
-      if (flashMessages && flashMessages.length) {
-        renderFlash(flashMessages);
-      }
-      contentEl.innerHTML = html;
-      bindLinks();
-      bindForms();
-      initPageScripts();
-      window.scrollTo(0, 0);
-    }, function () {
-      location.href = path;
+      fetchPage(path, function (html, title, flashMessages) {
+        if (title) document.title = title;
+        if (flashMessages && flashMessages.length) {
+          renderFlash(flashMessages);
+        }
+        contentEl.innerHTML = html;
+        bindLinks();
+        bindForms();
+        initPageScripts();
+        initSelfRoles();
+        enterContent();
+        window.scrollTo(0, 0);
+        highlightNav(path);
+      }, function () {
+        enterContent();
+        location.href = path;
+      });
     });
+  }
+
+  function exitContent(done) {
+    contentEl.style.opacity = "0";
+    setTimeout(done, 170);
+  }
+
+  function enterContent() {
+    contentEl.style.opacity = "1";
+  }
+
+  function highlightNav(path) {
+    document.querySelectorAll(".nav-highlight").forEach(function (el) {
+      el.classList.remove("nav-highlight");
+    });
+    var links = document.querySelectorAll(".site-nav > li > a, .mnav-body .site-nav > li > a");
+    var target = null;
+    for (var i = 0; i < links.length; i++) {
+      var href = links[i].getAttribute("href");
+      if (!href) continue;
+      if (normalizePath(href) === path) { target = links[i]; break; }
+    }
+    if (target) {
+      var li = target.closest("li");
+      if (li) {
+        li.classList.add("nav-highlight");
+        try { li.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" }); } catch (e) {}
+        setTimeout(function () { li.classList.remove("nav-highlight"); }, 700);
+      }
+    }
   }
 
   function fetchPage(path, onSuccess, onError) {
@@ -318,6 +359,183 @@
     setTimeout(function () {
       toast.remove();
     }, 4000);
+  }
+
+  function initSelfRoles() {
+    if (currentPath.indexOf("/selfroles") === -1) return;
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    var defaultCsrf = meta ? meta.getAttribute("content") : "";
+
+    if (!selfRolesBound) {
+      selfRolesBound = true;
+      document.addEventListener("click", function (event) {
+        var btn = event.target.closest(".selfrole-remove");
+        if (btn) {
+          event.preventDefault();
+          handleSelfRoleRemove(btn, defaultCsrf);
+        }
+        var allBtn = event.target.closest(".selfrole-remove-all");
+        if (allBtn) {
+          event.preventDefault();
+          if (confirm("Remove all self-roles from the panel? This cannot be undone.")) {
+            handleSelfRoleRemoveAll(allBtn, defaultCsrf);
+          }
+        }
+        var toolbarButton = event.target.closest(".rt-toolbar [data-format]");
+        if (toolbarButton) {
+          event.preventDefault();
+          var textarea = document.getElementById("panel-message");
+          if (textarea) {
+            applyFormat(textarea, toolbarButton.getAttribute("data-format"));
+            textarea.focus();
+          }
+        }
+        if (event.target.closest("#include-message")) {
+          syncEditorVisibility();
+        }
+      }, { passive: false });
+    }
+    syncEditorVisibility();
+  }
+
+  function syncEditorVisibility() {
+    var checkbox = document.getElementById("include-message");
+    var editor = document.getElementById("message-editor");
+    if (checkbox && editor) editor.style.display = checkbox.checked ? "" : "none";
+  }
+
+  function handleSelfRoleRemove(btn, defaultCsrf) {
+    var roleId = btn.getAttribute("data-role-id");
+    var csrf = btn.getAttribute("data-csrf") || defaultCsrf;
+    var row = btn.closest("tr[data-role-id]");
+    if (row) {
+      row.style.transition = "opacity 160ms ease, transform 160ms ease";
+      row.style.opacity = "0";
+      row.style.transform = "translateX(8px)";
+    }
+    var formData = new FormData();
+    formData.append("action", "remove");
+    formData.append("role_id", roleId);
+    formData.append("csrf_token", csrf);
+    fetch(location.pathname + location.search, {
+      method: "POST",
+      body: formData,
+      headers: {
+        "X-Requested-With": "XMLHttpRequest",
+        "Accept": "application/json"
+      },
+      credentials: "same-origin"
+    })
+    .then(function (response) {
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      return response.json();
+    })
+    .then(function (json) {
+      if (row) row.remove();
+      if (json && json.message) showToast(json.message);
+      clearCache(normalizePath(location.pathname + location.search));
+    })
+    .catch(function (err) {
+      if (row) {
+        row.style.opacity = "";
+        row.style.transform = "";
+      }
+      var msg = err && err.message ? err.message : "Request failed.";
+      showToast(msg + ". Please try again.");
+    });
+  }
+
+  function handleSelfRoleRemoveAll(btn, defaultCsrf) {
+    var csrf = btn.getAttribute("data-csrf") || defaultCsrf;
+    var rows = document.querySelectorAll("tr[data-role-id]");
+    rows.forEach(function (row) {
+      row.style.transition = "opacity 160ms ease, transform 160ms ease";
+      row.style.opacity = "0";
+      row.style.transform = "translateX(8px)";
+    });
+    var formData = new FormData();
+    formData.append("action", "remove_all");
+    formData.append("csrf_token", csrf);
+    fetch(location.pathname + location.search, {
+      method: "POST",
+      body: formData,
+      headers: {
+        "X-Requested-With": "XMLHttpRequest",
+        "Accept": "application/json"
+      },
+      credentials: "same-origin"
+    })
+    .then(function (response) {
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      return response.json();
+    })
+    .then(function (json) {
+      rows.forEach(function (row) { row.remove(); });
+      var emptyMsg = document.querySelector(".uk-card.card .muted");
+      if (!emptyMsg) {
+        var panelCard = document.querySelector(".uk-card.card");
+        // find the card containing the On the panel heading
+        document.querySelectorAll(".uk-card.card").forEach(function (card) {
+          if (card.querySelector("h2") && card.querySelector("h2").textContent.indexOf("On the panel") !== -1) {
+            panelCard = card;
+          }
+        });
+        var p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "No self-roles yet.";
+        var table = panelCard.querySelector("table");
+        if (table) table.replaceWith(p);
+      }
+      if (json && json.message) showToast(json.message);
+      clearCache(normalizePath(location.pathname + location.search));
+    })
+    .catch(function (err) {
+      rows.forEach(function (row) {
+        row.style.opacity = "";
+        row.style.transform = "";
+      });
+      var msg = err && err.message ? err.message : "Request failed.";
+      showToast(msg + ". Please try again.");
+    });
+  }
+
+  function applyFormat(textarea, format) {
+    var start = textarea.selectionStart, end = textarea.selectionEnd;
+    var text = textarea.value;
+    var selected = text.slice(start, end);
+    var insert = "";
+    switch (format) {
+      case "bold": insert = "**" + (selected || "bold text") + "**"; break;
+      case "italic": insert = "*" + (selected || "italic text") + "*"; break;
+      case "underline": insert = "__" + (selected || "underlined") + "__"; break;
+      case "strike": insert = "~~" + (selected || "strikethrough") + "~~"; break;
+      case "code": insert = "`" + (selected || "code") + "`"; break;
+      case "quote":
+        if (selected) {
+          insert = selected.split("\n").map(function (line) { return "> " + line; }).join("\n") + "\n";
+        } else { insert = "> quoted text\n"; }
+        break;
+      case "heading": insert = (selected ? "# " + selected : "# Heading") + "\n"; break;
+      case "unordered-list":
+        if (selected) {
+          insert = selected.split("\n").map(function (line) { return "- " + line; }).join("\n") + "\n";
+        } else { insert = "- item\n"; }
+        break;
+      case "ordered-list":
+        if (selected) {
+          insert = selected.split("\n").map(function (line, i) { return (i + 1) + ". " + line; }).join("\n") + "\n";
+        } else { insert = "1. item\n"; }
+        break;
+      case "link":
+        var url = prompt("Paste the link URL:");
+        if (url === null) return;
+        insert = "[" + (selected || "link text") + "](" + url + ")";
+        break;
+      case "clear": insert = selected; break;
+      default: insert = selected;
+    }
+    textarea.value = text.slice(0, start) + insert + text.slice(end);
+    textarea.selectionStart = textarea.selectionEnd = start + insert.length;
   }
 
   function initPageScripts() {

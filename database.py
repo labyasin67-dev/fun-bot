@@ -775,6 +775,14 @@ class Database:
         await self.db.commit()
         return cur.rowcount > 0
 
+    async def remove_all_self_roles(self, guild_id: int) -> int:
+        cur = await self.db.execute(
+            "DELETE FROM self_roles WHERE guild_id = ?",
+            (guild_id,),
+        )
+        await self.db.commit()
+        return cur.rowcount
+
     async def self_roles(self, guild_id: int) -> list[aiosqlite.Row]:
         cur = await self.db.execute(
             "SELECT * FROM self_roles WHERE guild_id = ? ORDER BY sort_order ASC",

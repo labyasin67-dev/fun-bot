@@ -167,13 +167,16 @@ class Roles(commands.Cog):
         except ValueError as err:
             await ctx.send(view=(make_embed("No self-roles", str(err), color=DANGER)).to_layout(), ephemeral=True)
 
-    async def post_panel(self, channel: discord.TextChannel) -> discord.Message:
+    async def post_panel(self, channel: discord.TextChannel, message: str | None = None) -> discord.Message:
         rows = await self.bot.db.self_roles(channel.guild.id)
         if not rows:
             raise ValueError("Add some first with `.selfrole add @role`.")
         view = build_self_role_view(rows)
         e = make_embed("Pick your roles", "Click a button to add or remove a role.")
-        return await channel.send(view=merge_card_and_view(e, view))
+        layout = merge_card_and_view(e, view)
+        if message:
+            layout = merge_content_into_layout(message, layout)
+        return await channel.send(view=layout)
 
 
 async def setup(bot: SocializeBot) -> None:

@@ -922,6 +922,12 @@ def register_routes(app: FastAPI) -> None:
                 msgs.append("Removed that self-role.")
             else:
                 return ajax_respond(request, False, "That role was not on the panel.", redirect=redirect_url, status_code=400)
+        elif action == "remove_all":
+            count = await db.remove_all_self_roles(guild.id)
+            if count:
+                msgs.append(f"Removed all {count} self-role(s) from the panel.")
+            else:
+                msgs.append("No self-roles to remove.")
         elif action == "post":
             try:
                 channel_id = int(form.get("channel_id") or 0)
@@ -931,16 +937,17 @@ def register_routes(app: FastAPI) -> None:
             cog = _bot(request).get_cog("Roles")
             if not isinstance(channel, discord.TextChannel) or cog is None:
                 return ajax_respond(request, False, "Pick a text channel I can post in.", redirect=redirect_url, status_code=400)
-            else:
-                try:
-                    await cog.post_panel(channel)
-                    msgs.append(f"Posted the self-role panel in #{channel.name}.")
-                except ValueError as err:
-                    return ajax_respond(request, False, str(err), redirect=redirect_url, status_code=400)
-                except discord.Forbidden:
-                    return ajax_respond(request, False, "I don't have permission to post messages in that channel. Grant me Send Messages there.", redirect=redirect_url, status_code=400)
-                except discord.HTTPException:
-                    return ajax_respond(request, False, "I couldn't post in that channel. Check my permissions.", redirect=redirect_url, status_code=400)
+            include_message = str(form.get("include_message") or "").lower() in ("1", "on", "true", "yes")
+            message = str(form.get("message") or "").strip() if include_message else None
+            try:
+                await cog.post_panel(channel, message=message)
+                msgs.append(f"Posted the self-role panel in #{channel.name}.")
+            except ValueError as err:
+                return ajax_respond(request, False, str(err), redirect=redirect_url, status_code=400)
+            except discord.Forbidden:
+                return ajax_respond(request, False, "I don't have permission to post messages in that channel. Grant me Send Messages there.", redirect=redirect_url, status_code=400)
+            except discord.HTTPException:
+                return ajax_respond(request, False, "I couldn't post in that channel. Check my permissions.", redirect=redirect_url, status_code=400)
         return ajax_respond(request, True, " ".join(msgs) or "Self-roles updated.", redirect=redirect_url)
 
     @app.get("/servers/{guild_id}/alts", response_class=HTMLResponse)
