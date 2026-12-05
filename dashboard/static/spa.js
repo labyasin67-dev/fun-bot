@@ -508,12 +508,21 @@
       });
     }
 
-    // Auto-submit panel selection mode when a radio changes
-    document.addEventListener("change", function (event) {
-      var radio = event.target.closest("input[name='exclusive']");
-      if (!radio) return;
+    // Auto-submit panel selection mode when a mode button is clicked
+    document.addEventListener("click", function (event) {
+      var btn = event.target.closest(".mode-btn");
+      if (!btn) return;
+      event.preventDefault();
+      var mode = btn.getAttribute("data-mode");
+      var hidden = document.getElementById("mode-exclusive");
       var form = document.getElementById("selfrole-mode-form");
-      if (form) form.requestSubmit();
+      if (!hidden || !form) return;
+      hidden.value = mode;
+      document.querySelectorAll(".mode-btn").forEach(function (b) {
+        b.classList.remove("mode-selected");
+      });
+      btn.classList.add("mode-selected");
+      form.requestSubmit();
     }, { passive: false });
 
     syncEditorVisibility();

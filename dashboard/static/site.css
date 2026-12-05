@@ -1434,6 +1434,13 @@ body.site .nav-highlight > a { color: #bae6fd !important; }
 .input-row .uk-input { flex: 1; min-width: 0; }
 .clear-field { min-height: 38px; padding: 0 10px; border-radius: 7px; border: 1px solid hsl(0 70% 60% / 0.45); background: hsl(var(--background) / 0.5); color: #fca5a5; font-size: 14px; cursor: pointer; flex-shrink: 0; }
 .clear-field:hover { background: hsl(0 70% 60% / 0.12); color: #fecaca; }
+
+/* Mode toggle buttons */
+.mode-toggle { display: flex; gap: 8px; margin-top: 4px; }
+.mode-btn { flex: 1; min-height: 38px; border-radius: 7px; border: 1px solid var(--line); background: hsl(var(--background) / 0.5); color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.mode-btn:hover { border-color: var(--accent-hex); background: hsl(var(--background) / 0.7); }
+.mode-btn.mode-selected { border: 2px solid var(--accent-hex); background: hsl(var(--accent-hex) / 0.15); color: var(--accent-hex); font-weight: 600; }
+.mode-btn.mode-selected:hover { border-color: var(--accent-hex); background: hsl(var(--accent-hex) / 0.25); }
 .post-actions { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 10px; }
 .post-actions .field { flex: 1 1 260px; margin-bottom: 0; }
 .post-actions .post-btn { flex: 0 0 auto; min-height: 42px; }

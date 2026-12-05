@@ -48,10 +48,10 @@
     <input type="hidden" name="action" value="update_exclusive">
     <div class="field">
       <label class="uk-form-label">Panel selection mode</label>
-      <div class="input-row">
-        <label class="check"><input type="radio" name="exclusive" value="0" {% if not panel_exclusive %}checked{% endif %}> Multiple roles can be equipped</label>
-        <label class="check"><input type="radio" name="exclusive" value="1" {% if panel_exclusive %}checked{% endif %}> Only one role can be equipped (default)</label>
-        <p class="uk-form-help">In single-role mode, picking a new role replaces the currently equipped one.</p>
+      <div class="mode-toggle">
+        <button type="button" class="mode-btn{% if not panel_exclusive %} mode-selected{% endif %}" data-mode="0" title="Members can equip multiple self-roles at once">Multiple roles</button>
+        <button type="button" class="mode-btn{% if panel_exclusive %} mode-selected{% endif %}" data-mode="1" title="Picking a new role replaces the currently equipped one">Single role</button>
+        <input type="hidden" name="exclusive" id="mode-exclusive" value="{% if panel_exclusive %}1{% else %}0{% endif %}">
       </div>
     </div>
   </form>
