@@ -70,6 +70,6 @@ def create_app(bot: Any | None = None) -> FastAPI:
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     app.add_middleware(CacheControlMiddleware)
     app.state.bot = bot
-    app.mount("/static", StaticFiles(directory=str(ROOT / "static"), cachecontrol=31536000), name="static")
+    app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
     register_routes(app)
     return app
