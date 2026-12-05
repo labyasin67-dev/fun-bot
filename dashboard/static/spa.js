@@ -508,22 +508,46 @@
       });
     }
 
-    // Auto-submit panel selection mode when a mode button is clicked
+    // Auto-submit panel selection mode when a mode button is clicked (AJAX, no page reload)
     document.addEventListener("click", function (event) {
       var btn = event.target.closest(".mode-btn");
       if (!btn) return;
       event.preventDefault();
       var mode = btn.getAttribute("data-mode");
       var hidden = document.getElementById("mode-exclusive");
-      var form = document.getElementById("selfrole-mode-form");
-      if (!hidden || !form) return;
+      if (!hidden) return;
       hidden.value = mode;
       document.querySelectorAll(".mode-btn").forEach(function (b) {
         b.classList.remove("mode-selected");
       });
       btn.classList.add("mode-selected");
       clearCache(normalizePath(location.pathname + location.search));
-      form.requestSubmit();
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      var csrf = meta ? meta.getAttribute("content") : "";
+      var formData = new FormData();
+      formData.append("action", "update_exclusive");
+      formData.append("exclusive", mode);
+      formData.append("csrf_token", csrf);
+      fetch(location.pathname + location.search, {
+        method: "POST",
+        body: formData,
+        headers: {
+          "X-Requested-With": "XMLHttpRequest",
+          "Accept": "application/json"
+        },
+        credentials: "same-origin"
+      })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (json) {
+        if (json && json.message) showToast(json.message);
+      })
+      .catch(function (err) {
+        var msg = err && err.message ? err.message : "Request failed.";
+        showToast(msg + ". Please try again.");
+      });
     }, { passive: false });
 
     syncEditorVisibility();
