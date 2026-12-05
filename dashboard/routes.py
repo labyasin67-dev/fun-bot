@@ -84,7 +84,6 @@ def render(request: Request, name: str, **ctx: Any) -> HTMLResponse:
     from billing_email import smtp_configured as _smtp_configured
     ctx.update(
         {
-            "request": request,
             "csrf_token": ensure_csrf(request),
             "user": user,
             "avatar_url": avatar_url(user),
@@ -120,7 +119,6 @@ def render_fragment(request: Request, name: str, **ctx: Any) -> HTMLResponse:
     from billing_email import smtp_configured as _smtp_configured
     ctx.update(
         {
-            "request": request,
             "csrf_token": ensure_csrf(request),
             "user": user,
             "avatar_url": avatar_url(user),
