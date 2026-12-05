@@ -274,7 +274,7 @@
     var preview = document.getElementById("panel-preview");
     var textarea = document.getElementById("panel-message");
     if (preview && textarea && textarea.style.display === "none") {
-      textarea.value = preview.textContent || "";
+      textarea.value = preview.innerText || "";
     }
 
     var formData = new FormData(form);
@@ -404,9 +404,18 @@
         var toolbarButton = event.target.closest(".rt-toolbar [data-format]");
         if (toolbarButton) {
           event.preventDefault();
+          var format = toolbarButton.getAttribute("data-format");
+          if (format === "preview") {
+            togglePreview();
+            return;
+          }
           var textarea = document.getElementById("panel-message");
-          if (textarea) {
-            applyFormat(textarea, toolbarButton.getAttribute("data-format"));
+          var preview = document.getElementById("panel-preview");
+          var inPreview = textarea && preview && textarea.style.display === "none";
+          if (inPreview) {
+            applyFormatFromPreview(format);
+          } else if (textarea) {
+            applyFormat(textarea, format);
             textarea.focus();
           }
         }
@@ -433,6 +442,11 @@
       fontSelect.addEventListener("change", function () {
         var style = fontSelect.value;
         var textarea = document.getElementById("panel-message");
+        var preview = document.getElementById("panel-preview");
+        var inPreview = textarea && preview && textarea.style.display === "none";
+        if (inPreview) {
+          textarea.value = preview.innerText || "";
+        }
         if (!textarea) return;
         var start = textarea.selectionStart, end = textarea.selectionEnd;
         var text = textarea.value;
@@ -464,7 +478,11 @@
         textarea.value = text.slice(0, start) + wrap + text.slice(end);
         textarea.selectionStart = textarea.selectionEnd = start + wrap.length;
         fontSelect.value = "normal";
-        textarea.focus();
+        if (inPreview) {
+          enterPreview();
+        } else {
+          textarea.focus();
+        }
       });
     }
     syncEditorVisibility();
@@ -622,22 +640,48 @@
     textarea.selectionStart = textarea.selectionEnd = start + insert.length;
   }
 
+  function ensureEditMode() {
+    var textarea = document.getElementById("panel-message");
+    var preview = document.getElementById("panel-preview");
+    if (!textarea || !preview) return;
+    if (textarea.style.display === "none") {
+      textarea.value = preview.innerText || "";
+      textarea.style.display = "";
+      preview.style.display = "none";
+    }
+  }
+
+  function enterPreview() {
+    var textarea = document.getElementById("panel-message");
+    var preview = document.getElementById("panel-preview");
+    if (!textarea || !preview) return;
+    preview.innerHTML = discordMarkdownToHtml(textarea.value);
+    textarea.style.display = "none";
+    preview.style.display = "";
+    preview.focus();
+  }
+
+  function applyFormatFromPreview(format) {
+    var textarea = document.getElementById("panel-message");
+    var preview = document.getElementById("panel-preview");
+    if (!textarea || !preview) return;
+    // capture plain text from rendered preview
+    textarea.value = preview.innerText || "";
+    applyFormat(textarea, format);
+    enterPreview();
+  }
+
   function togglePreview() {
     var textarea = document.getElementById("panel-message");
     var preview = document.getElementById("panel-preview");
     if (!textarea || !preview) return;
-    var showing = textarea.style.display === "none";
-    if (showing) {
-      // return to raw edit: capture what they typed in preview
-      textarea.value = preview.textContent || "";
+    var inPreview = textarea.style.display === "none";
+    if (inPreview) {
+      textarea.value = preview.innerText || "";
       textarea.style.display = "";
       preview.style.display = "none";
     } else {
-      // enter preview: render markdown into the editable preview div
-      preview.textContent = textarea.value;
-      textarea.style.display = "none";
-      preview.style.display = "";
-      preview.focus();
+      enterPreview();
     }
   }
 
