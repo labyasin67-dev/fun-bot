@@ -18,7 +18,11 @@ async def start_dashboard(bot: Any) -> None:
         log.exception("Dashboard dependencies are missing; web UI will not start")
         return
 
-    port = int(os.getenv("PORT", "8080"))
+    try:
+        port = int(os.getenv("PORT", "8080"))
+    except ValueError:
+        log.warning("Invalid PORT %r; falling back to 8080", os.getenv("PORT"))
+        port = 8080
     app = create_app(bot)
     config = uvicorn.Config(
         app,

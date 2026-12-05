@@ -6,7 +6,23 @@ shape: parse input -> canonical key -> fetch latest items -> Feed-like object.
 Every fetcher raises PlatformError with a user-safe message on failure.
 """
 from __future__ import annotations
-import base64, json, os, re, time, urllib.parse, xml.etree.ElementTree as ET
+import base64, json, logging, os, re, time, urllib.parse, xml.etree.ElementTree as ET
+
+import aiohttp
+
+log = logging.getLogger("socialize.creator")
+
+_MAX_BODY = 1_000_000
+
+
+def _host_matches(host: str | None, domain: str) -> bool:
+    """Exact host or a real subdomain of ``domain``.
+
+    A plain substring check (``domain in host``) accepts attacker hosts
+    such as ``twitch.tv.evil.com`` or ``eviltwitch.tv``; this does not.
+    """
+    h = (host or "").lower()
+    return h == domain or h.endswith("." + domain)
 from dataclasses import dataclass
 
 PLATFORMS = ("youtube", "twitch", "tiktok", "dailymotion", "spotify", "google")
@@ -52,6 +68,7 @@ def parse_creator_input(platform: str, text: str) -> tuple[str | None, str | Non
     if not plat: return None, "Unknown platform. Use youtube, twitch, tiktok, dailymotion, spotify or google."
     if not raw: return None, "Paste a link, handle or search query."
     if plat == "google":
+        raw = " ".join(raw.split())
         if len(raw) > 200: return None, "That Google query is too long (max 200 characters)."
         return raw, None
     if plat == "twitch":
@@ -59,7 +76,7 @@ def parse_creator_input(platform: str, text: str) -> tuple[str | None, str | Non
         try:
             if "://" in cand:
                 p = urllib.parse.urlparse(cand if cand.startswith("http") else "https://" + cand)
-                if "twitch.tv" not in (p.hostname or ""): return None, "That is not a Twitch link."
+                if not _host_matches(p.hostname, "twitch.tv"): return None, "That is not a Twitch link."
                 parts = [x for x in p.path.split("/") if x]
                 if not parts: return None, "Paste a Twitch channel link like twitch.tv/shroud."
                 cand = parts[0]
@@ -73,7 +90,7 @@ def parse_creator_input(platform: str, text: str) -> tuple[str | None, str | Non
         if "://" in cand:
             try:
                 p = urllib.parse.urlparse(cand if cand.startswith("http") else "https://" + cand)
-                if "tiktok.com" not in (p.hostname or ""): return None, "That is not a TikTok link."
+                if not _host_matches(p.hostname, "tiktok.com"): return None, "That is not a TikTok link."
                 parts = [x for x in p.path.split("/") if x]
                 if not parts or not parts[0].startswith("@"): return None, "Paste a TikTok link like tiktok.com/@handle."
                 cand = parts[0]
@@ -87,7 +104,7 @@ def parse_creator_input(platform: str, text: str) -> tuple[str | None, str | Non
         if "://" in cand:
             try:
                 p = urllib.parse.urlparse(cand if cand.startswith("http") else "https://" + cand)
-                if "dailymotion.com" not in (p.hostname or ""): return None, "That is not a Dailymotion link."
+                if not _host_matches(p.hostname, "dailymotion.com"): return None, "That is not a Dailymotion link."
                 parts = [x for x in p.path.split("/") if x]
                 if not parts: return None, "Paste a Dailymotion link like dailymotion.com/username."
                 cand = parts[-1] if parts[0] in ("user", "video") else parts[0]
@@ -154,6 +171,7 @@ async def _twitch_token(session) -> str | None:
         _cache["twitch"] = (tok, time.time() + int(data.get("expires_in", 3600)) - 60)
         return tok or None
     except Exception:
+        log.warning("Creator alerts: Twitch token fetch failed", exc_info=True)
         return None
 async def _spotify_token(session) -> str | None:
     cid, sec = os.getenv("SPOTIFY_CLIENT_ID", "").strip(), os.getenv("SPOTIFY_CLIENT_SECRET", "").strip()
@@ -169,22 +187,25 @@ async def _spotify_token(session) -> str | None:
         _cache["spotify"] = (tok, time.time() + int(data.get("expires_in", 3600)) - 60)
         return tok or None
     except Exception:
+        log.warning("Creator alerts: Spotify token fetch failed", exc_info=True)
         return None
 
 async def _get_json(session, url, *, headers=None):
     try:
-        async with session.get(url, headers=headers) as r:
+        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=15)) as r:
             if r.status == 404: raise PlatformError("I could not find that creator.")
             if r.status != 200: raise PlatformError(f"That platform answered with an error ({r.status}). Try again in a moment.")
-            return await r.json()
+            # Bounded read: never let a runaway platform response fill memory.
+            return json.loads((await r.content.read(_MAX_BODY)).decode("utf-8", errors="replace"))
     except PlatformError: raise
     except Exception as e: raise PlatformError("I could not reach that platform right now. Try again in a moment.") from e
 async def _get_text(session, url, *, headers=None):
     try:
-        async with session.get(url, headers=headers) as r:
+        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=15)) as r:
             if r.status == 404: raise PlatformError("I could not find that creator.")
             if r.status != 200: raise PlatformError(f"That platform answered with an error ({r.status}). Try again in a moment.")
-            return await r.text()
+            # Bounded read: never let a runaway platform response fill memory.
+            return (await r.content.read(_MAX_BODY)).decode("utf-8", errors="replace")
     except PlatformError: raise
     except Exception as e: raise PlatformError("I could not reach that platform right now. Try again in a moment.") from e
 

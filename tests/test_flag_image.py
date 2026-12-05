@@ -87,6 +87,11 @@ class V1ImageGameTests(unittest.IsolatedAsyncioTestCase):
         text = (emb.description or "") + " ".join(f.value for f in (emb.fields or []))
         self.assertIn("Starts with B.", text)
 
+    @unittest.skipUnless(
+        (Path(__file__).resolve().parents[1] / "data" / "flags" / "bd.png").exists(),
+        "Flag PNGs are deployment data (data/flags/*.png) and are not in the repo; "
+        "the game already falls back to a text-only prompt when they are missing.",
+    )
     def test_resolve_existing(self):
         self.assertTrue(arcade._resolve_flag_path("bd").exists())
     def test_resolve_missing_no_crash(self):

@@ -399,9 +399,12 @@ def get_coupon(creds: StripeCredentials | None, code: str) -> dict | None:
         return None
     stripe = _stripe(creds)
     try:
-        return _coupon_row(stripe.Coupon.retrieve(wanted))
+        row = _coupon_row(stripe.Coupon.retrieve(wanted))
     except Exception:
         return None
+    if row.get("valid") is False:
+        return None
+    return row
 
 
 def get_promotion_code(creds: StripeCredentials | None, code: str) -> dict | None:
@@ -426,9 +429,13 @@ def get_promotion_code(creds: StripeCredentials | None, code: str) -> dict | Non
         coupons = {}
         if coupon_id:
             try:
-                coupons[str(coupon_id)] = _coupon_row(stripe.Coupon.retrieve(str(coupon_id)))
+                coupon_row = _coupon_row(stripe.Coupon.retrieve(str(coupon_id)))
             except Exception:
-                pass
+                log.warning("Could not retrieve coupon %s for promotion code %s", coupon_id, wanted, exc_info=True)
+                return None
+            if coupon_row.get("valid") is False:
+                return None
+            coupons[str(coupon_id)] = coupon_row
         return _promo_row(promo, coupons)
     except Exception:
         log.exception("Could not look up promotion code %s", wanted)
@@ -460,6 +467,17 @@ def create_coupon(
         raise ValueError("Coupon code is required.")
     if percent_off is None and amount_off_cents is None:
         raise ValueError("Give the coupon a percent off or an amount off.")
+    if percent_off is not None:
+        try:
+            _pct = float(percent_off)
+        except (TypeError, ValueError):
+            raise ValueError("Percent off must be a number.") from None
+        if not 1 <= _pct <= 100:
+            raise ValueError("Percent off must be between 1 and 100.")
+    if amount_off_cents is not None and int(amount_off_cents) <= 0:
+        raise ValueError("Amount off must be greater than zero.")
+    if duration not in {"once", "repeating", "forever"}:
+        raise ValueError("Duration must be once, repeating or forever.")
     stripe = _stripe(creds)
     kwargs: dict[str, Any] = {"id": wanted, "duration": duration or "once"}
     if percent_off is not None:
@@ -692,6 +710,15 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                 current_period_end=existing["current_period_end"],
             )
         return
+    if etype == "charge.dispute.closed":
+        # A dispute closing does NOT mean the merchant lost: this event also
+        # fires when the merchant wins. Only revoke Lifetime on a positively
+        # established loss; a won / unexpanded dispute must never cancel it.
+        dispute = obj.get("dispute")
+        if not (isinstance(dispute, dict) and dispute.get("status") in {"lost", "charge_refunded"}):
+            log.info("Ignoring closed dispute with outcome %r (not a loss); Lifetime kept",
+                     dispute.get("status") if isinstance(dispute, dict) else dispute)
+            return
     if etype in {"charge.refunded", "charge.dispute.closed"}:
         # A refunded / lost-dispute Lifetime payment revokes Lifetime.
         payment_intent = obj.get("payment_intent")
@@ -708,7 +735,7 @@ async def handle_stripe_event(db: Any, event: dict, *, prices: dict[str, str] | 
                         currency=str(obj.get("currency") or "aud"),
                     )
                 except Exception:
-                    pass
+                    log.warning("Could not record refunded payment for intent %s", payment_intent, exc_info=True)
             existing = await db.get_subscription_by_stripe_id(str(payment_intent))
             if existing is not None and str(existing["plan"] or "") == "lifetime":
                 await db.upsert_subscription(
@@ -799,6 +826,21 @@ def create_promotion_code(
         coupon_kwargs["duration_in_months"] = int(duration_in_months)
     try:
         coupon = stripe.Coupon.retrieve(wanted)
+        # A retrieved coupon is only reusable when its terms match what
+        # was requested; otherwise the admin UI would report success
+        # while buyers get the OLD discount.
+        existing = _coupon_row(coupon)
+        if (
+            float(existing.get("percent_off") or 0) != float(pct)
+            or str(existing.get("duration") or "") != duration
+            or int(existing.get("duration_in_months") or 0) != int(coupon_kwargs.get("duration_in_months") or 0)
+        ):
+            raise ValueError(
+                f"A coupon with code {wanted} already exists with different terms. "
+                "Use a different code or delete the existing coupon first."
+            )
+    except ValueError:
+        raise
     except Exception:
         coupon = stripe.Coupon.create(**coupon_kwargs)
     promo_kwargs: dict[str, Any] = {"code": wanted, "promotion": {"type": "coupon", "coupon": str(coupon.id)}}

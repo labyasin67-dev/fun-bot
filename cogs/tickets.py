@@ -896,6 +896,10 @@ class Tickets(commands.Cog):
             return "That ticket no longer exists."
         if ticket["status"] == "closed":
             return "That ticket is already closed."
+        if ticket["status"] == "claimed" and ticket.get("claimed_by"):
+            if int(ticket["claimed_by"]) == int(actor.id):
+                return "You already claimed this ticket."
+            return f"This ticket is already claimed by <@{int(ticket['claimed_by'])}>"
         await self.store.update_ticket(ticket_id, status="claimed", claimed_by=actor.id, claimed_by_name=str(actor), claimed_at=time.time())
         await self.refresh_control(guild, ticket_id)
         ch = guild.get_channel_or_thread(int(ticket["channel_id"])) if ticket.get("channel_id") else None

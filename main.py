@@ -148,21 +148,6 @@ class SocializeBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "?")
-        if not getattr(self, "_initial_premium_granted", False):
-            granted = 0
-            for guild in self.guilds:
-                if await self.db.has_initial_guild_grant(guild.id):
-                    continue
-                await self.db.add_premium_grant(
-                    grant_type="guild",
-                    guild_id=guild.id,
-                    expires_at=None,
-                    note="initial",
-                    granted_by=None,
-                )
-                granted += 1
-            self._initial_premium_granted = True
-            log.info("Granted initial lifetime premium to %s server(s)", granted)
         try:
             synced = await self.tree.sync()
             log.info("Synced %s app commands", len(synced))
@@ -218,7 +203,7 @@ class SocializeBot(commands.Bot):
         try:
             await ctx.send(view=(make_embed("Something went wrong", "I hit an unexpected error running that command.", color=DANGER)).to_layout(), ephemeral=True)
         except Exception:
-            pass
+            log.exception("Failed to send error reply for command %s", ctx.command)
 
     async def close(self) -> None:
         await stop_dashboard(self)

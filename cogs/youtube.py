@@ -42,6 +42,10 @@ class YoutubeScheduleModal(discord.ui.Modal, title="Schedule YouTube Post"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         assert interaction.guild is not None
+        perms = getattr(interaction.user, "guild_permissions", None)
+        if perms is None or not perms.manage_messages:
+            await interaction.response.send_message(view=(make_embed("Staff only", "You need the Manage Messages permission to schedule a YouTube post.", color=DANGER)).to_layout(), ephemeral=True)
+            return
         video_id = extract_video_id(modal_value(self.video_link))
         if not video_id:
             await interaction.response.send_message(view=(make_embed("Invalid link", "That doesn't look like a YouTube video URL.", color=DANGER)).to_layout(), ephemeral=True)
@@ -56,6 +60,13 @@ class YoutubeScheduleModal(discord.ui.Modal, title="Schedule YouTube Post"):
             target = interaction.guild.get_channel(int(raw))
         if target is None:
             await interaction.response.send_message(view=(make_embed("Invalid channel", "Could not resolve that channel.", color=DANGER)).to_layout(), ephemeral=True)
+            return
+        if not isinstance(target, (discord.TextChannel, discord.Thread)):
+            await interaction.response.send_message(view=(make_embed("Invalid channel", "Pick a text channel or thread.", color=DANGER)).to_layout(), ephemeral=True)
+            return
+        target_perms = target.permissions_for(interaction.user)
+        if not (target_perms.view_channel and target_perms.send_messages):
+            await interaction.response.send_message(view=(make_embed("No permission", "You can't post in that channel.", color=DANGER)).to_layout(), ephemeral=True)
             return
 
         raw_time = modal_value(self.scheduled_at).strip()
@@ -139,6 +150,10 @@ class YoutubeGroup(app_commands.Group, name="youtube"):
         assert interaction.guild is not None
         if not await self.cog_enabled(interaction.guild.id):
             await interaction.response.send_message(view=(make_embed("Disabled", "YouTube is disabled in this server. Enable it in the dashboard.", color=WARNING)).to_layout(), ephemeral=True)
+            return
+        perms = getattr(interaction.user, "guild_permissions", None)
+        if perms is None or not perms.manage_messages:
+            await interaction.response.send_message(view=(make_embed("Staff only", "You need the Manage Messages permission to schedule a YouTube post.", color=DANGER)).to_layout(), ephemeral=True)
             return
         # Check if user has YouTube auth
         token = await self.get_valid_access_token(interaction.guild.id, interaction.user.id)

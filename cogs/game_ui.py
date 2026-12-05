@@ -254,5 +254,7 @@ def games_menu_embed(
             )
             for key, emoji, game_title, _blurb in items
         ]
-        embed.add_field(name=f"**{cat['label']}**", value="\n".join(lines), inline=False)
+        # A category with many games could push one field past Discord's
+        # 1024-char field limit and get the whole message rejected.
+        embed.add_field(name=f"**{cat['label']}**", value=_clip("\n".join(lines), MAX_FIELD_VALUE), inline=False)
     return embed

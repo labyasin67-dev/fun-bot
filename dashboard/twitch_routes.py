@@ -116,7 +116,10 @@ def register_twitch_routes(app: FastAPI) -> None:
 
     @app.get("/servers/{guild_id}/twitch")
     async def twitch_section_redirect(guild_id: int):
-        return RedirectResponse(tab_url(guild_id), status_code=302)
+        # Deterministic alias (same target for everyone): permanent, so
+        # browsers cache it and never pay the hop again. The bare /twitch
+        # route stays 302 — it picks a guild per user, so it must not be cached.
+        return RedirectResponse(tab_url(guild_id), status_code=301)
 
     @app.post("/servers/{guild_id}/twitch")
     async def twitch_post(request: Request, guild_id: int):

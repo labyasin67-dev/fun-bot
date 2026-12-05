@@ -208,7 +208,9 @@ async def apply_alt_review(
         missing = _button_permission_error(actor, action)
         if missing:
             return False, missing, None
-        if action != "safe" and target is not None and me is not None:
+        if target is not None and me is not None:
+            # Applies to "safe" too: a low mod must not un-quarantine /
+            # un-timeout someone above them (or the owner).
             err = hierarchy_error(actor, target, me)
             if err:
                 return False, err, None
@@ -479,7 +481,10 @@ class AltDetect(commands.Cog):
                 message = await log_channel.send(view=merge_card_and_view(e, build_alert_view(member.id)))
             except discord.HTTPException:
                 message = None
-        if assessment.verdict == "Low risk":
+        # Auto-action (timeout/kick/ban/quarantine) is a high-risk-only
+        # measure: the /altconfig copy promises exactly that, and a
+        # medium-risk join must never be auto-punished on a score alone.
+        if assessment.verdict != "High risk":
             return
         auto_note = await self._apply_auto_action(member, action, int(cfg["quarantine_role_id"]) if cfg["quarantine_role_id"] else None, flag_id=flag_id)
         if auto_note and message is not None:
@@ -550,6 +555,7 @@ class AltDetect(commands.Cog):
             await self.altconfig_show(ctx)
 
     @altconfig.command(name="channel", description="Set the channel where alt alerts are posted.")
+    @commands.has_permissions(manage_guild=True)
     @app_commands.describe(channel="Log channel for alt alerts. Omit to clear.")
     async def altconfig_channel(self, ctx: commands.Context, channel: discord.TextChannel | None = None) -> None:
         assert ctx.guild
@@ -560,6 +566,7 @@ class AltDetect(commands.Cog):
             await ctx.send(view=(make_embed("Alt log channel cleared", "I won't post alt alerts until you set a channel again.")).to_layout())
 
     @altconfig.command(name="minage", description="Set the minimum account age in days.")
+    @commands.has_permissions(manage_guild=True)
     @app_commands.describe(days="Accounts younger than this many days score as too new. Default 7.")
     async def altconfig_minage(self, ctx: commands.Context, days: int) -> None:
         assert ctx.guild
@@ -570,6 +577,7 @@ class AltDetect(commands.Cog):
         await ctx.send(view=(make_embed("Minimum age updated", f"Accounts newer than **{days}** day{'s' if days != 1 else ''} will be treated as young.", color=SUCCESS)).to_layout())
 
     @altconfig.command(name="action", description="What to do when a high-risk account joins.")
+    @commands.has_permissions(manage_guild=True)
     @app_commands.describe(action="none, log, timeout, kick, or quarantine")
     @app_commands.choices(action=[app_commands.Choice(name=name, value=name) for name in ACTIONS])
     async def altconfig_action(self, ctx: commands.Context, action: str) -> None:
@@ -589,6 +597,7 @@ class AltDetect(commands.Cog):
         await ctx.send(view=(make_embed("Alt action updated", notes[choice], color=SUCCESS)).to_layout())
 
     @altconfig.command(name="role", description="Set the quarantine role given on a high-risk join.")
+    @commands.has_permissions(manage_guild=True)
     @app_commands.describe(role="Role to grant when the action is quarantine. Omit to clear.")
     async def altconfig_role(self, ctx: commands.Context, role: discord.Role | None = None) -> None:
         assert ctx.guild and ctx.guild.me and isinstance(ctx.author, discord.Member)
@@ -606,18 +615,21 @@ class AltDetect(commands.Cog):
             await ctx.send(view=(make_embed("Quarantine role cleared", "No quarantine role is configured.")).to_layout())
 
     @altconfig.command(name="on", description="Enable alt-account detection.")
+    @commands.has_permissions(manage_guild=True)
     async def altconfig_on(self, ctx: commands.Context) -> None:
         assert ctx.guild
         await self.bot.db.set_alt_config(ctx.guild.id, enabled=1)
         await ctx.send(view=(make_embed("Alt detection enabled", "New joins will be scored. Use `.altconfig show` to review settings.", color=SUCCESS)).to_layout())
 
     @altconfig.command(name="off", description="Disable alt-account detection.")
+    @commands.has_permissions(manage_guild=True)
     async def altconfig_off(self, ctx: commands.Context) -> None:
         assert ctx.guild
         await self.bot.db.set_alt_config(ctx.guild.id, enabled=0)
         await ctx.send(view=(make_embed("Alt detection disabled", "I won't score or act on new joins until you turn it back on.", color=SUCCESS)).to_layout())
 
     @altconfig.command(name="show", description="Show the current alt-detection settings.")
+    @commands.has_permissions(manage_guild=True)
     async def altconfig_show(self, ctx: commands.Context) -> None:
         assert ctx.guild
         cfg = await self.bot.db.get_alt_config(ctx.guild.id)
@@ -677,8 +689,8 @@ class AltDetect(commands.Cog):
 
     @commands.hybrid_group(name="altwhitelist", description="Mark a user as safe so they aren't flagged.", fallback="add")
     @commands.guild_only()
-    @commands.has_permissions(manage_guild=True)
     @app_commands.describe(user="The user to whitelist.")
+    @commands.has_permissions(manage_guild=True)
     async def altwhitelist(self, ctx: commands.Context, user: discord.User) -> None:
         assert ctx.guild
         added = await self.bot.db.add_alt_whitelist(ctx.guild.id, user.id, ctx.author.id)
@@ -688,6 +700,7 @@ class AltDetect(commands.Cog):
             await ctx.send(view=(make_embed("Already whitelisted", f"{user.mention} is already marked safe.")).to_layout())
 
     @altwhitelist.command(name="remove", description="Remove a user from the alt whitelist.")
+    @commands.has_permissions(manage_guild=True)
     @app_commands.describe(user="The user to remove from the whitelist.")
     async def altwhitelist_remove(self, ctx: commands.Context, user: discord.User) -> None:
         assert ctx.guild

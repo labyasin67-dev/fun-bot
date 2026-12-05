@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import html
+import logging
+
+log = logging.getLogger("socialize.games")
 import random
 from typing import TYPE_CHECKING
 
@@ -514,7 +517,7 @@ class Games(commands.Cog):
                             random.shuffle(options)
                             return question, correct, options
         except Exception:
-            pass
+            log.warning("Trivia API fetch failed; using fallback question", exc_info=True)
         item = random.choice(FALLBACK_TRIVIA)
         options = item["wrong"] + [item["correct"]]
         random.shuffle(options)
@@ -691,12 +694,13 @@ class Games(commands.Cog):
             await self._fail_count(message, expected, f"The next number was **{expected}**. Back to **1**.")
             return
         high = max(int(settings["counting_high"] or 0), expected)
-        await self.bot.db.update_settings(
-            message.guild.id,
-            counting_next=expected + 1,
-            counting_last_user=message.author.id,
-            counting_high=high,
+        # Atomic: if another message already advanced the chain, this
+        # message's number is stale — ignore it instead of double-counting.
+        advanced = await self.bot.db.try_advance_counting(
+            message.guild.id, expected, message.author.id, high
         )
+        if not advanced:
+            return
         try:
             await message.add_reaction("✅")
         except discord.HTTPException:

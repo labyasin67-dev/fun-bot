@@ -65,8 +65,6 @@ from monsterui.all import (
     UkIcon,
 )
 
-CSS_VERSION = "fh8"
-
 # (group, [(active key, label, path under /servers/{id})])
 NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str, str], ...]], ...] = (
     ("Overview", (("overview", "Overview", ""),)),
@@ -159,9 +157,16 @@ def space_bg() -> Markup:
 
 
 def head() -> Markup:
-    """MonsterUI theme headers (FrankenUI CSS/JS, Tailwind, icons) plus the site stylesheet."""
+    """MonsterUI theme headers (FrankenUI CSS/JS, Tailwind, icons) plus the site stylesheet.
+
+    The stylesheet URL is content-hashed (see dashboard.static_assets), so
+    it matches the preload in base.html exactly — same URL, one download —
+    and can be cached forever.
+    """
+    from dashboard.static_assets import static_url
+
     hdrs = Theme.blue.headers(mode="dark", daisy=False, radii="uk-radii-md", shadows="uk-shadows-sm", font="uk-font-sm")
-    return _html(*hdrs, Link(rel="stylesheet", href=f"/static/site.css?v={CSS_VERSION}"))
+    return _html(*hdrs, Link(rel="stylesheet", href=static_url("site.css")))
 
 
 def active_label(active: str | None) -> str:
@@ -921,4 +926,7 @@ class _UI:
 
 def install(env: Any) -> None:
     """Make the FastHTML/MonsterUI shell available to every Jinja template."""
+    from dashboard.static_assets import static_url
+
     env.globals["ui"] = _UI
+    env.globals["static_url"] = static_url

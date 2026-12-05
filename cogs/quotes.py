@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
 from io import BytesIO
 
@@ -24,6 +26,8 @@ from utils import (
 
 if TYPE_CHECKING:
     from main import SocializeBot
+
+log = logging.getLogger("socialize.quotes")
 
 MESSAGE_LINK_RE = re.compile(
     r"(?:https?://)?(?:ptb\.|canary\.)?discord(?:app)?\.com/channels/(\d+|@me)/(\d+)/(\d+)",
@@ -244,17 +248,29 @@ class Quotes(commands.Cog):
         return url + ("&size=512" if "?" in url else "?size=512")
 
     async def _fetch_avatar(self, url: str | None) -> bytes | None:
+        """Fetch the author's avatar for the quote card.
+
+        Bounded so a slow Discord CDN cannot stall the command: 5s
+        total, and at most 2 MiB (a size=512 avatar is far smaller).
+        A failure is not fatal -- the card renders on black instead --
+        but it is logged instead of swallowed silently.
+        """
         url = self._avatar_url(url)
         if not url:
             return None
         try:
-            timeout = aiohttp.ClientTimeout(total=8)
+            timeout = aiohttp.ClientTimeout(total=5, connect=3)
             async with self.session.get(url, timeout=timeout) as resp:
                 if resp.status != 200:
+                    log.debug("quote avatar: %s returned HTTP %s", url, resp.status)
                     return None
-                data = await resp.content.read(4_000_000)
+                data = await resp.content.read(2_000_000)
                 return data or None
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            log.debug("quote avatar: fetch failed for %s: %s", url, exc)
+            return None
         except Exception:
+            log.debug("quote avatar: unexpected fetch failure", exc_info=True)
             return None
 
     async def _render_row(self, row: Any) -> BytesIO:
@@ -263,11 +279,19 @@ class Quotes(commands.Cog):
             username = row["author_username"]
         except (KeyError, IndexError):
             username = None
-        return render_quote_image(
+        try:
+            number = int(row["guild_quote_id"]) if row is not None else None
+        except (KeyError, IndexError, TypeError, ValueError):
+            number = None
+        # Pillow is CPU-bound: run it in a thread so a render never
+        # blocks the bot's event loop while other commands run.
+        return await asyncio.to_thread(
+            render_quote_image,
             text=row["content"] or "",
             display_name=row["author_name"] or "Unknown",
             username=username,
             avatar_bytes=avatar,
+            quote_number=number,
         )
 
     def _jump_view(self, jump_url: str | None) -> discord.ui.View | None:

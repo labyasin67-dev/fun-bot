@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import random
 import time
 from typing import TYPE_CHECKING
@@ -26,6 +27,8 @@ from utils import (
 if TYPE_CHECKING:
     from main import SocializeBot
 
+log = logging.getLogger("socialize.leveling")
+
 MESSAGE_COOLDOWN = 60
 MESSAGE_XP_MIN = 15
 MESSAGE_XP_MAX = 25
@@ -39,6 +42,10 @@ class Leveling(commands.Cog):
     def __init__(self, bot: SocializeBot) -> None:
         self.bot = bot
         self._awarding: set[tuple[int, int]] = set()
+        # Guards the check-then-award sequence in on_message: two messages
+        # from the same user can interleave at an await and both read the
+        # pre-award last_message_xp, awarding twice inside one cooldown.
+        self._message_awarding: set[tuple[int, int]] = set()
 
     def _levels_off(self, guild_id: int) -> bool:
         """True when the server turned levelling off (see cogs/levels_switch.py)."""
@@ -68,12 +75,19 @@ class Leveling(commands.Cog):
         if counting_id == message.channel.id:
             return
         now = time.time()
-        member_row = await self.bot.db.ensure_member(message.guild.id, message.author.id)
-        if now - float(member_row["last_message_xp"] or 0) < MESSAGE_COOLDOWN:
+        key = (message.guild.id, message.author.id)
+        if key in self._message_awarding:
             return
-        amount = random.randint(MESSAGE_XP_MIN, MESSAGE_XP_MAX)
-        old_xp, new_xp = await self.bot.db.add_xp(message.guild.id, message.author.id, amount, message_ts=now)
-        await self._handle_level_up(message.guild, message.author, message.channel, old_xp, new_xp)
+        self._message_awarding.add(key)
+        try:
+            member_row = await self.bot.db.ensure_member(message.guild.id, message.author.id)
+            if now - float(member_row["last_message_xp"] or 0) < MESSAGE_COOLDOWN:
+                return
+            amount = random.randint(MESSAGE_XP_MIN, MESSAGE_XP_MAX)
+            old_xp, new_xp = await self.bot.db.add_xp(message.guild.id, message.author.id, amount, message_ts=now)
+            await self._handle_level_up(message.guild, message.author, message.channel, old_xp, new_xp)
+        finally:
+            self._message_awarding.discard(key)
 
     async def _handle_level_up(
         self,
@@ -104,7 +118,7 @@ class Leveling(commands.Cog):
         try:
             await channel.send(view=(e).to_layout())
         except discord.HTTPException:
-            pass
+            log.debug("level-up announcement failed for guild %s", guild.id, exc_info=True)
 
     async def _sync_level_roles(self, member: discord.Member, level: int) -> None:
         rows = await self.bot.db.level_roles(member.guild.id)
@@ -122,13 +136,13 @@ class Leveling(commands.Cog):
             try:
                 await member.add_roles(*to_add, reason="Level role")
             except discord.HTTPException:
-                pass
+                log.debug("level-role sync failed for member %s", member.id, exc_info=True)
 
     def _qualifies_for_voice_xp(self, state: discord.VoiceState) -> bool:
         channel = state.channel
         if channel is None or not isinstance(channel, discord.VoiceChannel):
             return False
-        if state.self_deaf or state.afk:
+        if state.self_deaf or state.deaf or state.afk:
             return False
         # Ignore AFK channels even if the afk flag isn't set.
         guild = channel.guild
@@ -150,7 +164,7 @@ class Leveling(commands.Cog):
                     continue
                 for member in humans:
                     state = member.voice
-                    if state is None or state.self_deaf or state.afk:
+                    if state is None or state.self_deaf or state.deaf or state.afk:
                         continue
                     if state.channel is None or state.channel.id != channel.id:
                         continue
@@ -162,7 +176,12 @@ class Leveling(commands.Cog):
                         old_xp, new_xp = await self.bot.db.add_voice_xp_and_seconds(guild.id, member.id, VOICE_XP_PER_MINUTE, VOICE_TICK_SECONDS)
                         await self._handle_level_up(guild, member, None, old_xp, new_xp)
                     except Exception:
-                        pass
+                        log.warning(
+                            "voice XP failed for guild %s member %s",
+                            guild.id,
+                            member.id,
+                            exc_info=True,
+                        )
                     finally:
                         self._awarding.discard(key)
 
@@ -331,6 +350,7 @@ class Leveling(commands.Cog):
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
     async def addxp(self, ctx: commands.Context, member: discord.Member, amount: int) -> None:
+        assert ctx.guild
         if member.bot:
             await ctx.send(view=(make_embed("Can't do that", "Bots don't earn XP.", color=DANGER)).to_layout(), ephemeral=True)
             return
@@ -350,6 +370,7 @@ class Leveling(commands.Cog):
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
     async def removexp(self, ctx: commands.Context, member: discord.Member, amount: int) -> None:
+        assert ctx.guild
         if member.bot:
             await ctx.send(view=(make_embed("Can't do that", "Bots don't earn XP.", color=DANGER)).to_layout(), ephemeral=True)
             return
@@ -368,6 +389,7 @@ class Leveling(commands.Cog):
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
     async def setxp(self, ctx: commands.Context, member: discord.Member, amount: int) -> None:
+        assert ctx.guild
         if member.bot:
             await ctx.send(view=(make_embed("Can't do that", "Bots don't earn XP.", color=DANGER)).to_layout(), ephemeral=True)
             return
@@ -387,6 +409,7 @@ class Leveling(commands.Cog):
     @commands.has_permissions(manage_guild=True)
     @app_commands.describe(member="The member whose level to set.", level="The level to set them to (1–1000).")
     async def setlvl(self, ctx: commands.Context, member: discord.Member, level: int) -> None:
+        assert ctx.guild
         if member.bot:
             await ctx.send(view=(make_embed("Can't do that", "Bots don't earn levels.", color=DANGER)).to_layout(), ephemeral=True)
             return

@@ -181,6 +181,19 @@ def owner_ids_from_env() -> set[int]:
     return ids
 
 
+def is_bot_owner(bot, user_id) -> bool:
+    """True when user_id is a bot owner (env, app owner ids, or owner_id)."""
+    ids: set[int] = set(owner_ids_from_env())
+    ids |= set(getattr(bot, "app_owner_ids", None) or set())
+    ids |= set(getattr(bot, "owner_ids", None) or set())
+    if getattr(bot, "owner_id", None) is not None:
+        ids.add(int(bot.owner_id))
+    try:
+        return int(user_id) in ids
+    except (TypeError, ValueError):
+        return False
+
+
 def pricing_url() -> str:
     from dashboard import dashboard_url
 

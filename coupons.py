@@ -43,6 +43,8 @@ def coupon_discount_cents(total_cents: int, coupon: dict | None) -> int:
     """
     if not coupon or total_cents <= 0:
         return 0
+    if coupon.get("valid", True) is False:
+        return 0
     percent = coupon.get("percent_off")
     if percent is not None:
         try:

@@ -575,6 +575,12 @@ class Reports(commands.Cog):
 
     async def finish_decision(self, interaction: discord.Interaction, ticket_id: int, action: str, reason: str | None) -> None:
         assert interaction.guild and isinstance(interaction.user, discord.Member)
+        # The modal submit is a new interaction: re-check staff here, don't
+        # trust the earlier button interaction. (Cancel re-checks admin below.)
+        settings = await self.bot.db.get_report_settings(interaction.guild.id)
+        if not is_report_staff(interaction.user, settings):
+            await interaction.response.send_message(view=text_layout("Only staff can use these buttons."), ephemeral=True)
+            return
         row = await self.bot.db.get_report_ticket(ticket_id, interaction.guild.id)
         if row is None or str(row["status"]) != "open":
             await interaction.response.send_message(view=text_layout("This report is no longer open."), ephemeral=True)

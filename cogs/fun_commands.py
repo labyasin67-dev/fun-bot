@@ -23,6 +23,9 @@ slash-command limit. A small set of popular ones are hybrid (slash + prefix).
 from __future__ import annotations
 
 import io
+import logging
+
+log = logging.getLogger("socialize.fun")
 import random
 from typing import TYPE_CHECKING
 
@@ -351,7 +354,7 @@ async def download_bytes(session: aiohttp.ClientSession, url: str) -> bytes | No
             if resp.status == 200:
                 return await resp.read()
     except Exception:
-        pass
+        log.debug("GIF download failed for %s", url, exc_info=True)
     return None
 
 
@@ -364,6 +367,11 @@ class FunCommands(commands.Cog):
         self.bot = bot
         self._session: aiohttp.ClientSession | None = None
         self._last_gif: dict[str, str] = {}
+
+    async def cog_unload(self) -> None:
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+        self._session = None
 
     @property
     def session(self) -> aiohttp.ClientSession:
@@ -436,10 +444,6 @@ class FunCommands(commands.Cog):
         # Subtext: describes what just happened
         subtext_template = ACTION_SUBTEXT_TEMPLATE.get(action, action)
         subtext = subtext_template.format(target=target.mention, author=author.mention)
-
-        # Footer: tracks how many times this has happened
-        verb_past = ACTION_VERB_PAST_FOOTER.get(action, action)
-        footer_text = f"{target.display_name} got {verb_past} {ordinal(count)} time."
 
         # Footer: tracks how many times this has happened
         verb_past = ACTION_VERB_PAST_FOOTER.get(action, action)

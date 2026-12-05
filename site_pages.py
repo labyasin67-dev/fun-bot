@@ -258,6 +258,8 @@ def strip_contact_placeholders(text: str) -> str:
 
 
 async def load_site_page(db, key: str) -> str:
+    if key not in DEFAULTS:
+        raise ValueError(f"Unknown site page: {key!r}")
     default = DEFAULTS[key]
     if db is None:
         return default

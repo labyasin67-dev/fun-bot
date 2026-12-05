@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import types
+
+log = logging.getLogger("socialize.utils")
 
 import discord
 
@@ -255,7 +258,7 @@ def text_layout(text: str):
     try:
         view.add_item(Container(TextDisplay(tighten_v2_text(text) or "")))
     except Exception:
-        pass
+        log.debug("text_layout: failed to build V2 view", exc_info=True)
     return view
 
 
@@ -318,7 +321,7 @@ SAFE_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=True)
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
-USER_ID_RE = re.compile(r"^(?:<@!?(\\d{15,20})>|(\\d{15,20}))$")
+USER_ID_RE = re.compile(r"^(?:<@!?(\d{15,20})>|(\d{15,20}))$")
 
 
 def parse_user_id(raw: str) -> int | None:

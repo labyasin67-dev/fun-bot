@@ -748,6 +748,17 @@ def _make_discord():
         def command(self, *a, **k):
             return _app_command(*a, **k)
 
+    class ContextMenu(_Base):
+        # Real discord.py: ContextMenu(name=..., callback=...), with a
+        # .type attribute (message/user) and .callback. The Quotes cog
+        # registers one; the stub must expose the same constructor.
+        def __init__(self, *, name=None, callback=None, type=None, **k):
+            super().__init__(name=name, callback=callback, **k)
+            self.name = name
+            self.callback = callback
+            self.type = type
+
+    app.ContextMenu = ContextMenu
     app.command = _app_command
     app.describe = _check_deco
     app.choices = _check_deco
@@ -776,6 +787,7 @@ def _make_discord():
     class Loop:
         def __init__(self, func, **k):
             self.func = func
+            self.coro = func
             self._before = []
             self._after = []
 

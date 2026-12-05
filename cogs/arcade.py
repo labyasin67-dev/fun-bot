@@ -1428,6 +1428,8 @@ class HiLoGame(ChannelGame):
             return
         self.current = self.next_number
         self.next_number = self._next()
+        if self.view is not None:
+            self.view.stop()
         self.view = HiLoView(self)
         self.round_open = True
         self.end_ts, _ = countdown_field(120)
@@ -1519,7 +1521,9 @@ class TriviaGame(ChannelGame):
                 self.seconds_left = remaining
                 if self.message:
                     try:
-                        await self.message.edit(view=(self._play_embed()).to_layout())
+                        # Keep the answer buttons: editing with the bare
+                        # card layout drops self.view and nobody can answer.
+                        await self.message.edit(view=merge_card_and_view(self._play_embed(), self.view))
                     except discord.HTTPException:
                         pass
                 if remaining > 0:

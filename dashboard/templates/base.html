@@ -4,10 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <link rel="preload" as="style" href="/static/site.css">
-  <link rel="preload" as="style" href="/static/style.css">
-  <link rel="preload" as="script" href="/static/space.js">
-  <link rel="preload" as="script" href="/static/spa.js">
+  <!-- Theme CSS/JS comes from the MonsterUI CDN; warm up that connection early. -->
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
+  <!-- Same URLs as the stylesheet/script tags below, so the preload is reused, not re-downloaded. -->
+  <link rel="preload" as="style" href="{{ static_url('site.css') }}">
+  <link rel="preload" as="script" href="{{ static_url('spa.js') }}">
   <title>{% block title %}Meowchi Cafe dashboard{% endblock %}</title>
   {{ ui.head() }}
 </head>
@@ -36,6 +38,6 @@
     </div>
     {{ ui.footer() }}
   </div>
-  <script src="/static/spa.js" defer></script>
+  <script src="{{ static_url('spa.js') }}" defer></script>
 </body>
 </html>

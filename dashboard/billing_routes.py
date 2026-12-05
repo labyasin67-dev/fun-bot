@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import time
 from datetime import date, datetime, timezone
@@ -47,6 +48,9 @@ from stripe_billing import (
     mask_secret,
     verify_stripe_connection,
 )
+
+
+log = logging.getLogger("socialize")
 
 
 def _owner_ids(bot) -> set[int]:
@@ -100,10 +104,14 @@ def _cart(request: Request) -> list[dict]:
     for entry in raw:
         if not isinstance(entry, dict) or str(entry.get("plan") or "") not in PLANS:
             continue
+        try:
+            guild_id = int(entry.get("guild_id") or 0)
+        except (TypeError, ValueError):
+            continue  # a malformed session cart entry must not 500 /cart
         items.append(
             {
                 "plan": str(entry["plan"]),
-                "guild_id": int(entry.get("guild_id") or 0),
+                "guild_id": guild_id,
                 "guild_name": str(entry.get("guild_name") or ""),
                 "trial": bool(entry.get("trial")),
             }
@@ -162,6 +170,7 @@ async def _resolve_coupon(request: Request, bot, code: str | None) -> dict | Non
     try:
         creds = await load_stripe_credentials(getattr(bot, "db", None) if bot is not None else None)
     except Exception:
+        log.exception("Failed to load Stripe credentials while resolving coupon")
         creds = None
     if creds is not None:
         try:
@@ -177,13 +186,13 @@ async def _resolve_coupon(request: Request, bot, code: str | None) -> dict | Non
                     "promotion_code": promo.get("id"),
                 }
         except Exception:
-            pass
+            log.exception("Stripe promotion-code lookup failed for coupon")
         try:
             found = await asyncio.to_thread(stripe_get_coupon, creds, wanted)
             if found:
                 return found
         except Exception:
-            pass
+            log.exception("Stripe coupon lookup failed for coupon")
     return None
 
 
@@ -195,6 +204,7 @@ def register_billing_routes(app) -> None:
         render,
         _nav,
         _guild_or_redirect,
+        ajax_json,
         ajax_respond,
         is_ajax,
     )
@@ -211,7 +221,10 @@ def register_billing_routes(app) -> None:
         if not user:
             return False
         bot = _bot(request)
-        uid = int(user["id"])
+        try:
+            uid = int(user["id"])
+        except (TypeError, ValueError, KeyError):
+            return False
         if uid in _owner_ids(bot):
             return True
         if bot is not None and getattr(bot, "db", None) is not None:
@@ -527,6 +540,7 @@ def register_billing_routes(app) -> None:
         try:
             payments = await bot.db.list_payments(guild_id=guild.id, limit=50)
         except Exception:
+            log.exception("Failed to list payments for guild %s", guild.id)
             payments = []
         return render(
             request,
@@ -584,18 +598,34 @@ def register_billing_routes(app) -> None:
         try:
             event = await asyncio.to_thread(construct_event, payload, signature, creds)
         except Exception:
+            log.warning("Stripe webhook signature verification failed")
             return JSONResponse({"error": "invalid signature"}, status_code=400)
         try:
             await handle_stripe_event(bot.db, event, prices=getattr(bot, "stripe_prices", None), creds=creds)
         except Exception:
+            log.exception("Stripe webhook handler failed for event %s", event.get("type"))
             return JSONResponse({"error": "handler failed"}, status_code=500)
         return JSONResponse({"received": True})
 
+    async def _is_owner(request: Request) -> bool:
+        """Bot owner only (env / app owner ids) — not DB admin users."""
+        user = current_user(request)
+        if not user:
+            return False
+        try:
+            uid = int(user["id"])
+        except (TypeError, ValueError, KeyError):
+            return False
+        return uid in _owner_ids(_bot(request))
+
     async def _admin_or_redirect(request: Request):
+        # /admin and /admin/coupons are owner-only: they expose Stripe keys,
+        # payments and grants. DB admin users get /admin-settings instead, and
+        # the UI hides these pages from them — the server must enforce it too.
         user = require_user(request)
         if _need_login(user):
             return _need_login(user)
-        if not await _is_admin(request):
+        if not await _is_owner(request):
             return HTMLResponse("You don't have access to this page.", status_code=403)
         return None
 
@@ -638,16 +668,18 @@ def register_billing_routes(app) -> None:
             try:
                 payments = await db.list_payments(limit=200)
             except Exception:
+                log.warning("Owner Portal: could not list payments", exc_info=True)
                 payments = []
             try:
                 totals = await db.payments_totals()
             except Exception:
-                pass
+                log.warning("Owner Portal: could not load payment totals", exc_info=True)
         creds = await load_stripe_credentials(db) if db is not None else None
         if creds is not None:
             try:
                 coupons = await asyncio.to_thread(stripe_list_coupons, creds, 50)
             except Exception:
+                log.warning("Owner Portal: could not list Stripe coupons", exc_info=True)
                 coupons = []
         return render(
             request,
@@ -664,7 +696,7 @@ def register_billing_routes(app) -> None:
             payment_totals=totals,
             coupons=coupons,
             cancellation_policy=CANCELLATION_POLICY,
-            admin_users=await db.list_admin_users(),
+            admin_users=await db.list_admin_users() if db is not None else [],
         )
 
     @app.post("/admin")
@@ -918,7 +950,8 @@ def register_billing_routes(app) -> None:
         except Exception as exc:
             flash(request, "error", f"Could not create the code: {exc}")
         else:
-            flash(request, "ok", f"Code {promo['code']} created in Stripe.")
+            promo_code = promo.get("code") if isinstance(promo, dict) else None
+            flash(request, "ok", f"Code {promo_code or code} created in Stripe.")
         return RedirectResponse("/admin/coupons", status_code=303)
 
     @app.get("/admin-settings", response_class=HTMLResponse)
@@ -973,6 +1006,11 @@ def register_billing_routes(app) -> None:
             flash(request, "error", "The bot is not ready.")
             return RedirectResponse("/admin-settings", status_code=303)
         action = str(form.get("action") or "")
+        if action in {"grant_guild", "revoke"} and not await _is_owner(request):
+            # The UI hides these buttons from non-owner admins; enforce it
+            # server-side so a direct POST cannot grant/revoke Premium.
+            flash(request, "error", "Only the bot owner can grant or revoke Premium.")
+            return RedirectResponse("/admin-settings", status_code=303)
         if action == "save_page":
             key = str(form.get("page_key") or "").strip()
             body = str(form.get("body") or "")

@@ -560,12 +560,33 @@ class Database:
         await self.ensure_settings(guild_id)
         if not fields:
             return
+        # Column names are SQL identifiers: never interpolate them from
+        # caller input without an allowlist (an attacker-controlled key
+        # would otherwise become SQL injection via the SET clause).
+        unknown = set(fields) - _GUILD_SETTINGS_COLUMNS
+        if unknown:
+            raise ValueError(f"Unknown guild_settings column(s): {sorted(unknown)}")
         cols = ", ".join(f"{k} = ?" for k in fields)
         values = list(fields.values()) + [guild_id]
         await self.db.execute(
             f"UPDATE guild_settings SET {cols} WHERE guild_id = ?", values
         )
         await self.db.commit()
+
+    async def try_advance_counting(self, guild_id: int, expected: int, user_id: int, high: int) -> bool:
+        """Advance the counting chain iff it is still on ``expected``.
+
+        The ``WHERE counting_next = ?`` + rowcount check is what makes two
+        concurrent correct counts safe: only one advances, the other is
+        ignored instead of double-counting. No read-then-write here.
+        """
+        cur = await self.db.execute(
+            "UPDATE guild_settings SET counting_next = ?, counting_last_user = ?, "
+            "counting_high = ? WHERE guild_id = ? AND counting_next = ?",
+            (expected + 1, user_id, high, guild_id, expected),
+        )
+        await self.db.commit()
+        return cur.rowcount == 1
 
     # --- members / XP ---
 

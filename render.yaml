@@ -16,6 +16,11 @@ services:
         value: "1573391890227925002"
       - key: DASHBOARD_URL
         sync: false
+      # Optional: pull CDN in front of /static/* (e.g. https://cdn.example.com).
+      # Static URLs are content-hashed, so the CDN can cache them forever.
+      # Unset = assets are served from the app itself with the same headers.
+      - key: STATIC_CDN_URL
+        sync: false
       - key: SESSION_SECRET
         generateValue: true
       - key: DATA_DIR

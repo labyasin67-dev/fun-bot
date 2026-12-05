@@ -32,7 +32,13 @@ def ensure_csrf(request: Request) -> str:
 
 def require_csrf(form: Any, request: Request) -> None:
     token = form.get("csrf_token") if form is not None else None
-    if not token or token != request.session.get("csrf_token"):
+    expected = request.session.get("csrf_token")
+    if (
+        not token
+        or not isinstance(token, str)
+        or not isinstance(expected, str)
+        or not secrets.compare_digest(token, expected)
+    ):
         raise HTTPException(status_code=403, detail="Invalid or missing CSRF token")
 
 
@@ -44,8 +50,20 @@ def require_user(request: Request) -> dict | RedirectResponse:
     user = current_user(request)
     if user:
         return user
-    next_url = request.url.path
-    return RedirectResponse(f"/login?next={next_url}", status_code=302)
+    # Where to land after login, including the query string so deep links
+    # (e.g. ?confirm=reset) survive the round trip.
+    path = request.url.path
+    query = getattr(request.url, "query", "") or ""
+    next_url = path + ("?" + query if query else "")
+    if oauth_configured():
+        # Skip the /login hop: /login only redirects to Discord anyway, so
+        # going straight there removes one 302 from every auth-gated visit.
+        # /login itself still exists for direct visits and bookmarks.
+        return RedirectResponse(oauth_authorize_url(request, next_url), status_code=302)
+    # Login disabled: send them to /login, which renders the disabled notice.
+    from urllib.parse import quote as _quote
+
+    return RedirectResponse(f"/login?next={_quote(next_url, safe='/?=')}", status_code=302)
 
 
 def has_manage_permission(permissions: int, owner: bool = False) -> bool:
@@ -106,7 +124,13 @@ def managed_guilds(request: Request) -> list[dict]:
 
 
 def can_manage_guild(request: Request, guild_id: int) -> bool:
-    return any(int(g["id"]) == guild_id for g in managed_guilds(request))
+    for g in managed_guilds(request):
+        try:
+            if int(g["id"]) == guild_id:
+                return True
+        except (TypeError, ValueError, KeyError):
+            continue
+    return False
 
 
 def oauth_authorize_url(request: Request, next_url: str | None = None) -> str:
@@ -135,10 +159,11 @@ async def exchange_code(request: Request, code: str) -> dict:
         "redirect_uri": redirect_uri(request),
     }
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
-    async with aiohttp.ClientSession() as session:
+    # Bound the Discord token/profile calls so a hung upstream cannot hang login forever.
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
         async with session.post(TOKEN_URL, data=data, headers=headers) as resp:
             payload = await resp.json()
-            if resp.status >= 400 or "access_token" not in payload:
+            if resp.status >= 400 or not isinstance(payload, dict) or "access_token" not in payload:
                 raise HTTPException(status_code=400, detail="Could not complete Discord login.")
             token = payload["access_token"]
         auth = {"Authorization": f"Bearer {token}"}

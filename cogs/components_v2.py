@@ -176,15 +176,26 @@ async def edit_v2(message: Any, card: Any | None = None, view: Any | None = None
     ``edit_v2(msg, card)`` -> ``msg.edit(view=card.to_layout())``.
     ``edit_v2(msg, card, view)`` -> merged Container + ActionRows.
     """
+    # content= (e.g. a ping) used to be silently dropped: message.edit
+    # got no content kwarg because every branch passed only view=.
+    content = kwargs.pop("content", None)
     if card is not None and view is not None:
         new_view = merge_card_and_view(card, view)
+        if content:
+            new_view = merge_content_into_layout(content, new_view)
         await message.edit(view=new_view, **kwargs)
     elif card is not None:
         layout = card.to_layout() if hasattr(card, "to_layout") else card
+        if content:
+            layout = merge_content_into_layout(content, layout)
         await message.edit(view=layout, **kwargs)
     elif view is not None:
+        if content:
+            view = merge_content_into_layout(content, view)
         await message.edit(view=view, **kwargs)
     else:
+        if content is not None:
+            kwargs["content"] = content
         await message.edit(**kwargs)
 
 

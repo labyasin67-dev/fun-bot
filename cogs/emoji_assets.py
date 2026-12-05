@@ -1,6 +1,9 @@
 """Emoji asset loader: maps custom emoji names to local files and Discord references."""
 
 from __future__ import annotations
+import logging
+log = logging.getLogger("socialize.emoji_assets")
+
 
 from pathlib import Path
 
@@ -89,7 +92,7 @@ async def upload_emojis_to_guild(bot, guild_id: int) -> dict[str, int]:
                 emoji = await guild.create_custom_emoji(name=name, image=f.read(), reason="Fun bot emoji assets")
             results[name] = emoji.id
         except discord.HTTPException:
-            pass
+            log.warning("Failed to upload emoji %s to guild %s", name, guild.id, exc_info=True)
     return results
 
 

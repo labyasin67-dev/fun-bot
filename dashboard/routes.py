@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import logging
 import re
+import secrets
 import time
 import zipfile
 from pathlib import Path
@@ -53,6 +55,7 @@ from dashboard.auth import (
 TEMPLATES = Jinja2Templates(directory=str(ROOT / "templates"))
 from dashboard.ui import install as _install_ui  # FastHTML/MonsterUI site shell
 _install_ui(TEMPLATES.env)
+log = logging.getLogger("socialize")
 ALT_ACTIONS = ("none", "log", "timeout", "kick", "quarantine")
 
 
@@ -192,6 +195,7 @@ async def _guild_or_redirect(request: Request, guild_id: int):
             bot.db, guild.id, guild_owner_id=guild.owner_id, owner_ids=ids
         )
     except Exception:
+        log.exception("Failed to load premium access for guild %s", guild.id)
         request.state.premium_access = None
     return None, guild, user
 
@@ -469,6 +473,16 @@ def _fmt_ts_melbourne(ts) -> str:
     return f"{dt.strftime('%Y-%m-%d %H:%M')} {zone}"
 
 
+def _safe_next(next_url: Any) -> str:
+    """Only allow same-site relative redirects. ``//evil.com`` starts with ``/``
+    but is a protocol-relative URL that would send a logged-in user off-site."""
+    if not isinstance(next_url, str):
+        return "/servers"
+    if not next_url.startswith("/") or next_url.startswith("//"):
+        return "/servers"
+    return next_url
+
+
 def register_routes(app: FastAPI) -> None:
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request):
@@ -533,8 +547,8 @@ def register_routes(app: FastAPI) -> None:
         if not oauth_configured():
             return render(request, "home.html", login_disabled=True)
         if current_user(request):
-            return RedirectResponse(next or "/servers", status_code=302)
-        return RedirectResponse(oauth_authorize_url(request, next), status_code=302)
+            return RedirectResponse(_safe_next(next), status_code=302)
+        return RedirectResponse(oauth_authorize_url(request, _safe_next(next)), status_code=302)
 
     @app.get("/callback")
     async def callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
@@ -542,7 +556,14 @@ def register_routes(app: FastAPI) -> None:
             flash(request, "error", "Discord login was cancelled.")
             return RedirectResponse("/", status_code=302)
         expected = request.session.pop("oauth_state", None)
-        if not code or not state or not expected or state != expected:
+        if (
+            not code
+            or not state
+            or not expected
+            or not isinstance(state, str)
+            or not isinstance(expected, str)
+            or not secrets.compare_digest(state, expected)
+        ):
             flash(request, "error", "Login state did not match. Please try again.")
             return RedirectResponse("/", status_code=302)
         if not oauth_configured():
@@ -553,9 +574,7 @@ def register_routes(app: FastAPI) -> None:
         except Exception:
             flash(request, "error", "Could not complete Discord login.")
             return RedirectResponse("/", status_code=302)
-        next_url = request.session.pop("oauth_next", None) or "/servers"
-        if not next_url.startswith("/"):
-            next_url = "/servers"
+        next_url = _safe_next(request.session.pop("oauth_next", None) or "/servers")
         return RedirectResponse(next_url, status_code=302)
 
     @app.post("/logout")
@@ -692,7 +711,7 @@ def register_routes(app: FastAPI) -> None:
                         try:
                             await cog._ensure_control_message(ch)
                         except Exception:
-                            pass
+                            log.warning("Could not post anonymous control message in %s", cid, exc_info=True)
                 continue
             value = str(form.get(key) or "").strip()
             channel_id = int(value) if value.isdigit() and int(value) in valid else None
@@ -1198,12 +1217,16 @@ def register_routes(app: FastAPI) -> None:
             cooldown = int(str(form.get("cooldown_seconds") or "0"))
         except ValueError:
             cooldown = 0
+        # Enforce the same bounds the form advertises; a crafted POST must not
+        # store a negative or absurd XP/cooldown value.
+        win_xp = max(0, min(1000, win_xp))
+        cooldown = max(0, min(3600, cooldown))
         await db.set_game_settings(guild.id, win_xp=win_xp, cooldown_seconds=cooldown)
         return ajax_respond(request, True, "Game settings saved. They apply to the next game start.", redirect=f"/servers/{guild_id}/games")
 
     @app.get("/servers/{guild_id}/youtube", response_class=HTMLResponse)
     async def youtube_redirect(request: Request, guild_id: int):
-        return RedirectResponse(f"/servers/{guild_id}/integrations", status_code=302)
+        return RedirectResponse(f"/servers/{guild_id}/integrations", status_code=301)
 
     @app.get("/servers/{guild_id}/integrations", response_class=HTMLResponse)
     async def integrations_get(request: Request, guild_id: int):
@@ -1767,8 +1790,8 @@ def register_routes(app: FastAPI) -> None:
     @app.get("/admin/export")
     async def export_backup(request: Request):
         user = require_user(request)
-        if not user:
-            return RedirectResponse("/", status_code=302)
+        if isinstance(user, RedirectResponse):
+            return user
         bot = _bot(request)
         owner_ids = set(getattr(bot, "app_owner_ids", None) or set()) if bot is not None else set()
         from premium import owner_ids_from_env
@@ -1810,8 +1833,8 @@ def register_routes(app: FastAPI) -> None:
     @app.post("/admin/import")
     async def import_backup(request: Request):
         user = require_user(request)
-        if not user:
-            return RedirectResponse("/", status_code=302)
+        if isinstance(user, RedirectResponse):
+            return user
         bot = _bot(request)
         owner_ids = set(getattr(bot, "app_owner_ids", None) or set()) if bot is not None else set()
         from premium import owner_ids_from_env
@@ -1823,40 +1846,73 @@ def register_routes(app: FastAPI) -> None:
         except (TypeError, ValueError):
             flash(request, "error", "Bot owner only.")
             return RedirectResponse("/admin-settings", status_code=303)
-        form = await request.form()
+        # CSRF-checked like every other state-changing POST: without this,
+        # a malicious site could trick the owner into overwriting the DB.
+        form = await _form(request)
         db = _bot(request).db
         file = form.get("backup_file")
         if not file or not file.filename:
             flash(request, "error", "No file uploaded.")
             return RedirectResponse("/admin-settings", status_code=303)
-        content = await file.read()
+        # Bound the upload / zip bomb: read at most 1 byte past the cap so a
+        # huge file cannot exhaust memory before we reject it.
+        max_upload = 32 * 1024 * 1024
+        content = await file.read(max_upload + 1)
+        if len(content) > max_upload:
+            flash(request, "error", "Backup ZIP is too large (max 32 MB).")
+            return RedirectResponse("/admin-settings", status_code=303)
         buf = io.BytesIO(content)
         try:
             with zipfile.ZipFile(buf) as zf:
                 names = zf.namelist()
+                if len(names) > 200:
+                    raise ValueError("Backup ZIP has too many entries.")
+                total_uncompressed = sum(info.file_size for info in zf.infolist())
+                if total_uncompressed > 200 * 1024 * 1024:
+                    raise ValueError("Backup ZIP is too large when extracted.")
+                # Whitelist: only tables that already exist, and only columns
+                # that already exist in that table. A zip filename / CSV header
+                # is attacker-controlled input and must never be interpolated
+                # into SQL unchecked (``[name]`` does not stop ``]`` escaping).
+                existing_tables = {
+                    row[0]
+                    for row in await (await db.db.execute("SELECT name FROM sqlite_master WHERE type='table'")).fetchall()
+                }
                 for name in names:
                     if not name.lower().endswith(".csv"):
                         continue
                     table_name = name[:-4]  # strip .csv
+                    if table_name not in existing_tables:
+                        continue
+                    cols_info = await (
+                        await db.db.execute(f"PRAGMA table_info([{table_name}])")
+                    ).fetchall()
+                    valid_cols = {str(row[1]) for row in cols_info}
                     text = zf.read(name).decode("utf-8")
                     reader = csv.reader(io.StringIO(text))
                     rows = list(reader)
                     if not rows:
                         continue
-                    cols = rows[0]
+                    # Keep only known columns, in CSV order, and drop rows
+                    # whose width no longer matches the kept columns.
+                    keep = [i for i, c in enumerate(rows[0]) if c in valid_cols]
+                    if not keep:
+                        continue
+                    cols = [rows[0][i] for i in keep]
                     placeholders = ", ".join(["?"] * len(cols))
                     cols_sql = ", ".join([f"[{c}]" for c in cols])
                     await db.db.execute(f"DELETE FROM [{table_name}]")
                     for row in rows[1:]:
-                        if len(row) != len(cols):
+                        if len(row) != len(rows[0]):
                             continue
                         await db.db.execute(
                             f"INSERT INTO [{table_name}] ({cols_sql}) VALUES ({placeholders})",
-                            row,
+                            [row[i] for i in keep],
                         )
             await db.db.commit()
             flash(request, "ok", "Database imported successfully from backup.")
         except Exception as exc:  # noqa: BLE001
+            log.exception("Database import failed")
             flash(request, "error", f"Import failed: {exc}")
             return RedirectResponse("/admin-settings", status_code=303)
         return RedirectResponse("/admin-settings", status_code=303)

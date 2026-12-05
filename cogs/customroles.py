@@ -473,7 +473,7 @@ async def _alt_log(bot: SocializeBot, guild: discord.Guild, card: V2Card) -> Non
     try:
         await bot.db.add_mod_log(guild.id, "customrole_alt", card.description or "Custom role alt restriction")
     except Exception:
-        pass
+        log.warning("Could not write custom-role alt mod log in guild %s", guild.id, exc_info=True)
 
 
 async def enforce_custom_roles_on_alt_flag(bot: SocializeBot, member: discord.Member) -> None:

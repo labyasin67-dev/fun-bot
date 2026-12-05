@@ -306,11 +306,6 @@ class AnonymousControlView(discord.ui.View):
 class Anonymous(commands.Cog):
     """Anonymous channel handling."""
 
-    def __init__(self, bot) -> None:
-        self.bot = bot
-        self._webhooks: dict[int, discord.Webhook] = {}
-        self._control_checked: set[int] = set()
-
     async def cog_load(self) -> None:
         # Persistent view: without this, the pinned button dies on restart.
         try:
@@ -551,10 +546,13 @@ class Anonymous(commands.Cog):
         # Only revert if no newer timer replaced this one.
         if self._typing_timers.get(key) is not asyncio.current_task():
             return
-        original = self._typing_nicks.pop(key, None)
-        self._typing_timers.pop(key, None)
-        if original is None:
+        if key not in self._typing_nicks:
+            self._typing_timers.pop(key, None)
             return
+        # The stored original may legitimately be None (user had no nick):
+        # that still means "clear the anonymous nick", so do not bail out.
+        original = self._typing_nicks.pop(key)
+        self._typing_timers.pop(key, None)
         guild = self.bot.get_guild(guild_id)
         if guild is None:
             return
@@ -603,12 +601,18 @@ class Anonymous(commands.Cog):
                 # Channel is not anonymous — revert any stored nickname for
                 # this user so they don't stay stuck as "Anonymous User #XXXX".
                 key = (guild.id, member.id)
-                original = self._typing_nicks.pop(key, None)
-                self._typing_timers.pop(key, None)
-                try:
-                    await member.edit(nick=original, reason="Anonymous typing protection reverted (channel no longer anonymous)")
-                except Exception:
-                    pass
+                # Only revert when this cog actually changed the nick:
+                # popping a missing key returns None, and editing
+                # nick=None would CLEAR a nick the user set themselves.
+                if key in self._typing_nicks:
+                    original = self._typing_nicks.pop(key)
+                    timer = self._typing_timers.pop(key, None)
+                    if timer is not None:
+                        timer.cancel()
+                    try:
+                        await member.edit(nick=original, reason="Anonymous typing protection reverted (channel no longer anonymous)")
+                    except Exception:
+                        pass
                 return
             db = self.bot.db
             ident = None
@@ -829,48 +833,6 @@ class Anonymous(commands.Cog):
                 pass
 
     @commands.Cog.listener()
-    async def on_reaction_add(self, reaction: discord.Reaction, user: discord.User) -> None:
-        # 🔍 mod reveal: only in anon channels, only mods, DM only.
-        if user.bot or reaction.message.guild is None:
-            return
-        if str(reaction.emoji) != "🔍":
-            return
-        channel, _thread = _resolve_anon_target(reaction.message.channel)
-        if channel is None:
-            return
-        if not await self._is_anon_channel(reaction.message.guild.id, channel.id):
-            return
-        guild = reaction.message.guild
-        member = guild.get_member(user.id)
-        if member is None or not member.guild_permissions.manage_messages:
-            # Non-mod 🔍: remove it silently so it can't be used to fish / clutter.
-            try:
-                await reaction.remove(user)
-            except Exception:
-                pass
-            return
-        # Remove the mod's reaction so it doesn't stay visible.
-        try:
-            await reaction.remove(user)
-        except Exception:
-            pass
-        owner = await self.bot.db.get_anon_message_owner(guild.id, channel.id, reaction.message.id)
-        if owner is None:
-            try:
-                await user.send(f"That message in #{channel.name} isn't in the anonymous log (it may be a bot/control message).")
-            except Exception:
-                pass
-            return
-        try:
-            await user.send(
-                f"🔍 Anonymous reveal — #{channel.name}\n"
-                f"Message: https://discord.com/channels/{guild.id}/{channel.id}/{reaction.message.id}\n"
-                f"Real author: <@{owner['real_user_id']}> (`{owner['real_user_id']}`) · Anon #{owner['anon_number']}\n"
-                f"This DM is private — don't post it in the channel."
-            )
-        except Exception:
-            pass
-
     async def _remove_reaction(self, reaction: discord.Reaction, user: discord.User) -> None:
         """Remove a reaction from an anonymous message so the reactor's real
         name doesn't appear in Discord's reaction list.

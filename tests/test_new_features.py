@@ -253,8 +253,13 @@ class RepOnMessageTests(unittest.TestCase):
         asyncio.run(cog.on_message(mk(guild, ch, "+rep <@222222222222222222>")))
         self.assertEqual(len(ch.sent), 1)
         sent = ch.sent[0]
-        self.assertEqual(sent.get("content"), "<@222222222222222222>")
+        # Discord rejects `content` on IS_COMPONENTS_V2 messages (400),
+        # so the ping is a TextDisplay inside the view, not `content=`.
+        # The old assertion below expected `content=` and contradicted
+        # that API rule; the ping is asserted in the view instead.
+        self.assertIsNone(sent.get("content"))
         text = self._view_text(sent["view"])
+        self.assertIn("<@222222222222222222>", text)
         self.assertIn("New Reputation", text)
         self.assertIn("1 positive rep from <@111111111111111111>", text)
         self.assertIn("Use .rep to check your reputation | You have 3 reps left today", text)

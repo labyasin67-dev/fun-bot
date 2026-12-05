@@ -201,6 +201,8 @@ class Troll(commands.Cog):
         try:
             ids = await self.bot.db.get_feature_channels(guild_id, "troll")
         except Exception:
+            # [] means "everywhere": never fail open silently on a DB error.
+            log.warning("Troll: could not load troll channels for guild %s", guild_id, exc_info=True)
             return []
         return [int(x) for x in (ids or [])]
 
@@ -251,14 +253,25 @@ class Troll(commands.Cog):
             return
         transformed = apply_troll(effect, content, rng=random.Random(), counter=counter) if content.strip() else ""
         files = []
+        attachment_failed = False
         for att in message.attachments:
             try:
                 data = await att.read()
                 if len(data) > 8_000_000:
-                    continue
+                    # Can't re-post this file, so don't delete the original.
+                    attachment_failed = True
+                    break
                 files.append(discord.File(fp=io.BytesIO(data), filename=att.filename))
             except Exception:
-                pass
+                # Never delete the original if the re-post would drop an
+                # attachment the user sent — leave the message untouched.
+                log.warning("Troll: could not read attachment %s in #%s (%s)",
+                            att.filename, getattr(message.channel, "name", message.channel.id),
+                            message.channel.id, exc_info=True)
+                attachment_failed = True
+                break
+        if attachment_failed:
+            return
         prefix = ""
         if message.reference is not None and message.reference.resolved is not None:
             ref = message.reference.resolved
@@ -326,6 +339,8 @@ class Troll(commands.Cog):
     @commands.guild_only()
     async def troll_list(self, ctx):
         assert ctx.guild
+        if not is_staff_member(ctx.author):
+            await ctx.send(view=(make_embed("Staff only", "Only staff can list active trolls.", color=DANGER)).to_layout(), ephemeral=True); return
         rows = await self.list_effects(ctx.guild.id)
         if not rows:
             await ctx.send(view=(make_embed("Troll", "No one is being trolled right now.", color=COLOR)).to_layout(), ephemeral=True); return

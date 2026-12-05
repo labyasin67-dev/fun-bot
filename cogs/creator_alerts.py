@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -256,7 +257,12 @@ def format_message(template: str | None, *, title: str, url: str, channel: str, 
     text = re.sub(r"^[ \t]+", "", text)
     if len(text) > 2000:
         # Keep the link: trim the wording before it.
-        text = text[: 2000 - len(url) - 1].rstrip() + "\n" + url
+        keep = 2000 - len(url) - 1
+        if keep <= 0:
+            # The URL alone does not fit: a truncated URL is better than
+            # a >2000-char message Discord would reject with 400.
+            return url[:2000]
+        text = text[:keep].rstrip() + "\n" + url
     return text
 
 
@@ -413,6 +419,14 @@ class CreatorAlerts(commands.Cog):
         plat = normalize_platform(platform) or "youtube"
         if plat in RETIRED_PLATFORMS:
             raise CreatorError(TWITCH_MOVED)
+        # Defence in depth (dashboard + command paths already scope the
+        # channel picker to this guild): never post into another guild.
+        try:
+            channel_guild = getattr(channel, "guild", None)
+        except Exception:
+            channel_guild = None
+        if channel_guild is not None and int(getattr(channel_guild, "id", guild.id)) != int(guild.id):
+            raise CreatorError("That channel is not in this server.")
         ping_type = self._check_ping(guild, ping_type, role_id)
         existing = await self.list_alerts(guild.id)
         if len(existing) >= MAX_ALERTS_PER_GUILD:
@@ -424,13 +438,19 @@ class CreatorAlerts(commands.Cog):
         message = self._clean_message(message)
         num = max([int(r["num"]) for r in existing], default=0) + 1
         db = self.bot.db.db
-        cur = await db.execute(
-            """INSERT INTO creator_alerts
-               (guild_id, num, platform, yt_channel_id, yt_name, discord_channel_id, ping_type, ping_role_id, message, enabled, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
-            (guild.id, num, plat, cid, feed.channel_name or cid, channel.id, ping_type, role_id if ping_type == "role" else None, message, time.time()),
-        )
-        await db.commit()
+        try:
+            cur = await db.execute(
+                """INSERT INTO creator_alerts
+                   (guild_id, num, platform, yt_channel_id, yt_name, discord_channel_id, ping_type, ping_role_id, message, enabled, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                (guild.id, num, plat, cid, feed.channel_name or cid, channel.id, ping_type, role_id if ping_type == "role" else None, message, time.time()),
+            )
+            await db.commit()
+        except sqlite3.IntegrityError as err:
+            # Two concurrent adds (or a dashboard + command race) passed
+            # the in-memory duplicate/limit checks: the UNIQUE constraints
+            # are the real guard. Report it instead of a raw DB error.
+            raise CreatorError(f"That {platform_label(plat)} channel already has an alert here. Edit or remove it instead.") from err
         # Record what already exists so old videos are never posted.
         await self._mark_seen(int(cur.lastrowid), [v.video_id for v in feed.videos])
         alert = await self.get_alert(guild.id, num)
@@ -616,12 +636,16 @@ class CreatorAlerts(commands.Cog):
         fresh = unseen_videos(feed.videos, seen)
         if not fresh:
             return
-        # Mark everything first so a crash can never cause a repeat post.
-        await self._mark_seen(int(alert["id"]), [v.video_id for v in fresh])
+        # Mark only the slice that will actually be posted, oldest first,
+        # before posting so a crash can never cause a repeat post. Marking
+        # *all* fresh videos (and then posting fresh[-3:], the newest 3)
+        # silently dropped the oldest unseen videos forever.
+        to_post = fresh[:MAX_POSTS_PER_POLL]
+        await self._mark_seen(int(alert["id"]), [v.video_id for v in to_post])
         guild = self.bot.get_guild(int(alert["guild_id"]))
         if guild is None:
             return
-        for video in fresh[-MAX_POSTS_PER_POLL:]:
+        for video in to_post:
             try:
                 await self._post(guild, alert, video)
             except CreatorError as err:
@@ -654,7 +678,7 @@ class CreatorAlerts(commands.Cog):
             role = guild.get_role(int(a["ping_role_id"] or 0))
             ping = f"@{role.name}" if role else "a deleted role"
         else:
-            ping = {"none": "no ping", "everyone": "@everyone", "here": "@here"}[a["ping_type"]]
+            ping = {"none": "no ping", "everyone": "@everyone", "here": "@here"}.get(a["ping_type"], "no ping")
         state = "on" if a["enabled"] else "**off**"
         plat = _alert_platform(a)
         label = f"[{platform_label(plat)}] " if plat != "youtube" else ""

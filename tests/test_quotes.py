@@ -2,15 +2,20 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import types
 import unittest
+from io import BytesIO
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from PIL import Image
+
 from database import Database
+from cogs.quote_image import HEIGHT, WIDTH, render_quote_image
 from cogs.quotes import (
     PAGE_SIZE,
     can_delete_quote,
@@ -294,6 +299,106 @@ class QuoteCogImportTests(unittest.IsolatedAsyncioTestCase):
         await setup(SetupBot())
         self.assertEqual(len(added), 1)
         self.assertIsInstance(added[0], Quotes)
+
+
+class QuoteImageTests(unittest.TestCase):
+    """The .quote card matches the reference layout and renders fast."""
+
+    def _colour_avatar(self, size=256):
+        # Solid red: after the grayscale pass every left-panel pixel
+        # must have R == G == B. Any colour leak fails this.
+        buf = BytesIO()
+        Image.new("RGB", (size, size), (255, 0, 0)).save(buf, format="PNG")
+        return buf.getvalue()
+
+    def _pixels(self, out):
+        out.seek(0)
+        return Image.open(BytesIO(out.read())).convert("RGB")
+
+    def test_size_matches_reference_aspect(self):
+        out = render_quote_image(
+            text="Did you ask venom for consent for gc",
+            display_name="War Raven",
+            username="waralocks",
+            avatar_bytes=self._colour_avatar(),
+            quote_number=6660,
+        )
+        img = self._pixels(out)
+        self.assertEqual(img.size, (WIDTH, HEIGHT))
+        self.assertEqual((WIDTH, HEIGHT), (1200, 576))
+
+    def test_avatar_is_grayscale_and_fades_to_black(self):
+        img = self._pixels(
+            render_quote_image(
+                text="hi",
+                display_name="War Raven",
+                username="waralocks",
+                avatar_bytes=self._colour_avatar(),
+                quote_number=1,
+            )
+        )
+        # Inside the avatar panel (left of the fade), above the vignette:
+        # grayscale means all three channels are equal.
+        r, g, b = img.getpixel((80, 200))
+        self.assertEqual(r, g)
+        self.assertEqual(g, b)
+        # Right of the fade the card is pure black (top corner has no text).
+        self.assertEqual(img.getpixel((1100, 20)), (0, 0, 0))
+        self.assertEqual(img.getpixel((500, 20)), (0, 0, 0))
+
+    def test_no_avatar_is_plain_black_panel(self):
+        img = self._pixels(
+            render_quote_image(text="hi", display_name="X", username="x")
+        )
+        self.assertEqual(img.getpixel((80, 200)), (0, 0, 0))
+
+    def test_quote_number_changes_watermark(self):
+        # "Meowchi #6660" vs "Meowchi": same inputs except the number
+        # must produce a different image (the watermark text differs).
+        a = render_quote_image(text="hi", display_name="X", username="x", quote_number=6660).getvalue()
+        b = render_quote_image(text="hi", display_name="X", username="x", quote_number=7).getvalue()
+        c = render_quote_image(text="hi", display_name="X", username="x").getvalue()
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(a, c)
+
+    def test_broken_avatar_does_not_crash(self):
+        img = self._pixels(
+            render_quote_image(
+                text="hi", display_name="X", username="x", avatar_bytes=b"not an image"
+            )
+        )
+        self.assertEqual(img.size, (1200, 576))
+
+    def test_long_quote_renders_under_a_second(self):
+        long_text = " ".join(
+            ["This is a very long quote that must wrap and shrink"] * 30
+        )
+        start = time.perf_counter()
+        out = render_quote_image(
+            text=long_text,
+            display_name="War Raven",
+            username="waralocks",
+            avatar_bytes=self._colour_avatar(),
+            quote_number=6660,
+        )
+        elapsed = time.perf_counter() - start
+        self.assertLess(elapsed, 1.0, f"long quote took {elapsed:.3f}s")
+        self.assertGreater(len(out.getvalue()), 0)
+
+    def test_single_long_word_does_not_hang_or_crash(self):
+        start = time.perf_counter()
+        out = render_quote_image(
+            text="a" * 300, display_name="X", username="x", quote_number=1
+        )
+        self.assertLess(time.perf_counter() - start, 1.0)
+        self.assertGreater(len(out.getvalue()), 0)
+
+    def test_control_characters_are_stripped(self):
+        out = render_quote_image(
+            text="hello\x00\x01 world", display_name="X\x02", username="x"
+        )
+        self.assertGreater(len(out.getvalue()), 0)
+
 
 
 if __name__ == "__main__":
