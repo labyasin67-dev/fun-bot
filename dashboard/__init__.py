@@ -10,6 +10,9 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CLIENT_ID = "1573391890227925002"
@@ -40,6 +43,17 @@ def https_only() -> bool:
     return dashboard_url().startswith("https://")
 
 
+class CacheControlMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/static/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif path.startswith("/") and response.headers.get("content-type", "").startswith("text/html"):
+            response.headers["Cache-Control"] = "public, max-age=60, stale-while-revalidate=120"
+        return response
+
+
 def create_app(bot: Any | None = None) -> FastAPI:
     from dashboard.routes import register_routes
 
@@ -53,7 +67,9 @@ def create_app(bot: Any | None = None) -> FastAPI:
         https_only=https_only(),
         max_age=60 * 60 * 24 * 7,
     )
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
+    app.add_middleware(CacheControlMiddleware)
     app.state.bot = bot
-    app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
+    app.mount("/static", StaticFiles(directory=str(ROOT / "static"), cachecontrol=31536000), name="static")
     register_routes(app)
     return app

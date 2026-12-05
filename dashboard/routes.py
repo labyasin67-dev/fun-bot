@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import discord
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 
 from cogs.channels import FEATURES as FEATURE_LABELS
@@ -98,7 +98,55 @@ def render(request: Request, name: str, **ctx: Any) -> HTMLResponse:
             "contact_ready": _smtp_configured(),
         }
     )
+    if is_ajax(request):
+        return render_fragment(request, name, **ctx)
     return TEMPLATES.TemplateResponse(request, name, ctx)
+
+
+def is_ajax(request: Request) -> bool:
+    return request.headers.get("x-requested-with", "").lower() == "xmlhttprequest"
+
+
+def render_fragment(request: Request, name: str, **ctx: Any) -> HTMLResponse:
+    user = current_user(request)
+    bot = _bot(request)
+    owner_ids = set(getattr(bot, "app_owner_ids", None) or set()) if bot is not None else set()
+    is_admin = bool(user and int(user["id"]) in owner_ids)
+    access = getattr(request.state, "premium_access", None)
+    from premium import premium_required as _prem_required
+    from billing_email import smtp_configured as _smtp_configured
+    ctx.update(
+        {
+            "request": request,
+            "csrf_token": ensure_csrf(request),
+            "user": user,
+            "avatar_url": avatar_url(user),
+            "flash": pop_flash(request),
+            "oauth_ready": oauth_configured(),
+            "invite_url": _invite_url(ctx.get("guild_id")),
+            "is_admin": is_admin,
+            "premium_required_flag": _prem_required(),
+            "premium_ok": True if access is None else access.allowed,
+            "pricing_url": "/pricing",
+            "on_pricing": getattr(getattr(request, "url", None), "path", "") == "/pricing",
+            "contact_ready": _smtp_configured(),
+        }
+    )
+    template = TEMPLATES.env.get_template(name)
+    full = template.render(ctx)
+    import re
+    match = re.search(r'<main[^>]*id="dashboard-content"[^>]*>(.*?)</main>', full, re.DOTALL)
+    if match:
+        return HTMLResponse(match.group(1), headers={"X-Dashboard-Fragment": "true"})
+    return HTMLResponse("", headers={"X-Dashboard-Fragment": "true"})
+
+
+def ajax_json(data: dict, status_code: int = 200) -> JSONResponse:
+    return JSONResponse(
+        content=data,
+        status_code=status_code,
+        headers={"X-Dashboard-Fragment": "true"},
+    )
 
 
 async def _form(request: Request):

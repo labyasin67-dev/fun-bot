@@ -3,11 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <link rel="preload" as="style" href="/static/site.css">
+  <link rel="preload" as="style" href="/static/style.css">
+  <link rel="preload" as="script" href="/static/space.js">
+  <link rel="preload" as="script" href="/static/spa.js">
   <title>{% block title %}Meowchi Cafe dashboard{% endblock %}</title>
   {{ ui.head() }}
 </head>
 <body class="site">
   {{ ui.space_bg() }}
+  <div id="dashboard-loading" style="display:none; position:fixed; inset:0; z-index:10000; background:rgba(7,6,12,0.85); backdrop-filter:blur(8px); display:flex; align-items:center; justify-content:center; color:#bae6fd; font-size:16px; letter-spacing:.05em;">Loading\u2026</div>
+  <div id="dashboard-flash" style="display:none; position:fixed; top:76px; left:50%; transform:translateX(-50%); z-index:1000; max-width:90vw;"></div>
   {% set nav_active = active if active is defined else None %}
   <div class="wrap">
     {{ ui.topbar(user=user, guild=(guild if guild is defined else None), is_admin=is_admin, avatar_url=avatar_url, csrf_token=csrf_token, on_pricing=(on_pricing if on_pricing is defined else False)) }}
@@ -18,17 +25,18 @@
       {% if guild is defined %}
       {{ ui.sidebar(guild, nav_active, is_admin) }}
       {% endif %}
-      <main class="content">
+      <main class="content" id="dashboard-content">
         {% if guild is defined and premium_required_flag and not premium_ok %}
           {{ ui.upgrade_banner(pricing_url) }}
         {% endif %}
         {% for item in flash %}
-          {{ ui.flash(item.kind, item.message) }}
+          <div class="flash {{ item.kind }}">{{ item.message }}</div>
         {% endfor %}
         {% block body %}{% endblock %}
       </main>
     </div>
     {{ ui.footer() }}
   </div>
+  <script src="/static/spa.js" defer></script>
 </body>
 </html>
