@@ -61,6 +61,13 @@ async def toggle_self_role(interaction: discord.Interaction, role_id: int) -> No
             await member.remove_roles(role, reason="Self-role panel")
             await interaction.response.send_message(view=text_layout(f"Removed {role.mention}."), ephemeral=True)
         else:
+            rows = await interaction.client.db.self_roles(interaction.guild.id)
+            exclusive = any(bool(r["exclusive"]) for r in rows)
+            if exclusive:
+                for r in rows:
+                    existing = interaction.guild.get_role(int(r["role_id"]))
+                    if existing and existing in member.roles and existing.id != role_id:
+                        await member.remove_roles(existing, reason="Self-role panel (single role)")
             await member.add_roles(role, reason="Self-role panel")
             await interaction.response.send_message(view=text_layout(f"Gave you {role.mention}."), ephemeral=True)
     except discord.Forbidden:

@@ -867,6 +867,7 @@ def register_routes(app: FastAPI) -> None:
         for row in rows:
             role = guild.get_role(int(row["role_id"]))
             items.append({"row": row, "role": role, "role_id": int(row["role_id"])})
+        panel_exclusive = await _bot(request).db.get_panel_exclusive(guild.id)
         return render(
             request,
             "selfroles.html",
@@ -874,6 +875,7 @@ def register_routes(app: FastAPI) -> None:
             items=items,
             assignable=_roles(guild),
             grouped=_grouped_channels(guild),
+            panel_exclusive=panel_exclusive,
         )
 
     @app.post("/servers/{guild_id}/selfroles")
@@ -939,6 +941,10 @@ def register_routes(app: FastAPI) -> None:
                 msgs.append("Updated button style.")
             else:
                 return ajax_respond(request, False, "Role not found on panel.", redirect=redirect_url, status_code=400)
+        elif action == "update_exclusive":
+            exclusive = str(form.get("exclusive") or "").lower() in ("1", "on", "true", "yes")
+            await db.set_panel_exclusive(guild.id, exclusive)
+            msgs.append(f"Panel set to {'single role' if exclusive else 'multiple roles'} mode.")
         elif action == "post":
             try:
                 channel_id = int(form.get("channel_id") or 0)

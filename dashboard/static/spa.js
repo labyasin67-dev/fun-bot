@@ -507,6 +507,15 @@
         textarea.focus();
       });
     }
+
+    // Auto-submit panel selection mode when a radio changes
+    document.addEventListener("change", function (event) {
+      var radio = event.target.closest("input[name='exclusive']");
+      if (!radio) return;
+      var form = document.getElementById("selfrole-mode-form");
+      if (form) form.requestSubmit();
+    }, { passive: false });
+
     syncEditorVisibility();
     }
   }

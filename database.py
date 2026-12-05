@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS self_roles (
     label TEXT NOT NULL,
     emoji TEXT,
     style TEXT,
+    exclusive INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, role_id)
 );
@@ -792,6 +793,21 @@ class Database:
         )
         await self.db.commit()
         return cur.rowcount > 0
+
+    async def set_panel_exclusive(self, guild_id: int, exclusive: bool) -> None:
+        await self.db.execute(
+            "UPDATE self_roles SET exclusive = ? WHERE guild_id = ?",
+            (1 if exclusive else 0, guild_id),
+        )
+        await self.db.commit()
+
+    async def get_panel_exclusive(self, guild_id: int) -> bool:
+        cur = await self.db.execute(
+            "SELECT exclusive FROM self_roles WHERE guild_id = ? LIMIT 1",
+            (guild_id,),
+        )
+        row = await cur.fetchone()
+        return bool(row["exclusive"]) if row else False
 
     async def self_roles(self, guild_id: int) -> list[aiosqlite.Row]:
         cur = await self.db.execute(
@@ -3131,6 +3147,8 @@ class Database:
             return
         if "style" not in cols:
             await self.db.execute("ALTER TABLE self_roles ADD COLUMN style TEXT")
+        if "exclusive" not in cols:
+            await self.db.execute("ALTER TABLE self_roles ADD COLUMN exclusive INTEGER NOT NULL DEFAULT 0")
 
     # --- quotes ---
 

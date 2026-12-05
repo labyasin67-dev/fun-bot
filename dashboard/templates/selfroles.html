@@ -43,6 +43,18 @@
 
 <div class="uk-card card" style="margin-top:14px">
   <h2>On the panel</h2>
+  <form method="post" id="selfrole-mode-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="update_exclusive">
+    <div class="field">
+      <label class="uk-form-label">Panel selection mode</label>
+      <div class="input-row">
+        <label class="check"><input type="radio" name="exclusive" value="0" {% if not panel_exclusive %}checked{% endif %}> Multiple roles can be equipped</label>
+        <label class="check"><input type="radio" name="exclusive" value="1" {% if panel_exclusive %}checked{% endif %}> Only one role can be equipped (default)</label>
+        <p class="uk-form-help">In single-role mode, picking a new role replaces the currently equipped one.</p>
+      </div>
+    </div>
+  </form>
   <div class="row" style="align-items:end">
     <div style="flex:1">
       {% if items %}
