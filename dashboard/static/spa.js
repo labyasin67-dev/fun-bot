@@ -409,12 +409,9 @@
             togglePreview();
             return;
           }
+          ensureEditMode();
           var textarea = document.getElementById("panel-message");
-          var preview = document.getElementById("panel-preview");
-          var inPreview = textarea && preview && textarea.style.display === "none";
-          if (inPreview) {
-            applyFormatFromPreview(format);
-          } else if (textarea) {
+          if (textarea) {
             applyFormat(textarea, format);
             textarea.focus();
           }
@@ -440,13 +437,9 @@
     var fontSelect = document.querySelector(".rt-toolbar .rt-font");
     if (fontSelect) {
       fontSelect.addEventListener("change", function () {
+        ensureEditMode();
         var style = fontSelect.value;
         var textarea = document.getElementById("panel-message");
-        var preview = document.getElementById("panel-preview");
-        var inPreview = textarea && preview && textarea.style.display === "none";
-        if (inPreview) {
-          textarea.value = preview.innerText || "";
-        }
         if (!textarea) return;
         var start = textarea.selectionStart, end = textarea.selectionEnd;
         var text = textarea.value;
@@ -478,11 +471,7 @@
         textarea.value = text.slice(0, start) + wrap + text.slice(end);
         textarea.selectionStart = textarea.selectionEnd = start + wrap.length;
         fontSelect.value = "normal";
-        if (inPreview) {
-          enterPreview();
-        } else {
-          textarea.focus();
-        }
+        textarea.focus();
       });
     }
     syncEditorVisibility();
@@ -659,16 +648,6 @@
     textarea.style.display = "none";
     preview.style.display = "";
     preview.focus();
-  }
-
-  function applyFormatFromPreview(format) {
-    var textarea = document.getElementById("panel-message");
-    var preview = document.getElementById("panel-preview");
-    if (!textarea || !preview) return;
-    // capture plain text from rendered preview
-    textarea.value = preview.innerText || "";
-    applyFormat(textarea, format);
-    enterPreview();
   }
 
   function togglePreview() {
