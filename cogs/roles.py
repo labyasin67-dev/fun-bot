@@ -16,8 +16,9 @@ if TYPE_CHECKING:
 
 
 class SelfRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r"selfrole:(?P<role_id>[0-9]+)"):
-    def __init__(self, role_id: int, label: str = "Role", emoji: str | None = None) -> None:
+    def __init__(self, role_id: int, label: str = "Role", emoji: str | None = None, color: str | None = None) -> None:
         self.role_id = role_id
+        self.color = color
         kwargs: dict = {
             "style": discord.ButtonStyle.secondary,
             "label": label[:80],
@@ -65,10 +66,11 @@ def build_self_role_view(rows) -> discord.ui.LayoutView:
     view = discord.ui.LayoutView(timeout=None)
     for i, row in enumerate(rows[:25]):
         emoji = row["emoji"]
+        color = row["color"] if "color" in row.keys() else None
         try:
-            button = SelfRoleButton(int(row["role_id"]), row["label"], emoji)
+            button = SelfRoleButton(int(row["role_id"]), row["label"], emoji, color)
         except (discord.HTTPException, TypeError, ValueError):
-            button = SelfRoleButton(int(row["role_id"]), row["label"], None)
+            button = SelfRoleButton(int(row["role_id"]), row["label"], None, color)
         button.item.row = i // 5
         view.add_item(discord.ui.ActionRow(button))
     return view

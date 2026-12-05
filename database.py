@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS self_roles (
     role_id INTEGER NOT NULL,
     label TEXT NOT NULL,
     emoji TEXT,
+    color TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (guild_id, role_id)
 );
@@ -525,6 +526,7 @@ class Database:
         await self._migrate_warning_removals()
         await self._migrate_anon_settings_columns()
         await self._migrate_quotes_columns()
+        await self._migrate_self_roles_columns()
         await self._db.commit()
 
     async def close(self) -> None:
@@ -750,7 +752,7 @@ class Database:
 
     # --- self roles ---
 
-    async def add_self_role(self, guild_id: int, role_id: int, label: str, emoji: str | None) -> None:
+    async def add_self_role(self, guild_id: int, role_id: int, label: str, emoji: str | None, color: str | None = None) -> None:
         cur = await self.db.execute(
             "SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM self_roles WHERE guild_id = ?",
             (guild_id,),
@@ -759,11 +761,11 @@ class Database:
         order = int(row["n"]) if row else 1
         await self.db.execute(
             """
-            INSERT INTO self_roles (guild_id, role_id, label, emoji, sort_order)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(guild_id, role_id) DO UPDATE SET label = excluded.label, emoji = excluded.emoji
+            INSERT INTO self_roles (guild_id, role_id, label, emoji, color, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, role_id) DO UPDATE SET label = excluded.label, emoji = excluded.emoji, color = excluded.color
             """,
-            (guild_id, role_id, label, emoji, order),
+            (guild_id, role_id, label, emoji, color, order),
         )
         await self.db.commit()
 
@@ -782,6 +784,14 @@ class Database:
         )
         await self.db.commit()
         return cur.rowcount
+
+    async def update_self_role_color(self, guild_id: int, role_id: int, color: str | None) -> bool:
+        cur = await self.db.execute(
+            "UPDATE self_roles SET color = ? WHERE guild_id = ? AND role_id = ?",
+            (color, guild_id, role_id),
+        )
+        await self.db.commit()
+        return cur.rowcount > 0
 
     async def self_roles(self, guild_id: int) -> list[aiosqlite.Row]:
         cur = await self.db.execute(
@@ -3113,6 +3123,14 @@ class Database:
             return
         if "author_username" not in cols:
             await self.db.execute("ALTER TABLE quotes ADD COLUMN author_username TEXT")
+
+    async def _migrate_self_roles_columns(self) -> None:
+        cur = await self.db.execute("PRAGMA table_info(self_roles)")
+        cols = {row[1] for row in await cur.fetchall()}
+        if not cols:
+            return
+        if "color" not in cols:
+            await self.db.execute("ALTER TABLE self_roles ADD COLUMN color TEXT")
 
     # --- quotes ---
 

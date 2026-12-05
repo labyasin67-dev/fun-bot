@@ -431,7 +431,40 @@
           }
         }
       }, { passive: false });
-    }
+
+    document.addEventListener("change", function (event) {
+      var picker = event.target.closest(".color-picker");
+      if (!picker) return;
+      var roleId = picker.getAttribute("data-role-id");
+      var meta = document.querySelector('meta[name="csrf-token"]');
+      var csrf = meta ? meta.getAttribute("content") : "";
+      var formData = new FormData();
+      formData.append("action", "update_color");
+      formData.append("role_id", roleId);
+      formData.append("color", picker.value);
+      formData.append("csrf_token", csrf);
+      fetch(location.pathname + location.search, {
+        method: "POST",
+        body: formData,
+        headers: {
+          "X-Requested-With": "XMLHttpRequest",
+          "Accept": "application/json"
+        },
+        credentials: "same-origin"
+      })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (json) {
+        if (json && json.message) showToast(json.message);
+        clearCache(normalizePath(location.pathname + location.search));
+      })
+      .catch(function (err) {
+        var msg = err && err.message ? err.message : "Request failed.";
+        showToast(msg + ". Please try again.");
+      });
+    }, { passive: false });
 
     // Font style select: wrap selected text with the chosen Discord markdown style
     var fontSelect = document.querySelector(".rt-toolbar .rt-font");
@@ -475,6 +508,7 @@
       });
     }
     syncEditorVisibility();
+    }
   }
 
   function syncEditorVisibility() {
