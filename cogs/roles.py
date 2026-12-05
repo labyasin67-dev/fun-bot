@@ -175,7 +175,7 @@ class Roles(commands.Cog):
         e = make_embed("Pick your roles", "Click a button to add or remove a role.")
         layout = merge_card_and_view(e, view)
         if message:
-            layout = merge_content_into_layout(message, layout)
+            await channel.send(message)
         return await channel.send(view=layout)
 
 
