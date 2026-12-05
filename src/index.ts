@@ -26,7 +26,7 @@ async function ensureDataDir(): Promise<void> {
 
 async function loadCogs(): Promise<void> {
   const cogsDir = path.join(__dirname, "cogs")
-  const files = fs.readdirSync(cogsDir).filter((f) => f.endsWith(".ts") || f.endsWith(".js"))
+  const files = fs.readdirSync(cogsDir).filter((f) => (f.endsWith(".ts") || f.endsWith(".js")) && !f.endsWith(".d.ts"))
   for (const file of files) {
     const name = file.replace(/\.(ts|js)$/, "")
     try {
