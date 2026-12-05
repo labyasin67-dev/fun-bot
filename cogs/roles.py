@@ -28,7 +28,7 @@ class SelfRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r"selfr
         btn_style = style_map.get(style, discord.ButtonStyle.secondary) if style else discord.ButtonStyle.secondary
         kwargs: dict = {
             "style": btn_style,
-            "label": label[:80],
+            "label": f"<@&{role_id}>",  # Discord role mention pill with role color
             "custom_id": f"selfrole:{role_id}",
         }
         if emoji:
