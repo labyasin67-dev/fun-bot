@@ -195,6 +195,8 @@ def register_billing_routes(app) -> None:
         render,
         _nav,
         _guild_or_redirect,
+        ajax_respond,
+        is_ajax,
     )
     from dashboard.auth import (
         can_manage_guild,
@@ -282,17 +284,22 @@ def register_billing_routes(app) -> None:
         form = await _form(request)
         action = str(form.get("action") or "")
         bot = _bot(request)
+        msg_kind = "ok"
+        msg = ""
         if action == "add":
             plan = str(form.get("plan") or "monthly")
             if plan not in PLANS:
                 plan = "monthly"
             raw = str(form.get("guild_id") or "").strip()
             if not raw.isdigit():
-                flash(request, "error", "Pick a server.")
+                msg_kind = "error"
+                msg = "Pick a server."
             elif not can_manage_guild(request, int(raw)):
-                flash(request, "error", "You need Administrator in that community.")
+                msg_kind = "error"
+                msg = "You need Administrator in that community."
             elif bot is None or bot.get_guild(int(raw)) is None:
-                flash(request, "error", "The bot is not in that server yet.")
+                msg_kind = "error"
+                msg = "The bot is not in that server yet."
             else:
                 guild_id = int(raw)
                 live = bot.get_guild(guild_id)
@@ -306,7 +313,7 @@ def register_billing_routes(app) -> None:
                     }
                 )
                 _save_cart(request, items)
-                flash(request, "ok", f"Added {PLANS[plan]['label']} for that server to your cart.")
+                msg = f"Added {PLANS[plan]['label']} for that server to your cart."
         elif action == "remove":
             try:
                 idx = int(form.get("index") or -1)
@@ -316,22 +323,26 @@ def register_billing_routes(app) -> None:
             if 0 <= idx < len(items):
                 removed = items.pop(idx)
                 _save_cart(request, items)
-                flash(request, "ok", f"Removed {PLANS[removed['plan']]['label']} from your cart.")
+                msg = f"Removed {PLANS[removed['plan']]['label']} from your cart."
         elif action == "clear":
             _save_cart(request, [])
             _save_cart_coupon(request, None)
-            flash(request, "ok", "Cart cleared.")
+            msg = "Cart cleared."
         elif action == "coupon":
             code = str(form.get("coupon_code") or "").strip()
             coupon = await _resolve_coupon(request, bot, code)
             if coupon is None:
-                flash(request, "error", f"Coupon code {code.upper()} is not valid. Check the code and try again.")
+                msg_kind = "error"
+                msg = f"Coupon code {code.upper()} is not valid. Check the code and try again."
             else:
                 _save_cart_coupon(request, coupon)
-                flash(request, "ok", f"Coupon {coupon['code']} applied.")
+                msg = f"Coupon {coupon['code']} applied."
         elif action == "remove_coupon":
             _save_cart_coupon(request, None)
-            flash(request, "ok", "Coupon removed.")
+            msg = "Coupon removed."
+        if is_ajax(request):
+            return ajax_json({"ok": msg_kind == "ok", "message": msg or "Cart updated.", "redirect": "/cart"})
+        flash(request, msg_kind, msg or "Cart updated.")
         return RedirectResponse("/cart", status_code=303)
 
     @app.post("/cart/checkout")

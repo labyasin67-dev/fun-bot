@@ -149,6 +149,17 @@ def ajax_json(data: dict, status_code: int = 200) -> JSONResponse:
     )
 
 
+def ajax_respond(request: Request, ok: bool, message: str, redirect: str | None = None, status_code: int = 200, kind: str = "ok"):
+    """Return a JSON response for AJAX requests, or a flash + redirect for normal requests."""
+    payload = {"ok": ok, "message": message, "kind": kind}
+    if redirect:
+        payload["redirect"] = redirect
+    if is_ajax(request):
+        return ajax_json(payload, status_code=status_code)
+    flash(request, kind, message)
+    return RedirectResponse(redirect or request.url.path, status_code=303)
+
+
 async def _form(request: Request):
     form = await request.form()
     require_csrf(form, request)
@@ -688,8 +699,8 @@ def register_routes(app: FastAPI) -> None:
             if key == "counting" and channel_id is None:
                 await db.update_settings(guild.id, counting_next=1, counting_last_user=None)
             await db.set_feature_channel(guild.id, key, channel_id)
-        flash(request, "ok", "Channel assignments saved. They apply immediately.")
-        return RedirectResponse(f"/servers/{guild_id}/channels", status_code=303)
+        return ajax_respond(request, True, "Channel assignments saved. They apply immediately.",
+                            redirect=f"/servers/{guild_id}/channels")
 
     @app.get("/servers/{guild_id}/levels", response_class=HTMLResponse)
     async def levels_get(request: Request, guild_id: int):
@@ -744,61 +755,62 @@ def register_routes(app: FastAPI) -> None:
         form = await _form(request)
         db = _bot(request).db
         action = str(form.get("action") or "")
+        msg_kind = "ok"
+        msg = ""
+        redirect_url = f"/servers/{guild_id}/levels"
         if action == "add":
             try:
                 level = int(form.get("level") or 0)
                 role_id = int(form.get("role_id") or 0)
             except ValueError:
-                flash(request, "error", "Enter a valid level and role.")
-                return RedirectResponse(f"/servers/{guild_id}/levels", status_code=303)
+                return ajax_respond(request, False, "Enter a valid level and role.", redirect=redirect_url, status_code=400)
             role = guild.get_role(role_id)
             if level < 1 or level > 1000 or role is None or role not in _roles(guild):
-                flash(request, "error", "That level or role isn't valid.")
+                msg_kind = "error"
+                msg = "That level or role isn't valid."
             else:
                 await db.set_level_role(guild.id, level, role.id)
-                flash(request, "ok", f"Members will receive @{role.name} at level {level}.")
+                msg = f"Members will receive @{role.name} at level {level}."
         elif action == "remove":
             try:
                 level = int(form.get("level") or 0)
             except ValueError:
                 level = 0
             if await db.remove_level_role(guild.id, level):
-                flash(request, "ok", f"Removed the reward for level {level}.")
+                msg = f"Removed the reward for level {level}."
             else:
-                flash(request, "error", "That level role was not set.")
+                msg_kind = "error"
+                msg = "That level role was not set."
         elif action == "levels_switch":
             switch = _bot(request).get_cog("LevelsSwitch")
             if switch is None:
-                flash(request, "error", "Levels switch is still starting. Try again in a moment.")
-            else:
-                turn_on = str(form.get("levels_state") or "") == "on"
-                await switch.set_enabled(guild.id, turn_on)
-                flash(request, "ok", "Levelling is back on \u2014 members will earn XP from chatting, voice chat, and games again." if turn_on else "Levelling paused \u2014 nobody earns XP right now. Everyone keeps the XP and levels they already have.")
+                return ajax_respond(request, False, "Levels switch is still starting. Try again in a moment.", redirect=redirect_url, status_code=400)
+            turn_on = str(form.get("levels_state") or "") == "on"
+            await switch.set_enabled(guild.id, turn_on)
+            msg = "Levelling is back on \u2014 members will earn XP from chatting, voice chat, and games again." if turn_on else "Levelling paused \u2014 nobody earns XP right now. Everyone keeps the XP and levels they already have."
         elif action == "danger_on":
             switch = _bot(request).get_cog("LevelsSwitch")
             if switch is None:
-                flash(request, "error", "Levels switch is still starting. Try again in a moment.")
-            else:
-                await switch.set_enabled(guild.id, True)
-                flash(request, "ok", "Levelling is back on \u2014 members will earn XP from chatting, voice chat, and games again.")
+                return ajax_respond(request, False, "Levels switch is still starting. Try again in a moment.", redirect=redirect_url, status_code=400)
+            await switch.set_enabled(guild.id, True)
+            msg = "Levelling is back on \u2014 members will earn XP from chatting, voice chat, and games again."
         elif action == "danger_off":
             switch = _bot(request).get_cog("LevelsSwitch")
             if switch is None:
-                flash(request, "error", "Levels switch is still starting. Try again in a moment.")
-            else:
-                await switch.set_enabled(guild.id, False)
-                flash(request, "ok", "Levelling paused \u2014 nobody earns XP right now. Everyone keeps the XP and levels they already have.")
+                return ajax_respond(request, False, "Levels switch is still starting. Try again in a moment.", redirect=redirect_url, status_code=400)
+            await switch.set_enabled(guild.id, False)
+            msg = "Levelling paused \u2014 nobody earns XP right now. Everyone keeps the XP and levels they already have."
         elif action == "danger_reset":
-            return RedirectResponse(f"/servers/{guild_id}/levels?confirm=reset", status_code=303)
+            return ajax_respond(request, True, "Reset confirmation required.", redirect=f"/servers/{guild_id}/levels?confirm=reset")
         elif action == "danger_reset_confirm":
             count, total = await db.reset_guild_xp(guild.id)
-            flash(request, "ok", f"Deleted {total:,} XP across {count} member{'s' if count != 1 else ''} \u2014 everyone is back to 0. Voice-time totals were kept, and level roles already given were not removed. Levelling stays on.")
+            msg = f"Deleted {total:,} XP across {count} member{'s' if count != 1 else ''} \u2014 everyone is back to 0. Voice-time totals were kept, and level roles already given were not removed. Levelling stays on."
         elif action == "channel":
             value = str(form.get("levelup_channel") or "").strip()
             valid = {c.id for c in _text_channels(guild)}
             channel_id = int(value) if value.isdigit() and int(value) in valid else None
             await db.set_feature_channel(guild.id, "levelups", channel_id)
-            flash(request, "ok", "Level-up channel updated.")
+            msg = "Level-up channel updated."
         elif action == "xp":
             raw = str(form.get("member") or "")
             op = str(form.get("xp_op") or "add")
@@ -807,31 +819,25 @@ def register_routes(app: FastAPI) -> None:
             except ValueError:
                 amount = 0
             if amount <= 0:
-                flash(request, "error", "Enter a positive XP amount.")
+                return ajax_respond(request, False, "Enter a positive XP amount.", redirect=redirect_url, status_code=400)
+            member, user_id = _resolve_target(guild, raw)
+            if user_id is None:
+                return ajax_respond(request, False, "I couldn't find that member. Use a user ID, mention, or a unique username.", redirect=redirect_url, status_code=400)
             else:
-                member, user_id = _resolve_target(guild, raw)
-                if user_id is None:
-                    flash(request, "error", "I couldn't find that member. Use a user ID, mention, or a unique username.")
+                delta = amount if op != "remove" else -amount
+                cog = _bot(request).get_cog("Leveling")
+                if cog is None:
+                    return ajax_respond(request, False, "The leveling module is still starting. Try again in a moment.", redirect=redirect_url, status_code=400)
                 else:
-                    delta = amount if op != "remove" else -amount
-                    cog = _bot(request).get_cog("Leveling")
-                    if cog is None:
-                        flash(request, "error", "The leveling module is still starting. Try again in a moment.")
+                    try:
+                        result = await _dashboard_xp_change(_bot(request), cog, guild, _user, user_id, delta)
+                    except ValueError as err:
+                        return ajax_respond(request, False, str(err), redirect=redirect_url, status_code=400)
                     else:
-                        try:
-                            result = await _dashboard_xp_change(_bot(request), cog, guild, _user, user_id, delta)
-                        except ValueError as err:
-                            flash(request, "error", str(err))
-                        else:
-                            label = member.display_name if member else f"ID {user_id}"
-                            verb = "Added" if delta > 0 else "Removed"
-                            flash(
-                                request,
-                                "ok",
-                                f"{verb} {abs(delta):,} XP {'to' if delta > 0 else 'from'} {label}. "
-                                f"They now have {result['new_xp']:,} XP (level {result['level']}).",
-                            )
-        return RedirectResponse(f"/servers/{guild_id}/levels", status_code=303)
+                        label = member.display_name if member else f"ID {user_id}"
+                        verb = "Added" if delta > 0 else "Removed"
+                        msg = f"{verb} {abs(delta):,} XP {'to' if delta > 0 else 'from'} {label}. They now have {result['new_xp']:,} XP (level {result['level']})."
+        return ajax_respond(request, msg_kind == "ok", msg or "Levels updated.", redirect=redirect_url)
 
     @app.get("/servers/{guild_id}/selfroles", response_class=HTMLResponse)
     async def selfroles_get(request: Request, guild_id: int):
@@ -862,42 +868,43 @@ def register_routes(app: FastAPI) -> None:
         form = await _form(request)
         db = _bot(request).db
         action = str(form.get("action") or "")
+        redirect_url = f"/servers/{guild_id}/selfroles"
+        msgs = []
         if action == "add":
             raw_ids = [str(v).strip() for v in form.getlist("role_id") if str(v).strip().isdigit()]
             if not raw_ids:
-                flash(request, "error", "Pick at least one role to add.")
-            else:
-                existing = await db.self_roles(guild.id)
-                existing_ids = {int(r["role_id"]) for r in existing}
-                added = 0
-                skipped = 0
-                for raw in raw_ids:
-                    role_id = int(raw)
-                    role = guild.get_role(role_id)
-                    if role is None or role not in _roles(guild):
-                        skipped += 1
-                        continue
-                    if role_id in existing_ids:
-                        skipped += 1
-                        continue
-                    label = role.name[:80]
-                    emoji = None
-                    await db.add_self_role(guild.id, role_id, label, emoji)
-                    existing_ids.add(role_id)
-                    added += 1
-                if added:
-                    flash(request, "ok", f"Added {added} role(s) to the self-role panel.")
-                if skipped:
-                    flash(request, "warning", f"Skipped {skipped} role(s) already on the panel or not assignable.")
+                return ajax_respond(request, False, "Pick at least one role to add.", redirect=redirect_url, status_code=400)
+            existing = await db.self_roles(guild.id)
+            existing_ids = {int(r["role_id"]) for r in existing}
+            added = 0
+            skipped = 0
+            for raw in raw_ids:
+                role_id = int(raw)
+                role = guild.get_role(role_id)
+                if role is None or role not in _roles(guild):
+                    skipped += 1
+                    continue
+                if role_id in existing_ids:
+                    skipped += 1
+                    continue
+                label = role.name[:80]
+                emoji = None
+                await db.add_self_role(guild.id, role_id, label, emoji)
+                existing_ids.add(role_id)
+                added += 1
+            if added:
+                msgs.append(f"Added {added} role(s) to the self-role panel.")
+            if skipped:
+                msgs.append(f"Skipped {skipped} role(s) already on the panel or not assignable.")
         elif action == "remove":
             try:
                 role_id = int(form.get("role_id") or 0)
             except ValueError:
                 role_id = 0
             if await db.remove_self_role(guild.id, role_id):
-                flash(request, "ok", "Removed that self-role.")
+                msgs.append("Removed that self-role.")
             else:
-                flash(request, "error", "That role was not on the panel.")
+                return ajax_respond(request, False, "That role was not on the panel.", redirect=redirect_url, status_code=400)
         elif action == "post":
             try:
                 channel_id = int(form.get("channel_id") or 0)
@@ -906,18 +913,18 @@ def register_routes(app: FastAPI) -> None:
             channel = guild.get_channel(channel_id)
             cog = _bot(request).get_cog("Roles")
             if not isinstance(channel, discord.TextChannel) or cog is None:
-                flash(request, "error", "Pick a text channel I can post in.")
+                return ajax_respond(request, False, "Pick a text channel I can post in.", redirect=redirect_url, status_code=400)
             else:
                 try:
                     await cog.post_panel(channel)
-                    flash(request, "ok", f"Posted the self-role panel in #{channel.name}.")
+                    msgs.append(f"Posted the self-role panel in #{channel.name}.")
                 except ValueError as err:
-                    flash(request, "error", str(err))
+                    return ajax_respond(request, False, str(err), redirect=redirect_url, status_code=400)
                 except discord.Forbidden:
-                    flash(request, "error", "I don't have permission to post messages in that channel. Grant me Send Messages there.")
+                    return ajax_respond(request, False, "I don't have permission to post messages in that channel. Grant me Send Messages there.", redirect=redirect_url, status_code=400)
                 except discord.HTTPException:
-                    flash(request, "error", "I couldn't post in that channel. Check my permissions.")
-        return RedirectResponse(f"/servers/{guild_id}/selfroles", status_code=303)
+                    return ajax_respond(request, False, "I couldn't post in that channel. Check my permissions.", redirect=redirect_url, status_code=400)
+        return ajax_respond(request, True, " ".join(msgs) or "Self-roles updated.", redirect=redirect_url)
 
     @app.get("/servers/{guild_id}/alts", response_class=HTMLResponse)
     async def alts_get(request: Request, guild_id: int, q: str = "", risk: str = "", page: int = 1):
@@ -968,6 +975,9 @@ def register_routes(app: FastAPI) -> None:
         form = await _form(request)
         db = _bot(request).db
         action = str(form.get("action") or "save")
+        redirect_url = f"/servers/{guild_id}/alts"
+        msg_kind = "ok"
+        msg = ""
         if action == "save":
             enabled = 1 if form.get("enabled") == "1" else 0
             try:
@@ -995,21 +1005,21 @@ def register_routes(app: FastAPI) -> None:
                 quarantine_role_id=role_id,
             )
             await db.set_feature_channel(guild.id, "alts", log_id)
-            flash(request, "ok", "Alt detection settings saved. They apply to new joins immediately.")
+            msg = "Alt detection settings saved. They apply to new joins immediately."
         elif action == "whitelist_add":
             raw = str(form.get("user_id") or "").strip()
             if not raw.isdigit():
-                flash(request, "error", "Enter a numeric Discord user ID.")
+                return ajax_respond(request, False, "Enter a numeric Discord user ID.", redirect=redirect_url, status_code=400)
             elif await db.add_alt_whitelist(guild.id, int(raw), int(user["id"])):
-                flash(request, "ok", f"Whitelisted {raw}.")
+                msg = f"Whitelisted {raw}."
             else:
-                flash(request, "error", "That user is already whitelisted.")
+                return ajax_respond(request, False, "That user is already whitelisted.", redirect=redirect_url, status_code=400)
         elif action == "whitelist_remove":
             raw = str(form.get("user_id") or "").strip()
             if raw.isdigit() and await db.remove_alt_whitelist(guild.id, int(raw)):
-                flash(request, "ok", "Removed from the whitelist.")
+                msg = "Removed from the whitelist."
             else:
-                flash(request, "error", "That user was not on the whitelist.")
+                return ajax_respond(request, False, "That user was not on the whitelist.", redirect=redirect_url, status_code=400)
         elif action == "log_action":
             review = str(form.get("review") or "")
             try:
@@ -1024,9 +1034,9 @@ def register_routes(app: FastAPI) -> None:
                 except discord.HTTPException:
                     actor = None
             if flag is None:
-                flash(request, "error", "That log entry was not found.")
+                return ajax_respond(request, False, "That log entry was not found.", redirect=redirect_url, status_code=400)
             elif actor is None:
-                flash(request, "error", "I couldn't find you in this server, so I can't apply that action.")
+                return ajax_respond(request, False, "I couldn't find you in this server, so I can't apply that action.", redirect=redirect_url, status_code=400)
             else:
                 from cogs.altdetect import apply_alt_review
                 ok, summary, _status = await apply_alt_review(
@@ -1037,15 +1047,13 @@ def register_routes(app: FastAPI) -> None:
                     actor=actor,
                     flag_id=int(flag["id"]),
                 )
-                flash(request, "ok" if ok else "error", summary)
+                msg_kind = "ok" if ok else "error"
+                msg = summary
             q = str(form.get("q") or "")
             risk = str(form.get("risk") or "")
             page = str(form.get("page") or "1")
-            return RedirectResponse(
-                f"/servers/{guild_id}/alts?q={quote(q)}&risk={quote(risk)}&page={quote(page)}",
-                status_code=303,
-            )
-        return RedirectResponse(f"/servers/{guild_id}/alts", status_code=303)
+            return ajax_respond(request, msg_kind == "ok", msg, redirect=f"/servers/{guild_id}/alts?q={quote(q)}&risk={quote(risk)}&page={quote(page)}")
+        return ajax_respond(request, msg_kind == "ok", msg or "Alt settings updated.", redirect=redirect_url)
 
     @app.get("/servers/{guild_id}/welcome", response_class=HTMLResponse)
     async def welcome_get(request: Request, guild_id: int):
@@ -1083,6 +1091,9 @@ def register_routes(app: FastAPI) -> None:
         form = await _form(request)
         db = _bot(request).db
         action = str(form.get("action") or "save")
+        redirect_url = f"/servers/{guild_id}/welcome"
+        msg_kind = "ok"
+        msg = ""
         if action == "save":
             valid = {c.id for c in _text_channels(guild)}
             channel_id = _form_channel(form, "channel_id", valid)
@@ -1100,21 +1111,21 @@ def register_routes(app: FastAPI) -> None:
                 ban_announce_channel_id=_form_channel(form, "ban_announce_channel_id", valid),
                 ban_announce_message=(str(form.get("ban_announce_message") or "").strip() or DEFAULT_BAN_ANNOUNCE)[:1800],
             )
-            flash(request, "ok", "Welcome, leave and ban messages saved. They apply to the next event.")
+            msg = "Welcome, leave and ban messages saved. They apply to the next event."
         elif action == "test":
             member = guild.get_member(int(user["id"])) or guild.me
             cog = _bot(request).get_cog("Welcome")
             if member is None or cog is None:
-                flash(request, "error", "I couldn't find a member to preview as.")
+                return ajax_respond(request, False, "I couldn't find a member to preview as.", redirect=redirect_url, status_code=400)
             else:
                 try:
                     channel = await cog.post_test(guild, member)
-                    flash(request, "ok", f"Posted a test welcome in #{channel.name}.")
+                    msg = f"Posted a test welcome in #{channel.name}."
                 except ValueError as err:
-                    flash(request, "error", str(err))
+                    return ajax_respond(request, False, str(err), redirect=redirect_url, status_code=400)
                 except discord.HTTPException:
-                    flash(request, "error", "I couldn't post the test welcome. Check my permissions.")
-        return RedirectResponse(f"/servers/{guild_id}/welcome", status_code=303)
+                    return ajax_respond(request, False, "I couldn't post the test welcome. Check my permissions.", redirect=redirect_url, status_code=400)
+        return ajax_respond(request, msg_kind == "ok", msg or "Welcome settings updated.", redirect=redirect_url)
 
     @app.get("/servers/{guild_id}/games", response_class=HTMLResponse)
     async def games_get(request: Request, guild_id: int):
@@ -1188,8 +1199,7 @@ def register_routes(app: FastAPI) -> None:
         except ValueError:
             cooldown = 0
         await db.set_game_settings(guild.id, win_xp=win_xp, cooldown_seconds=cooldown)
-        flash(request, "ok", "Game settings saved. They apply to the next game start.")
-        return RedirectResponse(f"/servers/{guild_id}/games", status_code=303)
+        return ajax_respond(request, True, "Game settings saved. They apply to the next game start.", redirect=f"/servers/{guild_id}/games")
 
     @app.get("/servers/{guild_id}/youtube", response_class=HTMLResponse)
     async def youtube_redirect(request: Request, guild_id: int):
@@ -1230,8 +1240,8 @@ def register_routes(app: FastAPI) -> None:
         if action == "settings":
             enabled = 1 if str(form.get("enabled") or "") == "1" else 0
             await db.set_youtube_settings(guild.id, enabled=enabled)
-            flash(request, "ok", "YouTube settings saved.")
-        return RedirectResponse(redirect, status_code=303)
+            return ajax_respond(request, True, "YouTube settings saved.", redirect=redirect)
+        return ajax_respond(request, True, "YouTube settings updated.", redirect=redirect)
 
     async def _moderation_page(request: Request, guild, warns_query: str = ""):
         db = _bot(request).db
@@ -1285,24 +1295,20 @@ def register_routes(app: FastAPI) -> None:
         if action == "settings":
             valid = {c.id for c in _text_channels(guild)}
             await db.set_feature_channel(guild.id, "modlog", _form_channel(form, "modlog_channel", valid))
-            flash(request, "ok", "Mod-log channel updated.")
-            return RedirectResponse(redirect, status_code=303)
+            return ajax_respond(request, True, "Mod-log channel updated.", redirect=redirect)
         actor = guild.get_member(int(user["id"]))
         if actor is None:
-            flash(request, "error", "I can't see you in this server, so I can't check the role list.")
-            return RedirectResponse(redirect, status_code=303)
+            return ajax_respond(request, False, "I can't see you in this server, so I can't check the role list.", redirect=redirect, status_code=400)
         if action == "clearwarns":
             try:
                 user_id = int(form.get("user_id") or 0)
             except ValueError:
                 user_id = 0
             if not user_id:
-                flash(request, "error", "Missing member ID.")
-            else:
-                label = _member_name(guild, user_id)
-                summary = await perform_clearwarns(_bot(request), guild, label, user_id, actor=actor)
-                flash(request, "ok", summary)
-            return RedirectResponse(f"{redirect}?warns={user_id}", status_code=303)
+                return ajax_respond(request, False, "Missing member ID.", redirect=redirect + "?warns=0", status_code=400)
+            label = _member_name(guild, user_id)
+            summary = await perform_clearwarns(_bot(request), guild, label, user_id, actor=actor)
+            return ajax_respond(request, True, summary, redirect=redirect + f"?warns={user_id}")
         if action == "act":
             raw = str(form.get("member") or "")
             member, user_id = _resolve_target(guild, raw)
@@ -1332,13 +1338,12 @@ def register_routes(app: FastAPI) -> None:
                     else:
                         raise ModerationActionError("Choose a valid action.")
             except ModerationActionError as err:
-                flash(request, "error", str(err))
+                return ajax_respond(request, False, str(err), redirect=redirect, status_code=400)
             except discord.HTTPException:
-                flash(request, "error", "Discord rejected that action. Check my permissions and try again.")
+                return ajax_respond(request, False, "Discord rejected that action. Check my permissions and try again.", redirect=redirect, status_code=400)
             else:
-                flash(request, "ok", summary)
-            return RedirectResponse(redirect, status_code=303)
-        return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, True, summary, redirect=redirect)
+        return ajax_respond(request, True, "Moderation updated.", redirect=redirect)
 
 
     @app.get("/servers/{guild_id}/customroles", response_class=HTMLResponse)
@@ -1429,11 +1434,9 @@ def register_routes(app: FastAPI) -> None:
             try:
                 min_level = int(str(form.get("min_level") or "10"))
             except ValueError:
-                flash(request, "error", "Minimum level must be a number.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Minimum level must be a number.", redirect=redirect, status_code=400)
             if min_level < 0 or min_level > 1000:
-                flash(request, "error", "Minimum level must be between 0 and 1000.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Minimum level must be between 0 and 1000.", redirect=redirect, status_code=400)
             valid_roles = {r.id for r in _roles(guild)}
             raw_anchor = str(form.get("anchor_role_id") or "").strip()
             anchor = int(raw_anchor) if raw_anchor.isdigit() and int(raw_anchor) in valid_roles else None
@@ -1441,24 +1444,21 @@ def register_routes(app: FastAPI) -> None:
             await db.set_customrole_settings(
                 guild.id, enabled=enabled, min_level=min_level, anchor_role_id=anchor, give_enabled=give_enabled
             )
-            flash(request, "ok", "Custom role settings saved.")
-            return RedirectResponse(redirect, status_code=303)
+            return ajax_respond(request, True, "Custom role settings saved.", redirect=redirect)
         raw = str(form.get("user_id") or "")
         user_id = parse_user_id(raw)
         if user_id is None and raw.strip().isdigit() and len(raw.strip()) >= 15:
             user_id = int(raw.strip())
         if action in {"remove", "restrict", "unrestrict", "give_block", "give_unblock"} and not user_id:
-            flash(request, "error", "Enter a valid Discord user ID.")
-            return RedirectResponse(redirect, status_code=303)
+            return ajax_respond(request, False, "Enter a valid Discord user ID.", redirect=redirect, status_code=400)
         if action == "remove":
             removed = await remove_stored_custom_role(
                 _bot(request), guild, user_id, reason=f"Removed from dashboard by {actor_id}"
             )
             if removed is None:
-                flash(request, "error", "That member doesn't have a custom role.")
+                return ajax_respond(request, False, "That member doesn't have a custom role.", redirect=redirect, status_code=400)
             else:
-                flash(request, "ok", f"Removed the custom role from {_member_name(guild, user_id)}.")
-            return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, True, f"Removed the custom role from {_member_name(guild, user_id)}.", redirect=redirect)
         if action == "restrict":
             reason = str(form.get("reason") or "").strip() or "Restricted from the dashboard"
             await restrict_user(
@@ -1469,48 +1469,39 @@ def register_routes(app: FastAPI) -> None:
                 by=actor_id,
                 delete_role=True,
             )
-            flash(request, "ok", f"{_member_name(guild, user_id)} is restricted from custom roles.")
-            return RedirectResponse(redirect, status_code=303)
+            return ajax_respond(request, True, f"{_member_name(guild, user_id)} is restricted from custom roles.", redirect=redirect)
         if action == "unrestrict":
             ok = await db.unrestrict_custom_role_user(guild.id, user_id)
             if ok:
-                flash(request, "ok", f"{_member_name(guild, user_id)} can create a custom role again.")
+                return ajax_respond(request, True, f"{_member_name(guild, user_id)} can create a custom role again.", redirect=redirect)
             else:
-                flash(request, "error", "That member isn't restricted.")
-            return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "That member isn't restricted.", redirect=redirect, status_code=400)
         if action == "give_block":
             reason = str(form.get("reason") or "").strip() or None
             await db.block_custom_role_give(guild.id, user_id, reason=reason, by=actor_id)
-            flash(request, "ok", f"{_member_name(guild, user_id)} is blocked from .role give.")
-            return RedirectResponse(redirect, status_code=303)
+            return ajax_respond(request, True, f"{_member_name(guild, user_id)} is blocked from .role give.", redirect=redirect)
         if action == "give_unblock":
             ok = await db.unblock_custom_role_give(guild.id, user_id)
             if ok:
-                flash(request, "ok", f"{_member_name(guild, user_id)} can use .role give again.")
+                return ajax_respond(request, True, f"{_member_name(guild, user_id)} can use .role give again.", redirect=redirect)
             else:
-                flash(request, "error", "That member isn't blocked from .role give.")
-            return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "That member isn't blocked from .role give.", redirect=redirect, status_code=400)
         if action == "colours":
             if not user_id:
-                flash(request, "error", "Missing member for colour edit.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Missing member for colour edit.", redirect=redirect, status_code=400)
             row = await db.get_custom_role(guild.id, user_id)
             if row is None:
-                flash(request, "error", "That member doesn't have a custom role.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "That member doesn't have a custom role.", redirect=redirect, status_code=400)
             role = guild.get_role(int(row["role_id"]))
             if role is None:
-                flash(request, "error", "That custom role no longer exists.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "That custom role no longer exists.", redirect=redirect, status_code=400)
             primary = parse_hex_colour(str(form.get("colour") or ""))
             raw2 = str(form.get("colour2") or "").strip()
             secondary = parse_hex_colour(raw2) if raw2 else None
             if primary is None:
-                flash(request, "error", "Enter a valid 6-digit hex colour, such as #ff0000.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Enter a valid 6-digit hex colour, such as #ff0000.", redirect=redirect, status_code=400)
             if raw2 and secondary is None:
-                flash(request, "error", "The second colour must also be a 6-digit hex, such as #0000ff, or left blank.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "The second colour must also be a 6-digit hex, such as #0000ff, or left blank.", redirect=redirect, status_code=400)
             try:
                 used = await edit_role_colours(
                     role,
@@ -1519,19 +1510,18 @@ def register_routes(app: FastAPI) -> None:
                     reason=f"Colours edited from the dashboard by {actor_id}",
                 )
             except Exception:
-                flash(request, "error", "Couldn't update that role's colours. Check the bot's Manage Roles permission and role order.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Couldn't update that role's colours. Check the bot's Manage Roles permission and role order.", redirect=redirect, status_code=400)
             await db.set_custom_role_secondary(
                 guild.id, user_id, secondary.value if used and secondary is not None else None
             )
             if secondary is not None and not used:
-                flash(request, "ok", f"Updated the colour of {_member_name(guild, user_id)}'s role. This server doesn't have enhanced role colours, so only the first colour was applied.")
+                msg = f"Updated the colour of {_member_name(guild, user_id)}'s role. This server doesn't have enhanced role colours, so only the first colour was applied."
             elif used and secondary is not None:
-                flash(request, "ok", f"Updated the gradient on {_member_name(guild, user_id)}'s role.")
+                msg = f"Updated the gradient on {_member_name(guild, user_id)}'s role."
             else:
-                flash(request, "ok", f"Updated the colour of {_member_name(guild, user_id)}'s role.")
-            return RedirectResponse(redirect, status_code=303)
-        return RedirectResponse(redirect, status_code=303)
+                msg = f"Updated the colour of {_member_name(guild, user_id)}'s role."
+            return ajax_respond(request, True, msg, redirect=redirect)
+        return ajax_respond(request, True, "Custom roles updated.", redirect=redirect)
 
 
     @app.get("/servers/{guild_id}/reports", response_class=HTMLResponse)
@@ -1675,8 +1665,7 @@ def register_routes(app: FastAPI) -> None:
                 category_id=category,
                 staff_role_id=role,
             )
-            flash(request, "ok", "Report settings saved.")
-            return RedirectResponse(redirect, status_code=303)
+            return ajax_respond(request, True, "Report settings saved.", redirect=redirect)
         raw_tid = str(form.get("ticket_id") or "").strip()
         ticket_id = int(raw_tid) if raw_tid.isdigit() else 0
         actor_id = int(user["id"]) if user and user.get("id") else 0
@@ -1684,13 +1673,11 @@ def register_routes(app: FastAPI) -> None:
         actor_avatar = avatar_url(user) if user else ""
         if action in {"approve", "deny"}:
             if not ticket_id:
-                flash(request, "error", "Missing report ID.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Missing report ID.", redirect=redirect, status_code=400)
             reason = str(form.get("reason") or "").strip() or None
             cog = _bot(request).get_cog("Reports")
             if cog is None:
-                flash(request, "error", "The reports module isn't loaded.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "The reports module isn't loaded.", redirect=redirect, status_code=400)
             err = await cog.apply_decision(
                 guild,
                 ticket_id,
@@ -1701,66 +1688,57 @@ def register_routes(app: FastAPI) -> None:
                 reason=reason,
             )
             if err:
-                flash(request, "error", err)
+                return ajax_respond(request, False, err, redirect=redirect, status_code=400)
             else:
-                flash(request, "ok", f"Report #{ticket_id} was {action}d. The reporter was notified if I could reach them.")
-            return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, True, f"Report #{ticket_id} was {action}d. The reporter was notified if I could reach them.", redirect=redirect)
         if action == "delete":
             if not (_is_guild_administrator(guild, user) or _is_owner(request, user)):
-                flash(request, "error", "Only server administrators can delete a report.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Only server administrators can delete a report.", redirect=redirect, status_code=403)
             if not ticket_id:
-                flash(request, "error", "Missing report ID.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Missing report ID.", redirect=redirect, status_code=400)
             cog = _bot(request).get_cog("Reports")
             if cog is None:
                 ok = await db.delete_report_ticket(ticket_id, guild.id)
-                flash(request, "ok" if ok else "error", f"Report #{ticket_id} was deleted." if ok else "That report was not found.")
+                return ajax_respond(request, ok if ok else False, f"Report #{ticket_id} was deleted." if ok else "That report was not found.", redirect=redirect)
             else:
                 err = await cog.delete_report(guild, ticket_id)
                 if err:
-                    flash(request, "error", err)
+                    return ajax_respond(request, False, err, redirect=redirect, status_code=400)
                 else:
-                    flash(request, "ok", f"Report #{ticket_id} was deleted.")
-            return RedirectResponse(redirect, status_code=303)
+                    return ajax_respond(request, True, f"Report #{ticket_id} was deleted.", redirect=redirect)
         if action == "note":
             if not (_is_guild_administrator(guild, user) or _is_owner(request, user)):
-                flash(request, "error", "Only server administrators can add or view private comments.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Only server administrators can add or view private comments.", redirect=redirect, status_code=403)
             if not ticket_id:
-                flash(request, "error", "Missing report ID.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Missing report ID.", redirect=redirect, status_code=400)
             body = str(form.get("body") or "").strip()
             cog = _bot(request).get_cog("Reports")
             if cog is None:
                 err = await db.add_report_note(
                     ticket_id, guild.id, author_id=actor_id, author_name=actor_name, author_avatar=actor_avatar, body=body
                 )
-                flash(request, "ok" if body else "error", "Comment saved." if body else "Write a comment first.")
+                return ajax_respond(request, bool(body), "Comment saved." if body else "Write a comment first.", redirect=redirect)
             else:
                 err = await cog.add_private_note(
                     guild, ticket_id, author_id=actor_id, author_name=actor_name, author_avatar=actor_avatar, body=body
                 )
                 if err:
-                    flash(request, "error", err)
+                    return ajax_respond(request, False, err, redirect=redirect, status_code=400)
                 else:
-                    flash(request, "ok", "Private comment saved. Server administrators can see it on this page.")
-            return RedirectResponse(redirect, status_code=303)
+                    return ajax_respond(request, True, "Private comment saved. Server administrators can see it on this page.", redirect=redirect)
         if action in {"block", "unblock"}:
             raw = str(form.get("user_id") or "")
             user_id = parse_user_id(raw)
             if not user_id:
-                flash(request, "error", "Enter a valid Discord user ID.")
-                return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, False, "Enter a valid Discord user ID.", redirect=redirect, status_code=400)
             if action == "block":
                 reason = str(form.get("reason") or "").strip() or None
                 await db.block_reporter(guild.id, user_id, reason=reason, by=actor_id)
-                flash(request, "ok", f"{_member_name(guild, user_id)} is blocked from sending reports.")
+                return ajax_respond(request, True, f"{_member_name(guild, user_id)} is blocked from sending reports.", redirect=redirect)
             else:
                 ok = await db.unblock_reporter(guild.id, user_id)
-                flash(request, "ok" if ok else "error", f"{_member_name(guild, user_id)} can report again." if ok else "That member isn't blocked.")
-            return RedirectResponse(redirect, status_code=303)
-        return RedirectResponse(redirect, status_code=303)
+                return ajax_respond(request, ok if ok else False, f"{_member_name(guild, user_id)} can report again." if ok else "That member isn't blocked.", redirect=redirect)
+        return ajax_respond(request, True, "Reports updated.", redirect=redirect)
 
     from dashboard.billing_routes import register_billing_routes
     register_billing_routes(app)

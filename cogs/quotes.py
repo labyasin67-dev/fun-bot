@@ -179,11 +179,25 @@ class Quotes(commands.Cog):
 
     def __init__(self, bot: SocializeBot) -> None:
         self.bot = bot
+        self._session: aiohttp.ClientSession | None = None
         self._ctx_menu = app_commands.ContextMenu(name="Quote Message", callback=self.context_quote)
         bot.tree.add_command(self._ctx_menu)
 
+    @property
+    def session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    "Accept": "image/*, */*",
+                }
+            )
+        return self._session
+
     async def cog_unload(self) -> None:
         self.bot.tree.remove_command(self._ctx_menu.name, type=self._ctx_menu.type)
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
 
     async def context_quote(self, interaction: discord.Interaction, message: discord.Message) -> None:
         if interaction.guild is None:
@@ -234,12 +248,11 @@ class Quotes(commands.Cog):
             return None
         try:
             timeout = aiohttp.ClientTimeout(total=8)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(url, headers={"User-Agent": "MeowchiBot (quote)"}) as resp:
-                    if resp.status != 200:
-                        return None
-                    data = await resp.content.read(4_000_000)
-                    return data or None
+            async with self.session.get(url, timeout=timeout) as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.content.read(4_000_000)
+                return data or None
         except Exception:
             return None
 

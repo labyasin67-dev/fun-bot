@@ -12,14 +12,18 @@
   var currentPath = location.pathname + location.search;
   var cache = {};
   var inFlight = null;
+  var listenersBound = false;
 
   function init() {
     contentEl = document.getElementById(CONTENT_ID);
     flashEl = document.getElementById(FLASH_ID);
     if (!contentEl) return;
-    bindLinks();
-    bindForms();
-    window.addEventListener("popstate", onPopState);
+    if (!listenersBound) {
+      bindLinks();
+      bindForms();
+      window.addEventListener("popstate", onPopState);
+      listenersBound = true;
+    }
     currentPath = location.pathname + location.search;
   }
 
@@ -196,7 +200,8 @@
     })
     .catch(function (err) {
       if (btn) btn.disabled = false;
-      showToast("Request failed. Please try again.");
+      var msg = err && err.message ? err.message : "Request failed.";
+      showToast(msg + ". Please try again.");
     });
   }
 
@@ -223,14 +228,14 @@
 
   function showToast(message) {
     var toast = document.createElement("div");
-    toast.className = "flash ok";
+    toast.className = "flash error";
     toast.style.position = "fixed";
     toast.style.top = "76px";
     toast.style.right = "20px";
     toast.style.zIndex = "1000";
-    toast.style.background = "hsl(199 89% 48% / 0.10)";
-    toast.style.border = "1px solid hsl(199 89% 48% / 0.45)";
-    toast.style.color = "#bae6fd";
+    toast.style.background = "hsl(356 89% 48% / 0.10)";
+    toast.style.border = "1px solid hsl(356 89% 48% / 0.45)";
+    toast.style.color = "#fca5a5";
     toast.style.padding = "12px 16px";
     toast.style.borderRadius = "10px";
     toast.textContent = message;

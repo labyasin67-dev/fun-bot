@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -55,7 +56,7 @@ class CacheControlMiddleware(BaseHTTPMiddleware):
 
 
 def create_app(bot: Any | None = None) -> FastAPI:
-    from dashboard.routes import register_routes
+    from dashboard.routes import register_routes, is_ajax
 
     secret = os.getenv("SESSION_SECRET", "").strip() or secrets.token_hex(32)
     app = FastAPI(title="Fun bot dashboard", docs_url=None, redoc_url=None)
@@ -72,4 +73,17 @@ def create_app(bot: Any | None = None) -> FastAPI:
     app.state.bot = bot
     app.mount("/static", StaticFiles(directory=str(ROOT / "static")), name="static")
     register_routes(app)
+
+    @app.exception_handler(403)
+    async def http_403_handler(request, exc):
+        if is_ajax(request):
+            return JSONResponse({"ok": False, "message": str(exc.detail) or "Forbidden.", "redirect": None}, status_code=403)
+        return JSONResponse({"ok": False, "message": str(exc.detail) or "Forbidden."}, status_code=403)
+
+    @app.exception_handler(404)
+    async def http_404_handler(request, exc):
+        if is_ajax(request):
+            return JSONResponse({"ok": False, "message": "Page not found.", "redirect": None}, status_code=404)
+        return JSONResponse({"ok": False, "message": "Page not found."}, status_code=404)
+
     return app
