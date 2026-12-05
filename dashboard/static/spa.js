@@ -9,6 +9,7 @@
 
   var contentEl = null;
   var flashEl = null;
+  var currentToast = null;
   var currentPath = location.pathname + location.search;
   var cache = {};
   var inFlight = null;
@@ -363,6 +364,10 @@
   }
 
   function showToast(message) {
+    if (currentToast) {
+      currentToast.remove();
+      currentToast = null;
+    }
     var toast = document.createElement("div");
     toast.className = "flash error";
     toast.style.position = "fixed";
@@ -375,9 +380,13 @@
     toast.style.padding = "12px 16px";
     toast.style.borderRadius = "10px";
     toast.textContent = message;
+    currentToast = toast;
     document.body.appendChild(toast);
     setTimeout(function () {
-      toast.remove();
+      if (currentToast === toast) {
+        toast.remove();
+        currentToast = null;
+      }
     }, 4000);
   }
 
