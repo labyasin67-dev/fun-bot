@@ -401,7 +401,16 @@
   function syncEditorVisibility() {
     var checkbox = document.getElementById("include-message");
     var editor = document.getElementById("message-editor");
-    if (checkbox && editor) editor.style.display = checkbox.checked ? "" : "none";
+    if (checkbox && editor) {
+      var showing = checkbox.checked;
+      editor.style.display = showing ? "" : "none";
+      if (showing) {
+        setTimeout(function () {
+          editor.scrollIntoView({ behavior: "smooth", block: "start" });
+          window.scrollBy(0, -16);
+        }, 40);
+      }
+    }
   }
 
   function handleSelfRoleRemove(btn, defaultCsrf) {
