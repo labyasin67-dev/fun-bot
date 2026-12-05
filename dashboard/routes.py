@@ -959,6 +959,7 @@ def register_routes(app: FastAPI) -> None:
             panel_title = str(form.get("panel_title") or "Pick your roles").strip() or "Pick your roles"
             panel_description = str(form.get("panel_description") or "Click a button to add or remove a role.").strip() or "Click a button to add or remove a role."
             try:
+                await db.remove_all_self_roles(guild.id)
                 await cog.post_panel(channel, message=message, title=panel_title, description=panel_description)
                 msgs.append(f"Posted the self-role panel in #{channel.name}.")
             except ValueError as err:
