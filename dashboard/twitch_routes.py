@@ -93,7 +93,7 @@ async def twitch_tab(request: Request, guild_id: int):
     if panel is None:
         flash(request, "error", "Twitch alerts are still starting. Try again in a moment.")
         return RedirectResponse("/servers", status_code=302)
-    return render(request, "creator_twitch.html", panel=panel, guild_name=guild.name, **ctx)
+    return render(request, "creator_twitch.html", panel=panel, guild=guild, guild_name=guild.name, **ctx)
 
 
 def register_twitch_routes(app: FastAPI) -> None:
