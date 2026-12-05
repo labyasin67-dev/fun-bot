@@ -26,6 +26,62 @@
       listenersBound = true;
     }
     currentPath = location.pathname + location.search;
+    // Cache the currently rendered page so back-navigation is instant.
+    var now = Date.now();
+    cache[currentPath] = {
+      html: contentEl.innerHTML,
+      title: document.title,
+      flash: [],
+      time: now
+    };
+    // Pre-fetch every sidebar nav link in the background so the first
+    // click on any page is instant (no network request, no DOM parse).
+    setTimeout(prefetchAll, 0);
+  }
+
+  function prefetchPage(path) {
+    var now = Date.now();
+    var cached = cache[path];
+    if (cached && now - cached.time < CACHE_TTL) return;
+    fetch(path, {
+      headers: {
+        "X-Requested-With": "XMLHttpRequest",
+        "Accept": "text/html, application/xhtml+xml",
+        "Cache-Control": "no-cache"
+      },
+      credentials: "same-origin"
+    })
+    .then(function (response) {
+      if (!response.ok) return;
+      return response.text();
+    })
+    .then(function (html) {
+      var parser = new DOMParser();
+      var doc = parser.parseFromString(html, "text/html");
+      var titleEl = doc.querySelector("title");
+      var title = titleEl ? titleEl.textContent : document.title;
+      var newContent = doc.getElementById(CONTENT_ID);
+      var fragmentHtml = newContent ? newContent.innerHTML : html;
+      cache[path] = { html: fragmentHtml, title: title, flash: [], time: now };
+    })
+    .catch(function () {
+      // Silently ignore pre-fetch failures — navigation still works.
+    });
+  }
+
+  function prefetchAll() {
+    var links = document.querySelectorAll("a[href]");
+    for (var i = 0; i < links.length; i++) {
+      var link = links[i];
+      var href = link.getAttribute("href");
+      if (!href) continue;
+      if (IGNORE_PROTOCOLS.split(", ").some(function (p) { return href.indexOf(p) === 0; })) continue;
+      if (href.charAt(0) === "#") continue;
+      if (!isSameOrigin(href)) continue;
+      var path = normalizePath(href);
+      if (path === currentPath) continue;
+      prefetchPage(path);
+    }
   }
 
   function bindLinks() {
@@ -117,7 +173,7 @@
   function fetchPage(path, onSuccess, onError) {
     var now = Date.now();
     var cached = cache[path];
-    if (cached && now - cached.time < 30000) {
+    if (cached && now - cached.time < CACHE_TTL) {
       onSuccess(cached.html, cached.title, cached.flash);
       return;
     }
