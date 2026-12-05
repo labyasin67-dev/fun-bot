@@ -78,6 +78,17 @@
       <div class="field">
         <label class="uk-form-label">Message</label>
         <div class="rt-toolbar" data-editor="panel-message">
+          <select class="rt-font" title="Font style">
+            <option value="normal">Normal</option>
+            <option value="bold">Bold</option>
+            <option value="italic">Italic</option>
+            <option value="bold-italic">Bold Italic</option>
+            <option value="underline">Underline</option>
+            <option value="strike">Strikethrough</option>
+            <option value="code">Code</option>
+            <option value="spoiler">Spoiler</option>
+            <option value="quote">Quote</option>
+          </select>
           <button type="button" data-format="bold" title="Bold"><b>B</b></button>
           <button type="button" data-format="italic" title="Italic"><i>I</i></button>
           <button type="button" data-format="underline" title="Underline"><u>U</u></button>
@@ -89,8 +100,22 @@
           <button type="button" data-format="code" title="Inline code">`</button>
           <button type="button" data-format="link" title="Link">🔗</button>
           <button type="button" data-format="clear" title="Clear formatting">✕</button>
+          <button type="button" data-format="preview" title="Preview how it will look on Discord">👁 Preview</button>
         </div>
         <textarea id="panel-message" name="message" class="uk-input rt-editor" placeholder="Type a message to post with the panel..."></textarea>
+      </div>
+    </div>
+
+    <div class="modal" id="preview-modal" style="display:none;">
+      <div class="modal-backdrop" onclick="closePreview()"></div>
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Discord Preview</h3>
+          <button type="button" class="btn btn-small" onclick="closePreview()">Close</button>
+        </div>
+        <div class="modal-body">
+          <div id="preview-content" class="discord-preview"></div>
+        </div>
       </div>
     </div>
     <div class="spacer"></div>

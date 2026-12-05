@@ -418,6 +418,47 @@
         }
       }, { passive: false });
     }
+
+    // Font style select: wrap selected text with the chosen Discord markdown style
+    var fontSelect = document.querySelector(".rt-toolbar .rt-font");
+    if (fontSelect) {
+      fontSelect.addEventListener("change", function () {
+        var style = fontSelect.value;
+        var textarea = document.getElementById("panel-message");
+        if (!textarea) return;
+        var start = textarea.selectionStart, end = textarea.selectionEnd;
+        var text = textarea.value;
+        var selected = text.slice(start, end);
+        if (!selected) {
+          selected = {
+            normal: "normal text",
+            bold: "bold text",
+            italic: "italic text",
+            "bold-italic": "bold italic text",
+            underline: "underlined text",
+            strike: "strikethrough text",
+            code: "code text",
+            spoiler: "spoiler text",
+            quote: "quoted text"
+          }[style] || "text";
+        }
+        var wrap = {
+          normal: selected,
+          bold: "**" + selected + "**",
+          italic: "*" + selected + "*",
+          "bold-italic": "***" + selected + "***",
+          underline: "__" + selected + "__",
+          strike: "~~" + selected + "~~",
+          code: "`" + selected + "`",
+          spoiler: "||" + selected + "||",
+          quote: "> " + selected
+        }[style] || selected;
+        textarea.value = text.slice(0, start) + wrap + text.slice(end);
+        textarea.selectionStart = textarea.selectionEnd = start + wrap.length;
+        fontSelect.value = "normal";
+        textarea.focus();
+      });
+    }
     syncEditorVisibility();
   }
 
@@ -564,10 +605,55 @@
         insert = "[" + (selected || "link text") + "](" + url + ")";
         break;
       case "clear": insert = selected; break;
+      case "preview":
+        openPreview(textarea.value);
+        return;
       default: insert = selected;
     }
     textarea.value = text.slice(0, start) + insert + text.slice(end);
     textarea.selectionStart = textarea.selectionEnd = start + insert.length;
+  }
+
+  function openPreview(markdown) {
+    var modal = document.getElementById("preview-modal");
+    var content = document.getElementById("preview-content");
+    if (!modal || !content) return;
+    content.innerHTML = discordMarkdownToHtml(markdown);
+    modal.style.display = "flex";
+    document.body.style.overflow = "hidden";
+  }
+
+  function closePreview() {
+    var modal = document.getElementById("preview-modal");
+    if (modal) modal.style.display = "none";
+    document.body.style.overflow = "";
+  }
+
+  function discordMarkdownToHtml(text) {
+    if (!text) return "<em>Empty message</em>";
+    var html = text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      // links [text](url)
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener" style="color:#00a2ff;text-decoration:none;">$1</a>')
+      // spoilers ||text||
+      .replace(/\|\|([^|]+?)\|\|/g, '<span class="spoiler">$1</span>')
+      // bold **text** (must be before italic)
+      .replace(/\*\*\n?([^*]+?)\n?\*\*/g, '<strong>$1</strong>')
+      // italic *text* (not part of **)
+      .replace(/(?<!\*)\*(?!\*)\n?([^*]+?)\n?(?<!\*)\*(?!\*)/g, '<em>$1</em>')
+      // underline __text__
+      .replace(/__\n?([^_]+?)\n?__/g, '<u>$1</u>')
+      // strikethrough ~~text~~
+      .replace(/~~\n?([^~]+?)\n?~~/g, '<del>$1</del>')
+      // inline code `text`
+      .replace(/`([^`]+?)`/g, '<code>$1</code>')
+      // blockquotes > text
+      .replace(/^>(.*)$/gm, '<blockquote>$1</blockquote>')
+      // line breaks
+      .replace(/\n/g, "<br>");
+    return html;
   }
 
   function initPageScripts() {

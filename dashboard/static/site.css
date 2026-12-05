@@ -1445,6 +1445,34 @@ body.site .nav-highlight > a { color: #bae6fd !important; }
   .post-actions .post-btn { width: 100%; min-height: 44px; }
 }
 
+/* Font style select in toolbar */
+.rt-toolbar .rt-font {
+  min-height: 30px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line);
+  background: hsl(var(--background) / 0.5); color: var(--text); font-size: 13px; cursor: pointer;
+  margin-right: 6px;
+}
+
+/* Discord preview modal */
+.modal { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; }
+.modal-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,0.7); backdrop-filter: blur(4px); cursor: pointer; }
+.modal-content { position: relative; width: min(700px, 92vw); max-height: 80vh; background: hsl(var(--card)); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 60px -20px rgba(0,0,0,0.8); }
+.modal-header { display: flex; justify-content: space-between; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); background: hsl(var(--muted) / 0.3); }
+.modal-header h3 { margin: 0; font-size: 16px; color: var(--text); }
+.modal-body { padding: 18px; overflow-y: auto; }
+.discord-preview { background: #36393f; border-radius: 8px; padding: 16px; color: #dcddde; font-family: "Whitney", "Helvetica Neue", Helvetica, Arial, sans-serif; font-size: 16px; line-height: 1.6; }
+.discord-preview strong { color: #ffffff; }
+.discord-preview em { color: #ffffff; font-style: italic; }
+.discord-preview u { text-decoration: underline; color: #ffffff; }
+.discord-preview del { text-decoration: line-through; color: #dcddde; }
+.discord-preview code { background: #40444b; color: #f04747; padding: 2px 4px; border-radius: 3px; font-family: Consolas, Monaco, monospace; font-size: 14px; }
+.discord-preview blockquote { border-left: 2px solid #7289da; margin: 8px 0; padding-left: 12px; color: #8e9297; }
+.discord-preview .spoiler { background: #2f3136; color: #2f3136; padding: 1px 4px; border-radius: 3px; cursor: pointer; user-select: none; }
+.discord-preview .spoiler:hover { color: #dcddde; }
+@media (prefers-reduced-motion: reduce) {
+  .nav-highlight { animation: none; }
+  #dashboard-content { transition: none; }
+}
+
 @media (max-width: 800px) {
   .rt-toolbar button { min-height: 40px; font-size: 14px; padding: 0 10px; }
   .rt-editor { min-height: 140px; min-height: 44px; font-size: 14px; }
