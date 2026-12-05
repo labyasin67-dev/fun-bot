@@ -939,8 +939,10 @@ def register_routes(app: FastAPI) -> None:
                 return ajax_respond(request, False, "Pick a text channel I can post in.", redirect=redirect_url, status_code=400)
             include_message = str(form.get("include_message") or "").lower() in ("1", "on", "true", "yes")
             message = str(form.get("message") or "").strip() if include_message else None
+            panel_title = str(form.get("panel_title") or "Pick your roles").strip() or "Pick your roles"
+            panel_description = str(form.get("panel_description") or "Click a button to add or remove a role.").strip() or "Click a button to add or remove a role."
             try:
-                await cog.post_panel(channel, message=message)
+                await cog.post_panel(channel, message=message, title=panel_title, description=panel_description)
                 msgs.append(f"Posted the self-role panel in #{channel.name}.")
             except ValueError as err:
                 return ajax_respond(request, False, str(err), redirect=redirect_url, status_code=400)
