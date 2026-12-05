@@ -522,6 +522,7 @@
         b.classList.remove("mode-selected");
       });
       btn.classList.add("mode-selected");
+      clearCache(normalizePath(location.pathname + location.search));
       form.requestSubmit();
     }, { passive: false });
 

@@ -945,6 +945,7 @@ def register_routes(app: FastAPI) -> None:
             exclusive = str(form.get("exclusive") or "").lower() in ("1", "on", "true", "yes")
             await db.set_panel_exclusive(guild.id, exclusive)
             msgs.append(f"Panel set to {'single role' if exclusive else 'multiple roles'} mode.")
+            return ajax_respond(request, True, " ".join(msgs), redirect=redirect_url)
         elif action == "post":
             try:
                 channel_id = int(form.get("channel_id") or 0)
