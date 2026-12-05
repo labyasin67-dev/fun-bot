@@ -94,13 +94,15 @@
       </div>
     </div>
     <div class="spacer"></div>
-    <div class="field">
+    <div class="field clear-row">
       <label class="uk-form-label">Panel title</label>
-      <input class="uk-input" type="text" name="panel_title" maxlength="256" value="Pick your roles" placeholder="Pick your roles">
+      <input class="uk-input" type="text" id="panel-title" name="panel_title" maxlength="256" value="Pick your roles" placeholder="Pick your roles">
+      <button type="button" class="btn btn-small clear-field" data-target="panel-title" data-default="Pick your roles" title="Clear panel title">✕</button>
     </div>
-    <div class="field">
+    <div class="field clear-row">
       <label class="uk-form-label">Panel description</label>
-      <input class="uk-input" type="text" name="panel_description" maxlength="512" value="Click a button to add or remove a role." placeholder="Click a button to add or remove a role.">
+      <input class="uk-input" type="text" id="panel-description" name="panel_description" maxlength="512" value="Click a button to add or remove a role." placeholder="Click a button to add or remove a role.">
+      <button type="button" class="btn btn-small clear-field" data-target="panel-description" data-default="Click a button to add or remove a role." title="Clear panel description">✕</button>
     </div>
     <div class="spacer"></div>
     <div class="row post-actions">

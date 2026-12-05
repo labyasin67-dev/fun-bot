@@ -405,6 +405,17 @@
         if (event.target.closest("#include-message")) {
           syncEditorVisibility();
         }
+        var clearBtn = event.target.closest(".clear-field");
+        if (clearBtn) {
+          event.preventDefault();
+          var targetId = clearBtn.getAttribute("data-target");
+          var defaultVal = clearBtn.getAttribute("data-default");
+          var input = document.getElementById(targetId);
+          if (input && confirm("Clear panel " + targetId + "? This will remove it from your post.")) {
+            input.value = "";
+            input.focus();
+          }
+        }
       }, { passive: false });
     }
     syncEditorVisibility();

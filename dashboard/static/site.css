@@ -1430,10 +1430,16 @@ body.site .nav-highlight > a { color: #bae6fd !important; }
 .rt-editor:focus { border-color: var(--accent-hex); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18); }
 .rt-editor[placeholder]:empty:before { content: attr(placeholder); color: var(--muted); }
 .spacer { height: 20px; }
+.clear-row { display: flex; align-items: center; gap: 8px; margin-bottom: 0; }
+.clear-row .uk-input { flex: 1; min-width: 0; }
+.clear-field { min-height: 38px; padding: 0 10px; border-radius: 7px; border: 1px solid hsl(0 70% 60% / 0.45); background: hsl(var(--background) / 0.5); color: #fca5a5; font-size: 14px; cursor: pointer; flex-shrink: 0; }
+.clear-field:hover { background: hsl(0 70% 60% / 0.12); color: #fecaca; }
 .post-actions { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 10px; }
 .post-actions .field { flex: 1 1 260px; margin-bottom: 0; }
 .post-actions .post-btn { flex: 0 0 auto; min-height: 42px; }
 @media (max-width: 800px) {
+  .rt-toolbar button { min-height: 40px; font-size: 14px; padding: 0 10px; }
+  .rt-editor { min-height: 140px; min-height: 44px; font-size: 14px; }
   .post-actions { flex-direction: column; align-items: stretch; }
   .post-actions .field { flex: 1 1 auto; width: 100%; }
   .post-actions .post-btn { width: 100%; min-height: 44px; }
