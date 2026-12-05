@@ -56,10 +56,11 @@ async def toggle_self_role(interaction: discord.Interaction, role_id: int) -> No
         await interaction.response.send_message(view=text_layout("I can't assign that role. It may be above me or managed."), ephemeral=True)
         return
     member = interaction.user
+    await interaction.response.defer(ephemeral=True)
     try:
         if role in member.roles:
             await member.remove_roles(role, reason="Self-role panel")
-            await interaction.response.send_message(view=text_layout(f"Removed {role.mention}."), ephemeral=True)
+            msg = f"Removed {role.mention}."
         else:
             rows = await interaction.client.db.self_roles(interaction.guild.id)
             exclusive = any(bool(r["exclusive"]) for r in rows)
@@ -69,11 +70,12 @@ async def toggle_self_role(interaction: discord.Interaction, role_id: int) -> No
                     if existing and existing in member.roles and existing.id != role_id:
                         await member.remove_roles(existing, reason="Self-role panel (single role)")
             await member.add_roles(role, reason="Self-role panel")
-            await interaction.response.send_message(view=text_layout(f"Gave you {role.mention}."), ephemeral=True)
+            msg = f"Gave you {role.mention}."
     except discord.Forbidden:
-        await interaction.response.send_message(view=text_layout("I don't have permission to change that role."), ephemeral=True)
+        msg = "I don't have permission to change that role."
     except discord.HTTPException:
-        await interaction.response.send_message(view=text_layout("I couldn't update your roles just then. Try again."), ephemeral=True)
+        msg = "I couldn't update your roles just then. Try again."
+    await interaction.followup.send(view=text_layout(msg), ephemeral=True)
 
 
 def build_self_role_view(rows) -> discord.ui.LayoutView:
