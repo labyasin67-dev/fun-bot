@@ -12,8 +12,10 @@
   var currentPath = location.pathname + location.search;
   var cache = {};
   var inFlight = null;
+  var formSubmitting = false;
   var listenersBound = false;
   var selfRolesBound = false;
+  var formsBound = false;
   var CACHE_TTL = 300000; // 5 minutes — serve cached pages instantly
 
   function init() {
@@ -110,6 +112,8 @@
   }
 
   function bindForms() {
+    if (formsBound) return;
+    formsBound = true;
     document.addEventListener("submit", function (event) {
       var form = event.target.closest("form");
       if (!form) return;
@@ -262,6 +266,8 @@
   }
 
   function submitForm(form, action) {
+    if (formSubmitting) return;
+    formSubmitting = true;
     var method = (form.getAttribute("method") || "GET").toUpperCase();
     var formData = new FormData(form);
     var btn = form.querySelector("button[type=submit], input[type=submit]");
@@ -269,6 +275,11 @@
 
     if (method === "GET") {
       action = appendQueryParams(action, formData);
+    }
+
+    function release() {
+      formSubmitting = false;
+      if (btn) btn.disabled = false;
     }
 
     fetch(action, {
@@ -293,7 +304,7 @@
       var ct = response.headers.get("content-type") || "";
       if (ct.indexOf("application/json") !== -1) {
         return response.json().then(function (json) {
-          if (btn) btn.disabled = false;
+          release();
           if (json.redirect) {
             clearCache(normalizePath(json.redirect));
             navigate(normalizePath(json.redirect), false);
@@ -307,7 +318,7 @@
         });
       }
       return response.text().then(function (html) {
-        if (btn) btn.disabled = false;
+        release();
         contentEl.innerHTML = html;
         bindLinks();
         bindForms();
@@ -315,7 +326,7 @@
       });
     })
     .catch(function (err) {
-      if (btn) btn.disabled = false;
+      release();
       var msg = err && err.message ? err.message : "Request failed.";
       showToast(msg + ". Please try again.");
     });
