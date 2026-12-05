@@ -162,7 +162,6 @@
         }
         contentEl.innerHTML = cached.html;
         bindLinks();
-        bindForms();
         initPageScripts();
         initSelfRoles();
         enterContent();
@@ -177,7 +176,6 @@
         }
         contentEl.innerHTML = html;
         bindLinks();
-        bindForms();
         initPageScripts();
         initSelfRoles();
         enterContent();
@@ -267,6 +265,8 @@
 
   function submitForm(form, action) {
     if (formSubmitting) return;
+    if (form.dataset.submitting === "1") return;
+    form.dataset.submitting = "1";
     formSubmitting = true;
     var method = (form.getAttribute("method") || "GET").toUpperCase();
     var formData = new FormData(form);
@@ -279,6 +279,7 @@
 
     function release() {
       formSubmitting = false;
+      form.dataset.submitting = "0";
       if (btn) btn.disabled = false;
     }
 
@@ -295,6 +296,7 @@
       if (response.status >= 300 && response.status < 400) {
         var loc = response.headers.get("location");
         if (loc) {
+          release();
           clearCache(normalizePath(loc));
           navigate(normalizePath(loc), false);
           return;
@@ -321,7 +323,6 @@
         release();
         contentEl.innerHTML = html;
         bindLinks();
-        bindForms();
         initPageScripts();
       });
     })
