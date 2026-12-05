@@ -11,7 +11,6 @@
   var flashEl = null;
   var currentPath = location.pathname + location.search;
   var cache = {};
-  var cacheTTL = 5 * 60 * 1000;
   var inFlight = null;
 
   function init() {
@@ -71,9 +70,14 @@
     }
   }
 
+  function clearCache(path) {
+    delete cache[path];
+  }
+
   function navigate(path, replace) {
     if (inFlight) return;
     currentPath = path;
+    clearCache(path);
     if (!replace) {
       history.pushState(null, document.title, path);
     }
@@ -95,7 +99,7 @@
   function fetchPage(path, onSuccess, onError) {
     var now = Date.now();
     var cached = cache[path];
-    if (cached && now - cached.time < cacheTTL) {
+    if (cached && now - cached.time < 30000) {
       onSuccess(cached.html, cached.title, cached.flash);
       return;
     }
@@ -128,11 +132,25 @@
     });
   }
 
+  function appendQueryParams(url, formData) {
+    var params = new URLSearchParams();
+    for (var pair of formData.entries()) {
+      params.append(pair[0], pair[1]);
+    }
+    var separator = url.indexOf("?") === -1 ? "?" : "&";
+    return url + separator + params.toString();
+  }
+
   function submitForm(form, action) {
     var method = (form.getAttribute("method") || "GET").toUpperCase();
     var formData = new FormData(form);
     var btn = form.querySelector("button[type=submit], input[type=submit]");
     if (btn) btn.disabled = true;
+
+    if (method === "GET") {
+      action = appendQueryParams(action, formData);
+    }
+
     fetch(action, {
       method: method,
       body: method === "GET" ? null : formData,
@@ -146,6 +164,7 @@
       if (response.status >= 300 && response.status < 400) {
         var loc = response.headers.get("location");
         if (loc) {
+          clearCache(normalizePath(loc));
           navigate(normalizePath(loc), false);
           return;
         }
@@ -156,6 +175,7 @@
         return response.json().then(function (json) {
           if (btn) btn.disabled = false;
           if (json.redirect) {
+            clearCache(normalizePath(json.redirect));
             navigate(normalizePath(json.redirect), false);
           }
           if (json.flash && json.flash.length) {
