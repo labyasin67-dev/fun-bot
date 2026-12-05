@@ -1756,7 +1756,7 @@ def register_routes(app: FastAPI) -> None:
             return RedirectResponse("/admin-settings", status_code=303)
         db = _bot(request).db
         # Gather all table names
-        tables = await db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+        tables = await db.db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
         table_rows = await tables.fetchall()
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -1764,7 +1764,7 @@ def register_routes(app: FastAPI) -> None:
                 # Skip sqlite internal tables
                 if table_name.startswith("sqlite_"):
                     continue
-                rows = await db.execute(f"SELECT * FROM [{table_name}]")
+                rows = await db.db.execute(f"SELECT * FROM [{table_name}]")
                 cols = [d[0] for d in rows.description] if rows.description else []
                 data = await rows.fetchall()
                 out = io.StringIO()
@@ -1820,15 +1820,15 @@ def register_routes(app: FastAPI) -> None:
                     cols = rows[0]
                     placeholders = ", ".join(["?"] * len(cols))
                     cols_sql = ", ".join([f"[{c}]" for c in cols])
-                    await db.execute(f"DELETE FROM [{table_name}]")
+                    await db.db.execute(f"DELETE FROM [{table_name}]")
                     for row in rows[1:]:
                         if len(row) != len(cols):
                             continue
-                        await db.execute(
+                        await db.db.execute(
                             f"INSERT INTO [{table_name}] ({cols_sql}) VALUES ({placeholders})",
                             row,
                         )
-            await db.commit()
+            await db.db.commit()
             flash(request, "ok", "Database imported successfully from backup.")
         except Exception as exc:  # noqa: BLE001
             flash(request, "error", f"Import failed: {exc}")
