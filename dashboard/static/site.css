@@ -1412,6 +1412,7 @@ body.site .nav-highlight > a { color: #bae6fd !important; }
 }
 
 .message-editor { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: hsl(var(--background) / 0.4); }
+.message-editor.separated-editor { border: 1px solid hsl(var(--border) / 0.5); border-top: 1px solid var(--line); background: hsl(var(--background) / 0.3); padding: 14px 16px; margin-top: 18px; }
 .rt-toolbar {
   display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center;
 }
