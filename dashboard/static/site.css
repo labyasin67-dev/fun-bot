@@ -1430,8 +1430,8 @@ body.site .nav-highlight > a { color: #bae6fd !important; }
 .rt-editor:focus { border-color: var(--accent-hex); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18); }
 .rt-editor[placeholder]:empty:before { content: attr(placeholder); color: var(--muted); }
 .spacer { height: 20px; }
-.clear-row { display: flex; align-items: center; gap: 8px; margin-bottom: 0; }
-.clear-row .uk-input { flex: 1; min-width: 0; }
+.input-row { display: flex; flex-direction: row; align-items: center; gap: 8px; margin-top: 4px; }
+.input-row .uk-input { flex: 1; min-width: 0; }
 .clear-field { min-height: 38px; padding: 0 10px; border-radius: 7px; border: 1px solid hsl(0 70% 60% / 0.45); background: hsl(var(--background) / 0.5); color: #fca5a5; font-size: 14px; cursor: pointer; flex-shrink: 0; }
 .clear-field:hover { background: hsl(0 70% 60% / 0.12); color: #fecaca; }
 .post-actions { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 10px; }
