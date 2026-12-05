@@ -13,7 +13,6 @@
 </head>
 <body class="site">
   {{ ui.space_bg() }}
-  <div id="dashboard-loading" style="display:none; position:fixed; inset:0; z-index:10000; background:rgba(7,6,12,0.85); backdrop-filter:blur(8px); display:flex; align-items:center; justify-content:center; color:#bae6fd; font-size:16px; letter-spacing:.05em;">Loading\u2026</div>
   <div id="dashboard-flash" style="display:none; position:fixed; top:76px; left:50%; transform:translateX(-50%); z-index:1000; max-width:90vw;"></div>
   {% set nav_active = active if active is defined else None %}
   <div class="wrap">

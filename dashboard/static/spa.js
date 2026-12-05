@@ -2,16 +2,12 @@
   "use strict";
 
   var CONTENT_ID = "dashboard-content";
-  var LOADING_ID = "dashboard-loading";
   var FLASH_ID = "dashboard-flash";
-  var NAV_SELECTOR = "a[data-ajax], .nav a, .site-nav a, .cat-links a, .top-link, .mnav-group a, .mnav > summary + .mnav-body a";
-  var FORM_SELECTOR = "form[data-ajax], form";
   var IGNORE_CLASSES = "no-ajax, external, btn-green, btn-danger";
   var IGNORE_TARGETS = "_blank, _self, _parent, _top";
   var IGNORE_PROTOCOLS = "mailto:, tel:, javascript:, #";
 
   var contentEl = null;
-  var loadingEl = null;
   var flashEl = null;
   var currentPath = location.pathname + location.search;
   var cache = {};
@@ -20,7 +16,6 @@
 
   function init() {
     contentEl = document.getElementById(CONTENT_ID);
-    loadingEl = document.getElementById(LOADING_ID);
     flashEl = document.getElementById(FLASH_ID);
     if (!contentEl) return;
     bindLinks();
@@ -82,21 +77,17 @@
     if (!replace) {
       history.pushState(null, document.title, path);
     }
-    document.title = "Loading\u2026";
-    showLoading(true);
     fetchPage(path, function (html, title, flashMessages) {
       if (title) document.title = title;
       if (flashMessages && flashMessages.length) {
         renderFlash(flashMessages);
       }
       contentEl.innerHTML = html;
-      showLoading(false);
       bindLinks();
       bindForms();
       initPageScripts();
       window.scrollTo(0, 0);
     }, function () {
-      showLoading(false);
       location.href = path;
     });
   }
@@ -142,7 +133,6 @@
     var formData = new FormData(form);
     var btn = form.querySelector("button[type=submit], input[type=submit]");
     if (btn) btn.disabled = true;
-    showLoading(true);
     fetch(action, {
       method: method,
       body: method === "GET" ? null : formData,
@@ -164,7 +154,6 @@
       var ct = response.headers.get("content-type") || "";
       if (ct.indexOf("application/json") !== -1) {
         return response.json().then(function (json) {
-          showLoading(false);
           if (btn) btn.disabled = false;
           if (json.redirect) {
             navigate(normalizePath(json.redirect), false);
@@ -178,7 +167,6 @@
         });
       }
       return response.text().then(function (html) {
-        showLoading(false);
         if (btn) btn.disabled = false;
         contentEl.innerHTML = html;
         bindLinks();
@@ -187,7 +175,6 @@
       });
     })
     .catch(function (err) {
-      showLoading(false);
       if (btn) btn.disabled = false;
       showToast("Request failed. Please try again.");
     });
@@ -197,12 +184,6 @@
     var path = location.pathname + location.search;
     if (path === currentPath) return;
     navigate(path, true);
-  }
-
-  function showLoading(show) {
-    if (!loadingEl) return;
-    loadingEl.style.display = show ? "block" : "none";
-    contentEl.style.opacity = show ? "0.5" : "1";
   }
 
   function renderFlash(messages) {
@@ -224,7 +205,7 @@
     var toast = document.createElement("div");
     toast.className = "flash ok";
     toast.style.position = "fixed";
-    toast.style.top = "72px";
+    toast.style.top = "76px";
     toast.style.right = "20px";
     toast.style.zIndex = "1000";
     toast.style.background = "hsl(199 89% 48% / 0.10)";
