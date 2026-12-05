@@ -73,6 +73,7 @@
       <label class="check"><input type="checkbox" name="include_message" id="include-message"> <span>Include a message with the panel</span></label>
       <p class="uk-form-help">When on, the formatted message below is posted above the role buttons.</p>
     </div>
+    <div class="spacer"></div>
     <div id="message-editor" class="message-editor separated-editor" style="display:none;margin-top:10px">
       <div class="field">
         <label class="uk-form-label">Message</label>
@@ -92,11 +93,14 @@
         <textarea id="panel-message" name="message" class="uk-input rt-editor" rows="6" placeholder="Type a message to post with the panel..."></textarea>
       </div>
     </div>
-    <div class="field">
-      <label class="uk-form-label">Channel</label>
-      {{ chansel('channel_id', grouped, allow_none=False) }}
+    <div class="spacer"></div>
+    <div class="row post-actions">
+      <div class="field">
+        <label class="uk-form-label">Channel</label>
+        {{ chansel('channel_id', grouped, allow_none=False) }}
+      </div>
+      <button class="uk-btn uk-btn-primary btn green post-btn" type="submit">Post panel</button>
     </div>
-    <button class="uk-btn uk-btn-primary btn green" type="submit">Post panel</button>
   </form>
 </div>
 {% endblock %}

@@ -1429,6 +1429,15 @@ body.site .nav-highlight > a { color: #bae6fd !important; }
 }
 .rt-editor:focus { border-color: var(--accent-hex); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18); }
 .rt-editor[placeholder]:empty:before { content: attr(placeholder); color: var(--muted); }
+.spacer { height: 16px; }
+.post-actions { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 10px; }
+.post-actions .field { flex: 1 1 260px; margin-bottom: 0; }
+.post-actions .post-btn { flex: 0 0 auto; min-height: 42px; }
+@media (max-width: 800px) {
+  .post-actions { flex-direction: column; align-items: stretch; }
+  .post-actions .field { flex: 1 1 auto; width: 100%; }
+  .post-actions .post-btn { width: 100%; min-height: 44px; }
+}
 
 @media (max-width: 800px) {
   .rt-toolbar button { min-height: 40px; font-size: 14px; padding: 0 10px; }
