@@ -9,7 +9,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from utils import COLOR, DANGER, SUCCESS, embed as make_embed, text_layout
-from cogs.components_v2 import action_row, disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
+from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
 if TYPE_CHECKING:
     from main import SocializeBot
@@ -82,7 +82,7 @@ def build_self_role_view(rows, description: str | None = None) -> discord.ui.Lay
     view = discord.ui.LayoutView(timeout=None)
     if description:
         view.add_item(discord.ui.TextDisplay(description))
-    for i, row in enumerate(rows[:25]):
+    for row in rows[:25]:
         role_id = int(row["role_id"])
         label = row["label"]
         style = row["style"] if "style" in row.keys() else None
@@ -92,7 +92,7 @@ def build_self_role_view(rows, description: str | None = None) -> discord.ui.Lay
         except (discord.HTTPException, TypeError, ValueError):
             btn = SelfRoleButton(role_id, label, None, style, button_label="Equip")
         text = discord.ui.TextDisplay(f"@{label[:79]}")
-        view.add_item(action_row(text, btn))
+        view.add_item(discord.ui.Section(text, btn))
     return view
 
 
