@@ -9,14 +9,14 @@ from discord import app_commands
 from discord.ext import commands
 
 from utils import COLOR, DANGER, SUCCESS, embed as make_embed, text_layout
-from cogs.components_v2 import disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
+from cogs.components_v2 import action_row, disable_all_buttons, merge_card_and_view, merge_cards, merge_content_and_card, merge_content_into_layout
 
 if TYPE_CHECKING:
     from main import SocializeBot
 
 
 class SelfRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r"selfrole:(?P<role_id>[0-9]+)"):
-    def __init__(self, role_id: int, label: str = "Role", emoji: str | None = None, style: str | None = None) -> None:
+    def __init__(self, role_id: int, label: str = "Role", emoji: str | None = None, style: str | None = None, button_label: str | None = None) -> None:
         self.role_id = role_id
         self.style = style
         style_map = {
@@ -28,7 +28,7 @@ class SelfRoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r"selfr
         btn_style = style_map.get(style, discord.ButtonStyle.secondary) if style else discord.ButtonStyle.secondary
         kwargs: dict = {
             "style": btn_style,
-            "label": f"@{label[:79]}",  # @mention prefix renders role with color in button
+            "label": button_label or f"@{label[:79]}",
             "custom_id": f"selfrole:{role_id}",
         }
         if emoji:
@@ -78,17 +78,21 @@ async def toggle_self_role(interaction: discord.Interaction, role_id: int) -> No
     await interaction.followup.send(view=text_layout(msg), ephemeral=True)
 
 
-def build_self_role_view(rows) -> discord.ui.LayoutView:
+def build_self_role_view(rows, description: str | None = None) -> discord.ui.LayoutView:
     view = discord.ui.LayoutView(timeout=None)
+    if description:
+        view.add_item(discord.ui.TextDisplay(description))
     for i, row in enumerate(rows[:25]):
-        emoji = row["emoji"]
+        role_id = int(row["role_id"])
+        label = row["label"]
         style = row["style"] if "style" in row.keys() else None
+        emoji = row["emoji"]
         try:
-            button = SelfRoleButton(int(row["role_id"]), row["label"], emoji, style)
+            btn = SelfRoleButton(role_id, label, emoji, style, button_label="Equip")
         except (discord.HTTPException, TypeError, ValueError):
-            button = SelfRoleButton(int(row["role_id"]), row["label"], None, style)
-        button.item.row = i // 5
-        view.add_item(discord.ui.ActionRow(button))
+            btn = SelfRoleButton(role_id, label, None, style, button_label="Equip")
+        text = discord.ui.TextDisplay(f"@{label[:79]}")
+        view.add_item(action_row(text, btn))
     return view
 
 
@@ -189,12 +193,10 @@ class Roles(commands.Cog):
         rows = await self.bot.db.self_roles(channel.guild.id)
         if not rows:
             raise ValueError("Add some first with `.selfrole add @role`.")
-        view = build_self_role_view(rows)
-        e = make_embed(title or "Pick your roles", description or "Click a button to add or remove a role.")
-        layout = merge_card_and_view(e, view)
+        view = build_self_role_view(rows, description=description or "Click a button to add or remove a role.")
         if message:
             await channel.send(message)
-        return await channel.send(view=layout)
+        return await channel.send(view=view)
 
 
 async def setup(bot: SocializeBot) -> None:
